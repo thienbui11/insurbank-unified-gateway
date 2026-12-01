@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info:
+  title: InsurBank Payment Service API
+  version: 0.1.0
+  description: |
+    Thu phí bảo hiểm. Mọi lệnh tạo giao dịch bắt buộc header `Idempotency-Key` (ADR-0006).
+    Lỗi trả về theo RFC 9457 (`application/problem+json`).
+servers:
+  - url: http://localhost:8080/payment
+    description: Qua API Gateway (local)
+security:
+  - bearerAuth: []
+paths:
+  /v1/payments:
+    post:
+      operationId: createManualPayment
+      summary: Thu phí một kỳ qua API (kênh MANUAL_API)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+      responses:
+        '201':
+          description: Đã tạo và xử lý xong (SUCCEEDED hoặc FAILED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '202':
+          description: Ngân hàng timeout, giao dịch ở trạng thái UNKNOWN, chờ đối soát
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '409':
+          description: Request cùng Idempotency-Key đang xử lý, hoặc kỳ phí đã có giao dịch còn hiệu lực
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: Idempotency-Key đã dùng cho nội dung khác, hoặc lỗi nghiệp vụ
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/payments/{paymentId}:
+    get:
+      operationId: getPayment
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '404':
+          description: Không tìm thấy
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/customers/{customerRef}/transaction-summary:
+    get:
+      operationId: getTransactionSummary
+      summary: Tổng hợp chi tiêu theo nhóm trong N tháng (phục vụ cross-sell, chỉ dữ liệu tổng hợp)
+      parameters:
+        - name: customerRef
+          in: path
+          required: true
+          schema: { type: string }
+        - name: months
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 3, default: 3 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransactionSummary' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Khóa do client sinh (khuyến nghị UUID), hiệu lực 24 giờ, gắn với client_id trong JWT.
+      schema: { type: string, minLength: 8, maxLength: 128 }
+  schemas:
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: string
+          pattern: '^\d{1,17}(\.\d{1,2})?$'
+          description: Số tiền dạng chuỗi thập phân để không mất chính xác (NUMERIC(19,2)).
+          examples: ['1250000.00']
+        currency: { type: string, minLength: 3, maxLength: 3, examples: [VND] }
+    CreatePaymentRequest:
+      type: object
+      required: [premiumScheduleId, amount]
+      properties:
+        premiumScheduleId: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+    Payment:
+      type: object
+      required: [id, policyId, premiumScheduleId, status, amount, channel, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        policyId: { type: string, format: uuid }
+        premiumScheduleId: { type: string, format: uuid }
+        installmentNo: { type: integer }
+        status:
+          type: string
+          enum: [PENDING, PROCESSING, SUCCEEDED, FAILED, UNKNOWN]
+        channel:
+          type: string
+          enum: [AUTO_DEBIT, MANUAL_API]
+        amount: { $ref: '#/components/schemas/Money' }
+        bankReference: { type: [string, 'null'] }
+        failureCode: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: [string, 'null'], format: date-time }
+    TransactionSummary:
+      type: object
+      required: [customerRef, months, categories]
+      properties:
+        customerRef: { type: string }
+        months: { type: integer }
+        categories:
+          type: array
+          items:
+            type: object
+            required: [category, txnCount, totalAmount]
+            properties:
+              category: { type: string, examples: [HOSPITAL, FUEL, TRAVEL, EDUCATION] }
+              txnCount: { type: integer }
+              totalAmount: { $ref: '#/components/schemas/Money' }
+              lastTxnAt: { type: string, format: date-time }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code: { type: string, description: Mã lỗi nghiệp vụ ổn định, VD PAYMENT_IN_PROGRESS }
+        correlationId: { type: string }

@@ -1,0 +1,24 @@
+{
+  "type": "record",
+  "name": "ClaimApproved",
+  "namespace": "com.insurbank.events.v1",
+  "doc": "Policy Service phát khi một yêu cầu bồi thường được duyệt chi (APPROVE hoặc PARTIAL) và hạn mức đã được trừ trong cùng transaction. Topic: insurbank.claim.approved.v1, key = policyId. Consumer: Payment Service (chi tiền vào tài khoản khách, idempotency key = claim:{claimId}).",
+  "fields": [
+    { "name": "eventId", "type": { "type": "string", "logicalType": "uuid" }, "doc": "= outbox_event.id; consumer dùng làm khóa inbox." },
+    { "name": "occurredAt", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "claimId", "type": "string", "doc": "Mã hồ sơ bồi thường, VD CLM-2026-1101. Mỗi claimId chỉ được chi một lần." },
+    { "name": "policyId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "policyNumber", "type": "string" },
+    { "name": "customerRef", "type": "string", "doc": "CIF ngân hàng, không phải PII thô." },
+    { "name": "payoutAccountRef", "type": "string", "doc": "Token tài khoản nhận tiền bồi thường." },
+    { "name": "claimedAmount", "type": { "type": "bytes", "logicalType": "decimal", "precision": 19, "scale": 2 } },
+    { "name": "approvedAmount", "type": { "type": "bytes", "logicalType": "decimal", "precision": 19, "scale": 2 }, "doc": "Số tiền cuối cùng do Java quyết định (đã cắt theo hạn mức còn lại), không phải con số AI đề xuất." },
+    { "name": "currency", "type": "string" },
+    { "name": "decision", "type": "string", "doc": "APPROVE | PARTIAL. String thay vì enum để mở rộng không phá vỡ consumer." },
+    { "name": "citedClauses", "type": { "type": "array", "items": "string" }, "doc": "Điều khoản làm căn cứ, VD [\"SK-4.1\", \"SK-4.2\"]." },
+    { "name": "fraudScore", "type": "int", "doc": "0-100, luôn < ngưỡng SIU (60) với claim được duyệt chi." },
+    { "name": "assessmentId", "type": ["null", { "type": "string", "logicalType": "uuid" }], "default": null, "doc": "Id báo cáo thẩm định bên AI Service để truy vết (prompt version, model)." },
+    { "name": "approvedBy", "type": "string", "doc": "User id người duyệt, hoặc 'system:auto' khi tự động (Fraud Score < 30)." },
+    { "name": "approvedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}

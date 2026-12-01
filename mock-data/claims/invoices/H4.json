@@ -1,0 +1,28 @@
+{
+  "invoice_type": "HOSPITAL",
+  "invoice_no": "00004519",
+  "lookup_code": "BT2026-M2P8A4",
+  "seller_name": "Benh vien Binh Tam",
+  "seller_tax_code": "0318765432",
+  "buyer_name": "Le Thi Hoa",
+  "issue_date": "2026-10-16",
+  "service_start": "2026-10-11",
+  "service_end": "2026-10-16",
+  "diagnosis_or_damage": "A97.0 Sot xuat huyet Dengue",
+  "plate_number": null,
+  "line_items": [
+    { "description": "Giuong benh thuong", "item_code": "MED-ROOM-STD", "quantity": 5, "unit_price": 1500000, "amount": 7500000 },
+    { "description": "Xet nghiem NS1, cong thuc mau", "item_code": null, "quantity": 1, "unit_price": 2100000, "amount": 2100000 },
+    { "description": "Ceftriaxone 1g", "item_code": "MED-CEF-1G", "quantity": 10, "unit_price": 145000, "amount": 1450000 },
+    { "description": "Dich truyen", "item_code": null, "quantity": 1, "unit_price": 1200000, "amount": 1200000 }
+  ],
+  "total_amount": 42250000,
+  "currency": "VND",
+  "field_confidence": { "total_amount": 0.93, "invoice_no": 0.98, "seller_tax_code": 0.96, "issue_date": 0.97 },
+  "free_text_notes": null,
+  "_expected_checks": {
+    "line_items_sum": 12250000,
+    "einvoice_lookup_total": 12250000,
+    "price_inflation": { "item_code": "MED-CEF-1G", "unit_price": 145000, "reference_price": 45000, "ratio": 3.2 }
+  }
+}

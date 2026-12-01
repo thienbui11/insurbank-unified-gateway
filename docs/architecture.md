@@ -1,0 +1,178 @@
+# Kiến trúc InsurBank Unified Gateway
+
+Tài liệu này là bản gộp từ ba tài liệu thiết kế đã chốt ngày 01/12/2026: cấu trúc thư mục Clean Architecture, database schema Payment & Policy, và kịch bản mock data thẩm định bồi thường. Mỗi quyết định có ADR tương ứng trong [`docs/adr/`](adr/).
+
+## 1. Bài toán
+
+Mô phỏng nghiệp vụ **Bancassurance**: khách hàng mua bảo hiểm qua ngân hàng, phí được **trừ tự động (auto-debit)** từ tài khoản thanh toán; khi có sự kiện bảo hiểm, khách gửi ảnh hóa đơn viện phí hoặc sửa xe, hệ thống AI trích xuất, đối soát với quy tắc hợp đồng và đề xuất quyết định bồi thường kèm điểm rủi ro gian lận.
+
+Ba yêu cầu phi chức năng quan trọng nhất, theo thứ tự:
+
+1. **Không bao giờ trừ tiền hai lần** cho cùng một kỳ phí, kể cả khi client retry, Kafka giao lặp, pod crash giữa chừng.
+2. **Không mất sự kiện** giữa thay đổi trạng thái trong DB và thông điệp trên Kafka.
+3. **AI có thể giải thích và kiểm toán được**: quyết định bồi thường trích dẫn điều khoản; điểm gian lận tính bằng code, không phải "cảm giác" của LLM.
+
+## 2. Thành phần
+
+```mermaid
+flowchart TB
+    subgraph Edge
+        GW[API Gateway<br/>Spring Cloud Gateway<br/>JWT, rate limit, correlation-id]
+    end
+    subgraph Java["Java 21 + Spring Boot 3 (Maven)"]
+        POL[Policy Service]
+        PAY[Payment Service]
+    end
+    subgraph Python["Python 3.12 + FastAPI"]
+        AI[AI Intelligent Service<br/>OCR · Claim RAG · Cross-sell]
+    end
+    subgraph Data
+        PDB[(policy_db<br/>schema policy)]
+        PADB[(payment_db<br/>schema payment + mock_core_bank)]
+        VDB[(ai_db<br/>pgvector)]
+        R[(Redis 7)]
+        K[(Kafka KRaft<br/>+ Schema Registry)]
+    end
+    GW --> POL & PAY & AI
+    POL --- PDB
+    PAY --- PADB
+    PAY --- R
+    AI --- VDB
+    POL <--> K
+    PAY <--> K
+    K --> AI
+    PAY -- REST --> AI
+```
+
+| Service | Sở hữu dữ liệu | Giao tiếp vào | Giao tiếp ra |
+| --- | --- | --- | --- |
+| Policy | `policy`, `premium_schedule`, lịch sử trạng thái, hạn mức bồi thường | REST (qua Gateway), Kafka `payment.*` | Kafka `premium-due`, `claim.approved` |
+| Payment | `payment`, `idempotency_key`, outbox/inbox, ngân hàng giả lập | REST `POST /payments` (Idempotency-Key), Kafka `premium-due`, `claim.approved` | Kafka `payment.*`, REST gọi AI |
+| AI | `policy_chunks` (vector), `claim_assessments` | REST `/v1/ocr`, `/v1/claims`, Kafka `payment.succeeded` | Vision LLM, Chat LLM |
+
+Hai service Java **không đọc DB của nhau** và không có foreign key chéo. Tham chiếu chéo chỉ là UUID logic, nhất quán cuối cùng qua sự kiện.
+
+## 3. Clean Architecture trong từng service
+
+Cả Java và Python dùng Hexagonal (Ports & Adapters). Phụ thuộc chỉ đi từ ngoài vào trong.
+
+```text
+adapter (web, messaging, persistence, bank, ai)  ──►  application (use case + port)  ──►  domain (thuần)
+                         ▲                                         │
+                         └──────── infrastructure hiện thực port ◄─┘
+config / bootstrap: nơi duy nhất nối port với adapter (DI)
+```
+
+Quy tắc (được kiểm tra bằng ArchUnit bên Java, import-linter bên Python khi có code):
+
+1. `domain` không import framework: không Spring, JPA, Pydantic, LangChain.
+2. `application` chỉ phụ thuộc `domain` và các port (interface / `typing.Protocol`).
+3. `@Transactional` đặt ở application service: ranh giới giao dịch là ranh giới use case.
+4. Entity JPA tách khỏi domain model, map qua mapper.
+
+Cấu trúc gói chi tiết: xem README từng service trong `services/*/README.md`.
+
+## 4. Luồng thu phí tự động (auto-debit)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Job as DuePremiumJob (Policy)
+    participant PDB as policy_db
+    participant K as Kafka
+    participant PAY as Payment Service
+    participant R as Redis
+    participant DB as payment_db
+    participant Bank as Core Bank (giả lập)
+
+    Job->>PDB: SELECT ... FOR UPDATE SKIP LOCKED (kỳ đến hạn)
+    Job->>PDB: TX: schedule → COLLECTING, attempts+1, ghi outbox PremiumDue
+    PDB-->>K: OutboxRelay gửi PremiumDue (key = policyId)
+    K->>PAY: PremiumDueConsumer
+    PAY->>DB: TX: INSERT processed_event (inbox) — trùng thì bỏ qua
+    PAY->>R: tryLock("lock:policy:{policyId}")
+    PAY->>DB: TX1: INSERT payment PENDING (partial unique index chặn trùng)
+    PAY->>DB: PENDING → PROCESSING
+    PAY->>Bank: debit(paymentId, accountRef, amount)  — ngoài transaction
+    alt Ngân hàng trả lời
+        PAY->>DB: TX2: SUCCEEDED/FAILED + outbox PaymentSucceeded/Failed + idempotency COMPLETED
+    else Timeout
+        PAY->>DB: TX2: UNKNOWN (không tự retry, chờ đối soát)
+    end
+    PAY->>R: unlock
+    DB-->>K: OutboxRelay gửi PaymentSucceeded / PaymentFailed
+    K->>Job: PaymentResultConsumer: inbox + schedule PAID / OVERDUE
+```
+
+Điểm thiết kế (chi tiết ở ADR 0006, 0007):
+
+- **Hai transaction ngắn kẹp lời gọi ngân hàng**: không giữ connection DB khi chờ mạng; bản ghi `PENDING` luôn là dấu vết trước khi tiền có thể bị trừ.
+- **Chốt cuối chống trùng là partial unique index** `uq_payment_active_per_installment` trên `payment(premium_schedule_id) WHERE status IN ('PENDING','PROCESSING','SUCCEEDED','UNKNOWN')`. Redis lock chỉ giảm tranh chấp.
+- **Timeout → `UNKNOWN`**: không tự retry vì tiền có thể đã bị trừ. Job đối soát hỏi ngân hàng bằng `payment.id` (ngân hàng idempotent theo `external_ref`).
+- **Khóa idempotency cho luồng Kafka**: `autodebit:{premiumScheduleId}:{collectAttempt}`; lần thu lại sau `FAILED` có khóa mới.
+
+## 5. Luồng thẩm định bồi thường
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant PAY as Java (Claim API qua Payment/Policy)
+    participant AI as AI Service
+    participant V as Vision LLM (Gemini / Ollama)
+    participant PG as pgvector
+    participant POL as Policy Service
+    participant K as Kafka
+    C->>PAY: Nộp ảnh hóa đơn + policyId
+    PAY->>AI: POST /v1/ocr/invoices (ảnh)
+    AI->>AI: pii/masking
+    AI->>V: Trích xuất → InvoiceExtraction (Pydantic)
+    AI->>AI: Tự cộng lại line_items, kiểm tra field_confidence
+    PAY->>AI: POST /v1/claims/assess (invoice + policy + lịch sử 3 tháng)
+    AI->>PG: Retrieve điều khoản (metadata product, clause_id, version)
+    AI->>AI: Fraud rules deterministic (+ LLM ≤ 10 điểm)
+    AI-->>PAY: ClaimAssessment (decision, approved_amount, cited_clauses, fraud_score)
+    PAY->>POL: Duyệt claim: trừ hạn mức còn lại (khóa theo policyId)
+    POL->>POL: TX: claim APPROVED + hạn mức + outbox ClaimApproved
+    POL-->>K: ClaimApproved (key = policyId)
+    K->>PAY: Chi tiền vào tài khoản khách (idempotency key = claim:{claimId})
+```
+
+Phân vai: **AI đề xuất, Java quyết định tiền**. AI không bao giờ tự chi trả. Policy Service trừ hạn mức và ghi outbox `ClaimApproved` trong cùng một transaction, nên `approvedAmount` trong sự kiện là con số cuối cùng; Payment Service chi tiền với idempotency key `claim:{claimId}`, mỗi claim chỉ chi một lần dù sự kiện bị giao lặp.
+
+## 6. Luồng Cross-sell
+
+Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroDeserializer) → gọi `GET /customers/{ref}/transaction-summary?months=3` lấy **bản tổng hợp theo nhóm chi tiêu** (không phải từng giao dịch thô) → phân khúc → sinh thông điệp chào bán cá nhân hóa. Thu phí không phụ thuộc AI Service: AI chậm hay lỗi không làm chậm thanh toán.
+
+## 7. Kafka topics
+
+| Topic | Producer | Consumer | Key | Schema |
+| --- | --- | --- | --- | --- |
+| `insurbank.policy.premium-due.v1` | Policy | Payment | `policyId` | `PremiumDue.avsc` |
+| `insurbank.payment.succeeded.v1` | Payment | Policy, AI | `policyId` | `PaymentSucceeded.avsc` |
+| `insurbank.payment.failed.v1` | Payment | Policy | `policyId` | `PaymentFailed.avsc` |
+| `insurbank.claim.approved.v1` | Policy | Payment | `policyId` | `ClaimApproved.avsc` |
+
+Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào cùng partition, giữ thứ tự. Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`), `traceparent`, `correlation_id`. Subject naming: `TopicNameStrategy`, compatibility `BACKWARD`.
+
+## 8. Bảo mật
+
+- Gateway xác thực JWT (OAuth2 resource server), downstream xác thực lại token (zero trust nội bộ).
+- `client_id` của idempotency lấy từ claim JWT (`azp`/`sub`), không tin header do client tự gửi.
+- Không lưu PII thô: khách hàng chỉ là `customer_ref` (CIF), tài khoản là `debit_account_ref` (token).
+- AI Service che CCCD, số tài khoản trước khi gửi LLM (`infrastructure/pii/masking.py`); chỉ dữ liệu giả lập được gửi lên Gemini free tier.
+- Prompt injection: văn bản tự do trong hóa đơn nằm trong `free_text_notes`, được bọc trong thẻ `<untrusted_invoice_data>`; kết quả LLM bị chặn bởi kiểm tra cứng bằng code.
+- Lỗi trả về theo RFC 9457 `application/problem+json`, không lộ stack trace.
+
+## 9. Quan sát (Observability)
+
+- Log JSON có `correlation_id`, `trace_id` (MDC bên Java, structlog bên Python).
+- Metrics Micrometer / prometheus-client: độ trễ gọi ngân hàng, số payment `UNKNOWN`, độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), token LLM, tỉ lệ parse lỗi.
+- Tracing OpenTelemetry (W3C `traceparent` truyền qua header Kafka).
+
+## 10. Câu hỏi còn mở
+
+| # | Câu hỏi | Mặc định hiện tại |
+| --- | --- | --- |
+| Q1 | Thu phí qua API thủ công (`MANUAL_API`) có được thu kỳ đang `COLLECTING` bằng auto-debit không? | Không: phải chờ kỳ đó `FAILED` (partial unique index chặn) |
+| Q2 | ~~Có thêm sự kiện `ClaimApproved` không?~~ | **Đã chốt 01/12:** có, `contracts/events/ClaimApproved.avsc`. Bảng chi trả (disbursement) bên Payment thiết kế ở Tuần 6 |

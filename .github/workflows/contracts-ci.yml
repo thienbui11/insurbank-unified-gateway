@@ -1,0 +1,26 @@
+name: Contracts CI
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - ".github/workflows/contracts-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Parse Avro schemas
+        run: |
+          pip install fastavro==1.9.7
+          python -c "import glob, json, fastavro; [fastavro.parse_schema(json.load(open(f))) or print('OK', f) for f in sorted(glob.glob('contracts/events/*.avsc'))]"
+      - name: Lint OpenAPI
+        run: npx --yes @redocly/cli@1.25.0 lint contracts/openapi/*.yaml
+      # Tuần 11: thêm bước kiểm tra BACKWARD compatibility với Schema Registry

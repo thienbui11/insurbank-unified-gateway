@@ -1,0 +1,89 @@
+# Database schema: Payment & Policy
+
+Nguồn sự thật là các file Flyway trong từng service; tài liệu này giải thích **vì sao** schema như vậy. Quy ước chung G1 đến G7 đã chốt ở [ADR-0008](adr/0008-data-conventions.md).
+
+## Bản đồ migration
+
+| Service | File | Nội dung |
+| --- | --- | --- |
+| Policy | [`V1__policy.sql`](../services/policy-service/src/main/resources/db/migration/V1__policy.sql) | `product`, `policy`, `policy_status_history` |
+| Policy | [`V2__premium_schedule.sql`](../services/policy-service/src/main/resources/db/migration/V2__premium_schedule.sql) | Lịch kỳ phí, partial index cho job quét |
+| Policy | [`V3__outbox.sql`](../services/policy-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát `PremiumDue` |
+| Policy | [`V4__processed_event.sql`](../services/policy-service/src/main/resources/db/migration/V4__processed_event.sql) | Inbox nhận `PaymentSucceeded/Failed` |
+| Payment | [`V1__payment.sql`](../services/payment-service/src/main/resources/db/migration/V1__payment.sql) | `payment`, partial unique index chống trừ trùng, lịch sử trạng thái |
+| Payment | [`V2__idempotency_key.sql`](../services/payment-service/src/main/resources/db/migration/V2__idempotency_key.sql) | Idempotency-Key với lease |
+| Payment | [`V3__outbox.sql`](../services/payment-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát kết quả thanh toán |
+| Payment | [`V4__processed_event.sql`](../services/payment-service/src/main/resources/db/migration/V4__processed_event.sql) | Inbox nhận `PremiumDue` |
+| Payment (local/test) | [`V5__mock_core_bank.sql`](../services/payment-service/src/main/resources/db/migration-local/V5__mock_core_bank.sql) | Ngân hàng giả lập: tài khoản, `debit_request`, sổ cái partition theo tháng |
+
+`V5` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`.
+
+## Mô hình dữ liệu
+
+```mermaid
+erDiagram
+    PRODUCT ||--o{ POLICY : "product_code"
+    POLICY ||--o{ PREMIUM_SCHEDULE : "policy_id"
+    POLICY ||--o{ POLICY_STATUS_HISTORY : "policy_id"
+    PAYMENT ||--o{ PAYMENT_STATUS_HISTORY : "payment_id"
+    PREMIUM_SCHEDULE ||..o{ PAYMENT : "premium_schedule_id (logic, khác DB)"
+    ACCOUNT ||--o{ DEBIT_REQUEST : "account_id"
+    ACCOUNT ||--o{ LEDGER_ENTRY : "account_id"
+    PAYMENT ||..|| DEBIT_REQUEST : "id = external_ref (logic)"
+```
+
+Đường nét đứt là tham chiếu logic bằng UUID, **không có foreign key** vì nằm ở database khác (Database-per-Service).
+
+## Những điểm cần nhớ khi phỏng vấn
+
+| Thiết kế | Chặn được lỗi gì |
+| --- | --- |
+| `uq_payment_active_per_installment` (partial unique) | Hai payment cùng "còn hiệu lực" cho một kỳ phí, bất kể đi từ API, Kafka hay script tay |
+| `ck_schedule_paid`: `(status = 'PAID') = (paid_at IS NOT NULL)` | Kỳ "PAID" không có thời điểm thanh toán |
+| `ck_payment_terminal`, `ck_payment_succeeded_ref` | Payment thành công mà không có mã giao dịch ngân hàng |
+| `account.balance >= 0` | Số dư âm khi code kiểm tra thiếu |
+| `version` + `@Version` | Lost update khi hai luồng cùng đổi trạng thái |
+| `FOR UPDATE SKIP LOCKED` trong job | Nhiều pod quét cùng một kỳ phí / cùng một bản ghi outbox |
+| `idempotency_key` PK `(client_id, idem_key)` + `request_hash` | Client retry trừ tiền lần hai; dùng lại key cho request khác |
+| `processed_event` PK `(consumer_group, event_id)` | Kafka giao lặp làm xử lý hai lần |
+| `ledger_entry` partition theo tháng | Truy vấn 3 tháng quét toàn bảng; PK phải chứa `booked_at` |
+| `debit_request` tách khỏi `ledger_entry` | UNIQUE trên bảng partition phải chứa cột partition, nên idempotency phía ngân hàng đặt ở bảng nhỏ riêng |
+
+## Chọn cơ chế khóa
+
+| Kỹ thuật | Dùng ở đâu | Vì sao |
+| --- | --- | --- |
+| Optimistic (`@Version`) | Trạng thái `payment`, `premium_schedule`, `policy` | Ít xung đột, không giữ khóa |
+| Pessimistic (`SELECT ... FOR UPDATE`) | Số dư `mock_core_bank.account` | Dòng "nóng": nhiều khoản trích cùng một tài khoản; optimistic sẽ thất bại và retry hàng loạt |
+| `FOR UPDATE SKIP LOCKED` | `DuePremiumJob`, `OutboxRelay` | Chia việc cho nhiều pod như một hàng đợi |
+| Conditional UPDATE | `... SET balance = balance - :amt WHERE id = :id AND balance >= :amt` | Một câu lệnh, không race, khi chỉ cần kiểm tra số dư |
+| Redis lock (Redisson) | Bao quanh use case auto-debit theo `policyId` | Giảm tranh chấp giữa pod; không phải cơ chế đảm bảo đúng đắn |
+
+Isolation giữ mặc định `READ COMMITTED`: các bất biến quan trọng đã có unique index, `CHECK` và `FOR UPDATE` bảo vệ; `SERIALIZABLE` chỉ thêm lỗi serialization và retry.
+
+## Truy vấn quan trọng
+
+```sql
+-- Tổng hợp 3 tháng cho Cross-sell (chỉ gửi bản tổng hợp sang AI: data minimization)
+SELECT category, count(*) AS txn_count, sum(amount) AS total_amount, max(booked_at) AS last_txn_at
+FROM mock_core_bank.ledger_entry
+WHERE account_id = ANY(:accountIds)
+  AND direction = 'D'
+  AND booked_at >= now() - INTERVAL '3 months'     -- partition pruning
+GROUP BY category
+ORDER BY total_amount DESC;
+```
+
+```sql
+-- PaymentResultConsumer (Policy), cùng transaction với INSERT processed_event
+UPDATE policy.premium_schedule
+SET status = 'PAID', paid_at = now(), last_payment_id = :paymentId,
+    version = version + 1, updated_at = now()
+WHERE id = :scheduleId AND status <> 'PAID';
+```
+
+## Bảo trì
+
+- Job dọn `idempotency_key` theo `expires_at` (theo lô, `LIMIT 5000`).
+- Job dọn `outbox_event` đã `SENT` quá 7 ngày; `processed_event` quá 30 ngày (lớn hơn thời gian retention của topic).
+- Tạo trước partition `ledger_entry` cho tháng tiếp theo (job hoặc `pg_partman`); partition `DEFAULT` là lưới an toàn, cần cảnh báo nếu có dòng rơi vào.

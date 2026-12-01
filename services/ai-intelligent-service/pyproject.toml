@@ -1,0 +1,68 @@
+[project]
+name = "insurbank-ai"
+version = "0.1.0"
+description = "InsurBank AI Intelligent Service: OCR hóa đơn, Claim RAG + Fraud Score, Cross-sell"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "langchain-core>=0.3",
+    "langchain-google-genai>=2.0",
+    "langchain-ollama>=0.2",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.30",
+    "pgvector>=0.3",
+    "alembic>=1.14",
+    "confluent-kafka[avro,schemaregistry]>=2.6",
+    "httpx>=0.27",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "testcontainers[postgres]>=4.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/insurbank_ai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: cần Docker (Testcontainers)",
+    "evals: đo chất lượng AI trên golden cases, có thể gọi LLM thật",
+]
+addopts = "-m 'not integration and not evals'"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]   # cho phép ký tự tiếng Việt trong chuỗi/comment
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"

@@ -1,0 +1,17 @@
+# Prometheus scrape config (Tuần 11). Service chạy trên host khi dev local.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: api-gateway
+    metrics_path: /actuator/prometheus
+    static_configs: [{ targets: ["host.docker.internal:8080"] }]
+  - job_name: policy-service
+    metrics_path: /actuator/prometheus
+    static_configs: [{ targets: ["host.docker.internal:8081"] }]
+  - job_name: payment-service
+    metrics_path: /actuator/prometheus
+    static_configs: [{ targets: ["host.docker.internal:8082"] }]
+  - job_name: ai-intelligent-service
+    metrics_path: /metrics
+    static_configs: [{ targets: ["host.docker.internal:8083"] }]

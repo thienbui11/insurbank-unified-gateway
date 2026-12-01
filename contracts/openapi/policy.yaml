@@ -1,0 +1,119 @@
+openapi: 3.1.0
+info:
+  title: InsurBank Policy Service API
+  version: 0.1.0
+  description: Tra cứu hợp đồng và lịch kỳ phí. Lỗi theo RFC 9457.
+servers:
+  - url: http://localhost:8080/policy
+    description: Qua API Gateway (local)
+security:
+  - bearerAuth: []
+paths:
+  /v1/policies/{policyId}:
+    get:
+      operationId: getPolicy
+      parameters:
+        - name: policyId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Policy' }
+        '404':
+          description: Không tìm thấy
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/policies/{policyId}/premium-schedules:
+    get:
+      operationId: listPremiumSchedules
+      parameters:
+        - name: policyId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PremiumSchedule' }
+  /v1/policies/{policyId}/remaining-limit:
+    get:
+      operationId: getRemainingLimit
+      summary: Hạn mức bồi thường còn lại theo quyền lợi (Java quyết định số tiền chi trả cuối)
+      parameters:
+        - name: policyId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policyId: { type: string, format: uuid }
+                  annualLimit: { $ref: '#/components/schemas/Money' }
+                  used: { $ref: '#/components/schemas/Money' }
+                  remaining: { $ref: '#/components/schemas/Money' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: string, pattern: '^\d{1,17}(\.\d{1,2})?$' }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+    Policy:
+      type: object
+      required: [id, policyNumber, productCode, status, sumInsured, premium, paymentFrequency, effectiveDate, expiryDate]
+      properties:
+        id: { type: string, format: uuid }
+        policyNumber: { type: string, examples: [SK-2026-000187] }
+        productCode: { type: string, examples: [HEALTH_GOLD] }
+        customerRef: { type: string }
+        status:
+          type: string
+          enum: [PENDING_ISSUE, ACTIVE, GRACE, LAPSED, CANCELLED, EXPIRED]
+        sumInsured: { $ref: '#/components/schemas/Money' }
+        premium: { $ref: '#/components/schemas/Money' }
+        paymentFrequency:
+          type: string
+          enum: [MONTHLY, QUARTERLY, ANNUAL]
+        gracePeriodDays: { type: integer }
+        effectiveDate: { type: string, format: date }
+        expiryDate: { type: string, format: date }
+    PremiumSchedule:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        installmentNo: { type: integer }
+        dueDate: { type: string, format: date }
+        amount: { $ref: '#/components/schemas/Money' }
+        status:
+          type: string
+          enum: [SCHEDULED, COLLECTING, PAID, OVERDUE, CANCELLED]
+        paidAt: { type: [string, 'null'], format: date-time }
+    Problem:
+      type: object
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        correlationId: { type: string }

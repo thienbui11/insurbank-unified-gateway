@@ -1,0 +1,14 @@
+# Profile local: chạy với infra/docker/docker-compose.yml
+spring:
+  datasource:
+    password: ${PAYMENT_DB_PASSWORD:change-me-payment}
+  flyway:
+      locations: classpath:db/migration,classpath:db/migration-local
+  kafka:
+    producer:
+      properties:
+        auto.register.schemas: true       # local: cho phép tự đăng ký schema
+
+logging:
+  level:
+    com.insurbank: DEBUG

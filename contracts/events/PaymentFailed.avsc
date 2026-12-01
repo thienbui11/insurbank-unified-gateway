@@ -1,0 +1,22 @@
+{
+  "type": "record",
+  "name": "PaymentFailed",
+  "namespace": "com.insurbank.events.v1",
+  "doc": "Payment Service phát khi ngân hàng từ chối trừ tiền (trạng thái cuối FAILED). UNKNOWN KHÔNG phát sự kiện này mà chờ đối soát. Topic: insurbank.payment.failed.v1, key = policyId.",
+  "fields": [
+    { "name": "eventId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "occurredAt", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "paymentId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "policyId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "premiumScheduleId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "installmentNo", "type": "int" },
+    { "name": "customerRef", "type": "string" },
+    { "name": "amount", "type": { "type": "bytes", "logicalType": "decimal", "precision": 19, "scale": 2 } },
+    { "name": "currency", "type": "string" },
+    { "name": "channel", "type": "string", "doc": "AUTO_DEBIT | MANUAL_API." },
+    { "name": "failureCode", "type": "string", "doc": "INSUFFICIENT_FUNDS | ACCOUNT_BLOCKED | ACCOUNT_CLOSED | ... (string để mở rộng không phá vỡ consumer)." },
+    { "name": "failureMessage", "type": ["null", "string"], "default": null },
+    { "name": "retryable", "type": "boolean", "default": true, "doc": "Policy dùng để quyết định lên lịch thu lại (OVERDUE + next_attempt_at) hay không." },
+    { "name": "completedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}

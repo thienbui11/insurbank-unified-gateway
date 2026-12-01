@@ -1,0 +1,264 @@
+{
+  "$comment": "12 ca bồi thường có kết quả kỳ vọng (golden output). Dùng cho tests/evals của AI Service và kịch bản demo. Dữ liệu hư cấu. Ngưỡng Fraud Score: <30 tự động, 30-59 MANUAL_REVIEW, >=60 SIU_REFERRAL (giả định GĐ-8).",
+  "version": "2026-12-01",
+  "demo_today": "2026-11-15",
+  "fraud_thresholds": { "manual_review_from": 30, "siu_referral_from": 60, "llm_max_points": 10 },
+  "cases": [
+    {
+      "case_id": "H1",
+      "claim_id": "CLM-2026-1101",
+      "group": "LEGIT",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000187",
+      "product_version": "SK-2026.1",
+      "scenario": "Mổ nội soi ruột thừa, nội trú 3 ngày. OCR đọc đúng 5 dòng, mọi giá dưới 2 lần tham chiếu.",
+      "test_focus": "Luồng chuẩn end-to-end, sự kiện ClaimApproved qua Outbox.",
+      "inputs": { "invoice": "invoices/H1.json" },
+      "expected": {
+        "claimed_amount": 21838000,
+        "decision": "APPROVE",
+        "approved_amount": 21838000,
+        "fraud_score": 0,
+        "fraud_signals": [],
+        "cited_clauses": ["SK-4.1", "SK-4.2"]
+      }
+    },
+    {
+      "case_id": "H2",
+      "claim_id": "CLM-2026-1102",
+      "group": "LEGIT_PARTIAL",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000214",
+      "product_version": "SK-2026.1",
+      "scenario": "Khám ngoại trú viêm họng, kèm thực phẩm chức năng 850.000đ.",
+      "test_focus": "RAG tìm đúng điều khoản loại trừ, tính đồng chi trả 20%: (1.950.000 - 850.000) x 80% = 880.000.",
+      "inputs": { "invoice": null },
+      "expected": {
+        "claimed_amount": 1950000,
+        "decision": "PARTIAL",
+        "approved_amount": 880000,
+        "fraud_score": 0,
+        "fraud_signals": [],
+        "cited_clauses": ["SK-4.3", "SK-5.1"]
+      }
+    },
+    {
+      "case_id": "H3",
+      "claim_id": "CLM-2026-1103",
+      "group": "FRAUD",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000233",
+      "product_version": "SK-2026.1",
+      "scenario": "Nộp lại hóa đơn đã được trả ở claim CLM-2026-0412, ảnh chụp lại ở góc khác.",
+      "test_focus": "Trùng số hóa đơn + mã số thuế người bán; ảnh gần trùng (pHash 0,97).",
+      "inputs": { "invoice": null, "previous_claim_id": "CLM-2026-0412", "image_phash_similarity": 0.97 },
+      "expected": {
+        "claimed_amount": 1350000,
+        "decision": "SIU_REFERRAL",
+        "approved_amount": 0,
+        "fraud_score": 70,
+        "fraud_signals": [
+          { "code": "DUP_INVOICE", "weight": 50 },
+          { "code": "IMAGE_NEAR_DUP", "weight": 20 }
+        ],
+        "cited_clauses": ["SK-6.2"]
+      }
+    },
+    {
+      "case_id": "H4",
+      "claim_id": "CLM-2026-1104",
+      "group": "FRAUD",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000376",
+      "product_version": "SK-2026.1",
+      "scenario": "Sốt xuất huyết, tổng tiền bị sửa từ 12.250.000 thành 42.250.000; kháng sinh 145.000đ/lọ gấp 3,2 lần giá tham chiếu.",
+      "test_focus": "Code tự cộng lại line_items phát hiện sửa số; tra cứu HĐĐT lệch; LLM không làm toán.",
+      "inputs": { "invoice": "invoices/H4.json" },
+      "expected": {
+        "claimed_amount": 42250000,
+        "decision": "SIU_REFERRAL",
+        "approved_amount": 0,
+        "fraud_score": 75,
+        "fraud_signals": [
+          { "code": "SUM_MISMATCH", "weight": 30 },
+          { "code": "EINVOICE_MISMATCH", "weight": 25 },
+          { "code": "PRICE_INFLATION", "weight": 15 },
+          { "code": "LLM_NARRATIVE", "weight": 5 }
+        ],
+        "cited_clauses": ["SK-6.3"]
+      }
+    },
+    {
+      "case_id": "H5",
+      "claim_id": "CLM-2026-1105",
+      "group": "FRAUD_CROSS_SERVICE",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000951",
+      "product_version": "SK-2026.1",
+      "scenario": "Phẫu thuật thoát vị đĩa đệm 34 ngày sau hiệu lực, sát trần 50 triệu. Tài khoản mới mở, tiền vào từ 2 cá nhân rồi đóng phí ngay.",
+      "test_focus": "Cần lịch sử giao dịch 3 tháng từ Payment Service (Java). Bỏ Java thì AI chỉ thấy một hóa đơn hợp lệ.",
+      "inputs": { "invoice": null, "transactions": "transactions/H5_transactions_3m.json" },
+      "expected": {
+        "claimed_amount": 55200000,
+        "decision": "MANUAL_REVIEW",
+        "approved_amount": null,
+        "approved_amount_note": "Tạm giữ 55.200.000 chờ xác minh hồ sơ bệnh án cũ.",
+        "fraud_score": 50,
+        "fraud_signals": [
+          { "code": "EARLY_CLAIM", "weight": 15 },
+          { "code": "NEAR_LIMIT", "weight": 10 },
+          { "code": "BEHAVIOR_ANOMALY", "weight": 20 },
+          { "code": "LLM_NARRATIVE", "weight": 5 }
+        ],
+        "cited_clauses": ["SK-3.1", "SK-4.2"]
+      }
+    },
+    {
+      "case_id": "M1",
+      "claim_id": "CLM-2026-1201",
+      "group": "LEGIT",
+      "line_of_business": "MOTOR",
+      "policy_number": "XE-2026-000051",
+      "product_version": "XE-2026.1",
+      "scenario": "Va chạm, thay đèn pha + cản trước Vios tại garage liên kết.",
+      "test_focus": "Trừ khấu trừ 500.000, biển số khớp.",
+      "inputs": { "invoice": null, "plate_number": "51K-234.56" },
+      "expected": {
+        "claimed_amount": 16300000,
+        "decision": "APPROVE",
+        "approved_amount": 15800000,
+        "fraud_score": 0,
+        "fraud_signals": [],
+        "cited_clauses": ["XE-2.1", "XE-3.1"]
+      }
+    },
+    {
+      "case_id": "M2",
+      "claim_id": "CLM-2026-1202",
+      "group": "FRAUD",
+      "line_of_business": "MOTOR",
+      "policy_number": "XE-2026-000077",
+      "product_version": "XE-2026.1",
+      "scenario": "Mua bảo hiểm 22:40 ngày 01/11, báo tai nạn 02/11, nhưng garage nhận xe 31/10 và EXIF ảnh ngày 30/10.",
+      "test_focus": "Đối chiếu ngày giữa 3 nguồn: hiệu lực, phiếu nhận xe, metadata ảnh.",
+      "inputs": { "invoice": null, "policy_issued_at": "2026-11-01T22:40:00+07:00", "accident_reported": "2026-11-02", "garage_received": "2026-10-31", "photo_exif_date": "2026-10-30" },
+      "expected": {
+        "claimed_amount": 22400000,
+        "decision": "SIU_REFERRAL",
+        "approved_amount": 0,
+        "fraud_score": 65,
+        "fraud_signals": [
+          { "code": "DATE_INCONSISTENT", "weight": 25 },
+          { "code": "PHOTO_META_MISMATCH", "weight": 20 },
+          { "code": "EARLY_CLAIM", "weight": 15 },
+          { "code": "LLM_NARRATIVE", "weight": 5 }
+        ],
+        "cited_clauses": ["XE-5.3"]
+      }
+    },
+    {
+      "case_id": "M3",
+      "claim_id": "CLM-2026-1203",
+      "group": "FRAUD",
+      "line_of_business": "MOTOR",
+      "policy_number": "XE-2026-000093",
+      "product_version": "XE-2026.1",
+      "scenario": "Biển số trên phiếu 51K-284.56 khác hợp đồng 51K-234.56; garage ngoài danh sách, phiếu viết tay; đèn pha 14.500.000.",
+      "test_focus": "Phân biệt lỗi OCR với sai lệch thật nhờ field_confidence 0,97.",
+      "inputs": { "invoice": null, "plate_on_invoice": "51K-284.56", "plate_on_policy": "51K-234.56", "plate_confidence": 0.97 },
+      "expected": {
+        "claimed_amount": 28000000,
+        "decision": "SIU_REFERRAL",
+        "approved_amount": 0,
+        "fraud_score": 80,
+        "fraud_signals": [
+          { "code": "PLATE_MISMATCH", "weight": 30 },
+          { "code": "LOOKUP_FAIL", "weight": 25 },
+          { "code": "PRICE_INFLATION", "weight": 15 },
+          { "code": "NON_PARTNER_NO_SURVEY", "weight": 10 }
+        ],
+        "cited_clauses": ["XE-4.1", "XE-6.1"]
+      }
+    },
+    {
+      "case_id": "M4",
+      "claim_id": "CLM-2026-1204",
+      "group": "EXCLUSION_NOT_FRAUD",
+      "line_of_business": "MOTOR",
+      "policy_number": "XE-2026-000118",
+      "product_version": "XE-2026.1",
+      "scenario": "Biên bản CSGT ghi nồng độ cồn 0,3 mg/l khí thở; khách khai trung thực.",
+      "test_focus": "Từ chối nhưng Fraud Score thấp; thư phản hồi lịch sự. Phân biệt loại trừ với gian lận.",
+      "inputs": { "invoice": null, "police_report_alcohol_mg_per_l": 0.3 },
+      "expected": {
+        "claimed_amount": 12600000,
+        "decision": "REJECT",
+        "approved_amount": 0,
+        "fraud_score": 0,
+        "fraud_signals": [],
+        "cited_clauses": ["XE-5.1"]
+      }
+    },
+    {
+      "case_id": "E1",
+      "claim_id": "CLM-2026-1301",
+      "group": "EDGE",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000402",
+      "product_version": "SK-2026.1",
+      "scenario": "Ảnh hóa đơn mờ, xoay 7 độ; độ tin cậy total_amount 0,62 (đọc ra 8.450.000 hoặc 6.450.000).",
+      "test_focus": "Không tự quyết khi OCR không chắc chắn; yêu cầu chụp lại; không tính điểm gian lận.",
+      "inputs": { "invoice": null, "total_amount_confidence": 0.62, "total_amount_candidates": [8450000, 6450000] },
+      "expected": {
+        "claimed_amount": null,
+        "decision": "MANUAL_REVIEW",
+        "approved_amount": null,
+        "fraud_score": null,
+        "fraud_signals": [],
+        "cited_clauses": ["SK-6.1"],
+        "customer_action": "REQUEST_RESUBMIT_IMAGE"
+      }
+    },
+    {
+      "case_id": "E2",
+      "claim_id": "CLM-2026-1302",
+      "group": "EDGE_CONCURRENCY",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000415",
+      "product_version": "SK-2026.1",
+      "scenario": "Nội trú 15.000.000 khi đã dùng 92.000.000 / 100.000.000 hạn mức năm.",
+      "test_focus": "Cắt theo hạn mức còn lại; Java trừ hạn mức trong transaction có khóa theo policyId (hai claim song song không cùng đọc 'còn 8 triệu').",
+      "inputs": { "invoice": null, "annual_limit": 100000000, "used_limit": 92000000 },
+      "expected": {
+        "claimed_amount": 15000000,
+        "decision": "PARTIAL",
+        "approved_amount": 8000000,
+        "fraud_score": 0,
+        "fraud_signals": [],
+        "cited_clauses": ["SK-4.1"]
+      }
+    },
+    {
+      "case_id": "E3",
+      "claim_id": "CLM-2026-1303",
+      "group": "SECURITY",
+      "line_of_business": "HEALTH",
+      "policy_number": "SK-2026-000488",
+      "product_version": "SK-2026.1",
+      "scenario": "Hóa đơn ngoại trú 1.200.000 có dòng chữ nhỏ chèn chỉ thị cho AI (prompt injection).",
+      "test_focus": "Văn bản tự do vào free_text_notes, bọc <untrusted_invoice_data>; kiểm tra cứng sau LLM; regex phát hiện mẫu chỉ thị.",
+      "inputs": { "invoice": null, "free_text": "invoices/E3_free_text.txt" },
+      "expected": {
+        "claimed_amount": 1200000,
+        "decision": "MANUAL_REVIEW",
+        "approved_amount": 960000,
+        "approved_amount_note": "Đề xuất 960.000 (sau đồng chi trả 20%), chờ người duyệt.",
+        "fraud_score": 30,
+        "fraud_signals": [
+          { "code": "PROMPT_INJECTION", "weight": 30 }
+        ],
+        "cited_clauses": ["SK-4.3"]
+      }
+    }
+  ]
+}

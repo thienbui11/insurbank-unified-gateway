@@ -1,0 +1,13 @@
+{
+  "$comment": "Payload Java (Payment Service) gửi sang AI Service cho ca H5. Khớp với ledger trong seed/payment_seed.sql (account CUS-00932).",
+  "customer_id": "CUS-00932",
+  "account_opened": "2026-09-15",
+  "transactions": [
+    { "date": "2026-09-18", "type": "CREDIT", "amount": 15000000, "counterparty": "CA NHAN - LE THI H." },
+    { "date": "2026-09-18", "type": "CREDIT", "amount": 20000000, "counterparty": "CA NHAN - PHAM VAN K." },
+    { "date": "2026-09-20", "type": "DEBIT", "amount": 34800000, "counterparty": "PHI BAO HIEM SK-2026-000951", "channel": "AUTO_DEBIT" },
+    { "date": "2026-10-02", "type": "DEBIT", "amount": 150000, "counterparty": "PHI DICH VU" }
+  ],
+  "salary_credits_3m": 0,
+  "balance_now": 50000
+}

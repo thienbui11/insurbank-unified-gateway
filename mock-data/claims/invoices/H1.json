@@ -1,0 +1,24 @@
+{
+  "invoice_type": "HOSPITAL",
+  "invoice_no": "00012873",
+  "lookup_code": "AP2026-7KQ9X1",
+  "seller_name": "Benh vien Da khoa An Phuc",
+  "seller_tax_code": "0319876543",
+  "buyer_name": "Nguyen Minh Anh",
+  "issue_date": "2026-10-05",
+  "service_start": "2026-10-02",
+  "service_end": "2026-10-05",
+  "diagnosis_or_damage": "K35.8 Viem ruot thua cap",
+  "plate_number": null,
+  "line_items": [
+    { "description": "Giuong benh thuong", "item_code": "MED-ROOM-STD", "quantity": 3, "unit_price": 1500000, "amount": 4500000 },
+    { "description": "Phau thuat noi soi cat ruot thua", "item_code": "MED-APPX-LAP", "quantity": 1, "unit_price": 13500000, "amount": 13500000 },
+    { "description": "Chup CT o bung co can quang", "item_code": "MED-CT-ABD", "quantity": 1, "unit_price": 2400000, "amount": 2400000 },
+    { "description": "Ceftriaxone 1g", "item_code": "MED-CEF-1G", "quantity": 6, "unit_price": 48000, "amount": 288000 },
+    { "description": "Xet nghiem mau, sinh hoa", "item_code": null, "quantity": 1, "unit_price": 1150000, "amount": 1150000 }
+  ],
+  "total_amount": 21838000,
+  "currency": "VND",
+  "field_confidence": { "total_amount": 0.98, "invoice_no": 0.99, "seller_tax_code": 0.97, "issue_date": 0.98 },
+  "free_text_notes": null
+}

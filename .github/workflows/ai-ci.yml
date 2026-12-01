@@ -1,0 +1,40 @@
+name: AI Service CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/ai-intelligent-service/**"
+      - "mock-data/**"
+      - ".github/workflows/ai-ci.yml"
+  pull_request:
+    paths:
+      - "services/ai-intelligent-service/**"
+      - "mock-data/**"
+      - ".github/workflows/ai-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: services/ai-intelligent-service
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      VISION_PROVIDER: fake          # CI không gọi LLM thật, không cần API key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run mypy src
+      - run: uv run pytest

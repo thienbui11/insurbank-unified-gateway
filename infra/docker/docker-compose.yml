@@ -1,0 +1,150 @@
+# Hạ tầng local cho InsurBank. Chạy từ gốc repo:
+#   docker compose -f infra/docker/docker-compose.yml --env-file .env up -d
+#   (hoặc `make infra-up`; thêm Ollama: `make infra-up-llm`)
+# Các service ứng dụng chạy từ IDE / mvn spring-boot:run với profile `local`.
+name: insurbank
+
+x-postgres-healthcheck: &pg-health
+  interval: 5s
+  timeout: 3s
+  retries: 20
+
+services:
+  # ---------- Database-per-Service (ADR-0003) ----------
+  policy-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: policy_db
+      POSTGRES_USER: ${POLICY_DB_USER:-policy_app}
+      POSTGRES_PASSWORD: ${POLICY_DB_PASSWORD:?Đặt POLICY_DB_PASSWORD trong .env}
+      TZ: UTC
+    ports: ["5433:5432"]
+    volumes: [policy-db-data:/var/lib/postgresql/data]
+    healthcheck:
+      <<: *pg-health
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d policy_db"]
+
+  payment-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payment_db
+      POSTGRES_USER: ${PAYMENT_DB_USER:-payment_app}
+      POSTGRES_PASSWORD: ${PAYMENT_DB_PASSWORD:?Đặt PAYMENT_DB_PASSWORD trong .env}
+      TZ: UTC
+    ports: ["5434:5432"]
+    volumes: [payment-db-data:/var/lib/postgresql/data]
+    healthcheck:
+      <<: *pg-health
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d payment_db"]
+
+  ai-db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ai_db
+      POSTGRES_USER: ${AI_DB_USER:-ai_app}
+      POSTGRES_PASSWORD: ${AI_DB_PASSWORD:?Đặt AI_DB_PASSWORD trong .env}
+      TZ: UTC
+    ports: ["5435:5432"]
+    volumes:
+      - ai-db-data:/var/lib/postgresql/data
+      - ./initdb/ai-db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *pg-health
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ai_db"]
+
+  # ---------- Redis: distributed lock + rate limit ----------
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Đặt REDIS_PASSWORD trong .env}", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  # ---------- Kafka (KRaft, không ZooKeeper) ----------
+  kafka:
+    image: confluentinc/cp-kafka:7.9.1
+    hostname: kafka
+    ports: ["9092:9092"]
+    environment:
+      CLUSTER_ID: "q1Sh-9_ISia_zwGINzRvyQ"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENERS: PLAINTEXT://kafka:29092,CONTROLLER://kafka:29093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"     # topic tạo tường minh bởi kafka-init
+      KAFKA_LOG_RETENTION_HOURS: 168
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server kafka:29092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  # Tạo topic một lần rồi thoát. 3 partition, key = policyId giữ thứ tự theo hợp đồng.
+  kafka-init:
+    image: confluentinc/cp-kafka:7.9.1
+    depends_on:
+      kafka: { condition: service_healthy }
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        for t in insurbank.policy.premium-due.v1 insurbank.payment.succeeded.v1 insurbank.payment.failed.v1 insurbank.claim.approved.v1; do
+          kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions 3 --replication-factor 1
+        done
+    restart: "no"
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.9.1
+    depends_on:
+      kafka: { condition: service_healthy }
+    ports: ["8081:8081"]
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:29092
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: backward    # ADR-0004
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8081/subjects >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    depends_on:
+      kafka: { condition: service_healthy }
+      schema-registry: { condition: service_healthy }
+    ports: ["8090:8080"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: insurbank-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+
+  # ---------- Vision LLM dự phòng (ADR-0009). Bật bằng --profile llm ----------
+  ollama:
+    image: ollama/ollama:0.7.0           # Qwen2.5-VL cần Ollama >= 0.7
+    profiles: ["llm"]
+    ports: ["11434:11434"]
+    volumes: [ollama-models:/root/.ollama]
+    # Sau khi chạy: docker compose exec ollama ollama pull qwen2.5vl:7b
+
+volumes:
+  policy-db-data:
+  payment-db-data:
+  ai-db-data:
+  redis-data:
+  kafka-data:
+  ollama-models:

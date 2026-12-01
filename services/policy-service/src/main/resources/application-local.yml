@@ -1,0 +1,14 @@
+# Profile local: chạy với infra/docker/docker-compose.yml
+spring:
+  datasource:
+    password: ${POLICY_DB_PASSWORD:change-me-policy}
+  flyway:
+      # không có migration riêng cho local
+  kafka:
+    producer:
+      properties:
+        auto.register.schemas: true       # local: cho phép tự đăng ký schema
+
+logging:
+  level:
+    com.insurbank: DEBUG

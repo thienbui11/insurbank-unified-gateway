@@ -1,0 +1,9 @@
+item_code,description,reference_price_vnd,line_of_business
+MED-ROOM-STD,Giường bệnh thường/ngày,1200000,HEALTH
+MED-APPX-LAP,Phẫu thuật nội soi cắt ruột thừa,12000000,HEALTH
+MED-CT-ABD,Chụp CT ổ bụng có cản quang,2500000,HEALTH
+MED-CEF-1G,Ceftriaxone 1g (lọ),45000,HEALTH
+AUTO-HEAD-VIOS,Đèn pha Toyota Vios 2022 (bên trái),6800000,MOTOR
+AUTO-BUMP-VIOS,Cản trước Toyota Vios 2022,4200000,MOTOR
+AUTO-PAINT-PANEL,Sơn 1 tấm thân xe,1500000,MOTOR
+AUTO-LABOR-HR,Nhân công/giờ,350000,MOTOR

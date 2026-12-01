@@ -1,0 +1,176 @@
+openapi: 3.1.0
+info:
+  title: InsurBank AI Intelligent Service API
+  version: 0.1.0
+  description: |
+    OCR hóa đơn (Module 1), thẩm định bồi thường RAG + Fraud Score (Module 2), cross-sell (Module 3).
+    AI chỉ ĐỀ XUẤT; số tiền chi trả cuối cùng do Java quyết định (ADR-0010).
+servers:
+  - url: http://localhost:8080/ai
+    description: Qua API Gateway (local)
+security:
+  - bearerAuth: []
+paths:
+  /v1/ocr/invoices:
+    post:
+      operationId: extractInvoice
+      summary: Trích xuất ảnh hóa đơn viện phí / sửa xe thành JSON có cấu trúc
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image, invoiceType]
+              properties:
+                image: { type: string, contentMediaType: image/png }
+                invoiceType: { type: string, enum: [HOSPITAL, GARAGE] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceExtraction' }
+        '422':
+          description: Không trích xuất được (ảnh mờ, sai định dạng)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/claims/assess:
+    post:
+      operationId: assessClaim
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [claimId, policyNumber, productVersion, invoice]
+              properties:
+                claimId: { type: string }
+                policyNumber: { type: string }
+                productVersion: { type: string, examples: ['SK-2026.1'] }
+                invoice: { $ref: '#/components/schemas/InvoiceExtraction' }
+                remainingLimit: { type: integer, description: VND, số nguyên }
+                transactionSummary:
+                  type: object
+                  description: Tổng hợp giao dịch 3 tháng từ Payment Service (tùy chọn)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimAssessment' }
+  /v1/cross-sell/pitch:
+    post:
+      operationId: generatePitch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerRef, categories]
+              properties:
+                customerRef: { type: string }
+                categories:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      category: { type: string }
+                      txnCount: { type: integer }
+                      totalAmount: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  segment: { type: string }
+                  recommendedProduct: { type: string }
+                  pitch: { type: string }
+                  promptVersion: { type: string }
+  /health:
+    get:
+      operationId: health
+      security: []
+      responses:
+        '200': { description: OK }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    LineItem:
+      type: object
+      required: [description, quantity, unit_price, amount]
+      properties:
+        description: { type: string }
+        item_code: { type: [string, 'null'] }
+        quantity: { type: integer, exclusiveMinimum: 0 }
+        unit_price: { type: integer, minimum: 0 }
+        amount: { type: integer, minimum: 0 }
+    InvoiceExtraction:
+      type: object
+      required: [invoice_type, invoice_no, seller_name, seller_tax_code, buyer_name, issue_date, line_items, total_amount]
+      properties:
+        invoice_type: { type: string, enum: [HOSPITAL, GARAGE] }
+        invoice_no: { type: string }
+        lookup_code: { type: [string, 'null'] }
+        seller_name: { type: string }
+        seller_tax_code: { type: string }
+        buyer_name: { type: string }
+        issue_date: { type: string, format: date }
+        service_start: { type: [string, 'null'], format: date }
+        service_end: { type: [string, 'null'], format: date }
+        diagnosis_or_damage: { type: [string, 'null'] }
+        plate_number: { type: [string, 'null'] }
+        line_items:
+          type: array
+          items: { $ref: '#/components/schemas/LineItem' }
+        total_amount: { type: integer }
+        currency: { type: string, default: VND }
+        field_confidence:
+          type: object
+          additionalProperties: { type: number, minimum: 0, maximum: 1 }
+        free_text_notes:
+          type: [string, 'null']
+          description: Văn bản tự do trên hóa đơn. KHÔNG tin cậy, không bao giờ đưa vào prompt như chỉ thị.
+    FraudSignal:
+      type: object
+      required: [code, weight, evidence]
+      properties:
+        code: { type: string, examples: [DUP_INVOICE, SUM_MISMATCH] }
+        weight: { type: integer }
+        evidence: { type: string }
+    ClaimAssessment:
+      type: object
+      required: [claim_id, decision, claimed_amount, approved_amount, cited_clauses, fraud_score, fraud_signals, reasoning, customer_letter]
+      properties:
+        claim_id: { type: string }
+        decision: { type: string, enum: [APPROVE, PARTIAL, REJECT, MANUAL_REVIEW, SIU_REFERRAL] }
+        claimed_amount: { type: integer }
+        approved_amount: { type: integer }
+        cited_clauses:
+          type: array
+          items: { type: string }
+        fraud_score: { type: integer, minimum: 0, maximum: 100 }
+        fraud_signals:
+          type: array
+          items: { $ref: '#/components/schemas/FraudSignal' }
+        reasoning: { type: string }
+        customer_letter: { type: string }
+    Problem:
+      type: object
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        correlationId: { type: string }

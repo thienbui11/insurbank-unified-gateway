@@ -1,0 +1,20 @@
+{
+  "type": "record",
+  "name": "PremiumDue",
+  "namespace": "com.insurbank.events.v1",
+  "doc": "Policy Service phát khi một kỳ phí đến hạn và được chuyển sang COLLECTING. Topic: insurbank.policy.premium-due.v1, key = policyId.",
+  "fields": [
+    { "name": "eventId", "type": { "type": "string", "logicalType": "uuid" }, "doc": "= outbox_event.id; consumer dùng làm khóa inbox." },
+    { "name": "occurredAt", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Thời điểm UTC." },
+    { "name": "policyId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "policyNumber", "type": "string" },
+    { "name": "premiumScheduleId", "type": { "type": "string", "logicalType": "uuid" }, "doc": "Payment dùng để chống thu trùng một kỳ (partial unique index)." },
+    { "name": "installmentNo", "type": "int" },
+    { "name": "dueDate", "type": { "type": "int", "logicalType": "date" } },
+    { "name": "amount", "type": { "type": "bytes", "logicalType": "decimal", "precision": 19, "scale": 2 } },
+    { "name": "currency", "type": "string", "doc": "ISO 4217, VD: VND." },
+    { "name": "customerRef", "type": "string", "doc": "CIF ngân hàng, không phải PII thô." },
+    { "name": "debitAccountRef", "type": "string", "doc": "Token tài khoản đã ủy quyền trích nợ." },
+    { "name": "collectAttempt", "type": "int", "doc": "Lần thu thứ mấy của kỳ này. Payment ghép thành idempotency key autodebit:{premiumScheduleId}:{collectAttempt}." }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "type": "record",
+  "name": "PaymentSucceeded",
+  "namespace": "com.insurbank.events.v1",
+  "doc": "Payment Service phát khi ngân hàng xác nhận trừ tiền thành công. Topic: insurbank.payment.succeeded.v1, key = policyId. Consumer: Policy (đánh dấu PAID), AI Service (cross-sell).",
+  "fields": [
+    { "name": "eventId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "occurredAt", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "paymentId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "policyId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "premiumScheduleId", "type": { "type": "string", "logicalType": "uuid" } },
+    { "name": "installmentNo", "type": "int" },
+    { "name": "customerRef", "type": "string" },
+    { "name": "amount", "type": { "type": "bytes", "logicalType": "decimal", "precision": 19, "scale": 2 } },
+    { "name": "currency", "type": "string" },
+    { "name": "channel", "type": "string", "doc": "AUTO_DEBIT | MANUAL_API. Dùng string thay vì enum để thêm kênh mới không làm vỡ consumer cũ." },
+    { "name": "bankReference", "type": "string" },
+    { "name": "completedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
