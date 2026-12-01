@@ -23,10 +23,13 @@ public abstract class AbstractPaymentIT {
 
     private static final String REDIS_PASSWORD = "it-redis";
 
+    // Mỗi Spring context được cache (khác @MockitoBean / property) giữ một pool Hikari 20 kết nối:
+    // nâng max_connections (mặc định 100) để nhiều context cùng sống không bị "too many clients"
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
             .withDatabaseName("payment_db")
             .withUsername("payment_app")
-            .withPassword("it-password");
+            .withPassword("it-password")
+            .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=300");
 
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine")
             .withCommand("redis-server", "--requirepass", REDIS_PASSWORD)
