@@ -14,9 +14,21 @@
 | Wiring | `config/PaymentConfig.java` (use case tạo bằng `@Bean`, không annotation Spring trong service) |
 | IT | `ExecuteAutoDebitIT` (50 luồng, hết tiền, tài khoản khóa), `AutoDebitBankTimeoutIT` (UNKNOWN) |
 
+## Đã hiện thực (Tuần 3)
+
+| Thành phần | File |
+| --- | --- |
+| Redis lock | `application/port/out/DistributedLockPort.java`, `infrastructure/lock/RedissonDistributedLockAdapter.java` |
+| Inbox | `application/port/out/InboxPort.java`, `infrastructure/inbox/JdbcInboxAdapter.java` (ghi trong TX1) |
+| Consumer | `adapter/in/messaging/PremiumDueConsumer.java`, `infrastructure/messaging/KafkaConsumerConfig.java` (retry/DLT) |
+| Outbox relay | `infrastructure/outbox/OutboxRelay.java`, `OutboxAvroConverter.java` (JSONB → Avro theo schema) |
+| IT | `RedissonDistributedLockAdapterIT`, `AutoDebitWithoutRedisLockIT`, `PremiumDueConsumerIT`, `OutboxRelayIT` (Kafka thật, Schema Registry `mock://`, nền `AbstractKafkaIT`) |
+
 - Profile mặc định **không có** `CoreBankPort`: chưa có adapter ngân hàng thật thì ứng dụng không khởi động (cố ý, tránh chạy production với ngân hàng giả). Chạy local dùng profile `local`.
-- Luồng Kafka chưa dùng bảng `idempotency_key`: lặp lệnh được chặn bởi tra `payment.idempotency_key` + partial unique index (+ inbox ở Tuần 3). Bảng `idempotency_key` dành cho `POST /payments` (Idempotency-Key header).
-- Chưa có: Redis lock quanh use case, `PremiumDueConsumer`, `OutboxRelay`, job đối soát UNKNOWN (Tuần 3).
+- Luồng Kafka không dùng bảng `idempotency_key`: lặp lệnh được chặn bởi inbox (`processed_event`, theo `eventId`), tra `payment.idempotency_key` và partial unique index. Bảng `idempotency_key` dành cho `POST /payments` (Idempotency-Key header).
+- Thứ tự trong `ExecuteAutoDebitService`: đọc theo khóa idempotency (không lock) → Redis lock → TX1 (inbox + INSERT payment + PROCESSING) → ngân hàng → TX2 → unlock. Lock bận → `LockNotAcquiredException`, chưa ghi gì, Kafka giao lại.
+- **Inbox nằm trong TX1**, không phải transaction riêng (ADR-0011): commit inbox trước rồi pod chết thì sự kiện mất.
+- Chưa có: job đối soát UNKNOWN / PROCESSING treo, job dọn `outbox_event` / `processed_event`, `POST /payments`.
 
 ## Máy trạng thái `payment.status`
 
@@ -54,5 +66,8 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 ## Kafka
 
 - Consume: `insurbank.policy.premium-due.v1` (thu phí), `insurbank.claim.approved.v1` (chi bồi thường, Tuần 6).
-- Produce qua outbox: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, key `policyId`.
-- `auto.register.schemas: false` ở mặc định; chỉ profile local bật true.
+- Produce qua outbox: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, key `policyId`, header `event_id` (= `outbox_event.id`) + header lưu trong cột `headers` (`correlation_id`).
+- `auto.register.schemas: false` ở mặc định; chỉ profile local bật true. Subject `insurbank.policy.premium-due.v1.DLT-value` cũng phải được đăng ký (cùng schema `PremiumDue`).
+- Lỗi consumer (`KafkaConsumerConfig`): lỗi tạm thời retry vô hạn, backoff 1 s → 60 s; `InvalidMessageException` / deserialize lỗi → `<topic>.DLT`. Ack từng record, `max-poll-records: 20`.
+- Relay: lỗi Kafka giữ `NEW` (`attempts` + `last_error`); payload không chuyển được sang Avro → `FAILED`. Metric `outbox.oldest.new.age` (giây), `outbox.relay.events{result}`.
+- Profile `test` tắt listener và relay (`insurbank.kafka.listeners.auto-startup`, `insurbank.outbox.relay.enabled`); `AbstractKafkaIT` bật lại. Relay trong IT không tự chạy, test gọi `relayPending()`.
