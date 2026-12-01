@@ -45,7 +45,7 @@ spring:
       properties:
         specific.avro.reader: true
     properties:
-      schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8081}
+      schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
   security:
     oauth2:
       resourceserver:

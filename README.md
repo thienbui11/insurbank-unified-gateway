@@ -85,7 +85,7 @@ make infra-down
 | ai-db (PostgreSQL 16 + pgvector) | 5435 | DB `ai_db` |
 | Redis 7 | 6379 | Distributed lock |
 | Kafka (KRaft) | 9092 | Broker đơn cho dev |
-| Schema Registry | 8081 | Avro, compatibility BACKWARD |
+| Schema Registry | 8085 | Avro, compatibility BACKWARD |
 | Kafka UI | 8090 | Quan sát topic và message |
 | Ollama | 11434 | Profile `llm` |
 

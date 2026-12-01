@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     # Hạ tầng
     database_url: str = "postgresql+asyncpg://ai_app:change-me-ai@localhost:5435/ai_db"
     kafka_bootstrap_servers: str = "localhost:9092"
-    schema_registry_url: str = "http://localhost:8081"
+    schema_registry_url: str = "http://localhost:8085"
 
     # Fraud Score (ADR-0010, giả định GĐ-8)
     fraud_manual_review_from: int = 30
