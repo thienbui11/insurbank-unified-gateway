@@ -1,0 +1,9 @@
+# Profile test cho *IT (Testcontainers). Datasource và Redis do AbstractPaymentIT cấp qua @DynamicPropertySource.
+spring:
+  flyway:
+    # Thêm ngân hàng giả lập (V5) giống profile local
+    locations: classpath:db/migration,classpath:db/migration-local
+
+logging:
+  level:
+    com.insurbank: INFO

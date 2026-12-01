@@ -2,6 +2,22 @@
 
 Đọc kèm `CLAUDE.md` gốc. Thiết kế chi tiết: ADR-0005, 0006, 0007, `docs/database-schema.md`.
 
+## Đã hiện thực (Tuần 1)
+
+| Thành phần | File |
+| --- | --- |
+| Aggregate + máy trạng thái | `domain/model/Payment.java`, `PaymentStatus.java`, `Money.java`, `InstallmentCharge.java` |
+| Use case auto-debit | `application/service/ExecuteAutoDebitService.java` (TX1 → ngân hàng → TX2 bằng `TransactionOperations`) |
+| Persistence | `adapter/out/persistence/*` (JPA + `@Version`, lịch sử trạng thái bằng JDBC) |
+| Outbox | `infrastructure/outbox/JdbcOutboxAdapter.java` (payload JSONB theo tên field Avro) |
+| Ngân hàng giả lập | `adapter/out/bank/MockCoreBankAdapter.java` (`@Profile({"local","test"})`, `FOR UPDATE`, idempotent theo `external_ref`) |
+| Wiring | `config/PaymentConfig.java` (use case tạo bằng `@Bean`, không annotation Spring trong service) |
+| IT | `ExecuteAutoDebitIT` (50 luồng, hết tiền, tài khoản khóa), `AutoDebitBankTimeoutIT` (UNKNOWN) |
+
+- Profile mặc định **không có** `CoreBankPort`: chưa có adapter ngân hàng thật thì ứng dụng không khởi động (cố ý, tránh chạy production với ngân hàng giả). Chạy local dùng profile `local`.
+- Luồng Kafka chưa dùng bảng `idempotency_key`: lặp lệnh được chặn bởi tra `payment.idempotency_key` + partial unique index (+ inbox ở Tuần 3). Bảng `idempotency_key` dành cho `POST /payments` (Idempotency-Key header).
+- Chưa có: Redis lock quanh use case, `PremiumDueConsumer`, `OutboxRelay`, job đối soát UNKNOWN (Tuần 3).
+
 ## Máy trạng thái `payment.status`
 
 | Từ | Sang | Khi nào |

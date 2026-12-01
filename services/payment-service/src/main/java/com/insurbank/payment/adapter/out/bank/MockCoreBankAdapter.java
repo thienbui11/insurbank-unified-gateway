@@ -1,0 +1,155 @@
+package com.insurbank.payment.adapter.out.bank;
+
+import com.insurbank.payment.application.port.out.CoreBankPort;
+import com.insurbank.payment.application.port.out.IdGenerator;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Core banking giả lập trên schema {@code mock_core_bank} (V5, chỉ profile {@code local}/{@code test}, ADR-0008 G6).
+ *
+ * <p>Hành xử như một ngân hàng thật ở những điểm quan trọng cho demo:
+ *
+ * <ul>
+ *   <li><b>Transaction riêng</b> ({@code REQUIRES_NEW}): ngân hàng là hệ thống khác, không chung transaction với
+ *       Payment Service.
+ *   <li><b>Khóa bi quan</b> {@code SELECT ... FOR UPDATE} trên tài khoản: số dư là dòng "nóng", nhiều lệnh trích
+ *       cùng lúc phải xếp hàng; optimistic lock ở đây sẽ thất bại và retry hàng loạt.
+ *   <li><b>Idempotent theo {@code external_ref}</b> (bảng {@code debit_request}): kiểm tra SAU khi đã khóa tài
+ *       khoản, nên hai lệnh cùng ref chạy song song cũng chỉ trừ một lần.
+ *   <li>{@code CHECK (balance >= 0)} trong DB là lưới an toàn cuối nếu code kiểm tra số dư sai.
+ * </ul>
+ *
+ * <p>Production thay bằng adapter gọi API ngân hàng (timeout + circuit breaker, không retry lệnh trừ tiền). Profile
+ * mặc định cố ý KHÔNG có {@link CoreBankPort}: thiếu adapter thật thì ứng dụng không khởi động, thay vì âm thầm
+ * dùng ngân hàng giả.
+ */
+@Component
+@Profile({"local", "test"})
+class MockCoreBankAdapter implements CoreBankPort {
+
+    private static final Logger log = LoggerFactory.getLogger(MockCoreBankAdapter.class);
+
+    private static final String LOCK_ACCOUNT = """
+            SELECT id, currency, balance, status FROM mock_core_bank.account
+            WHERE account_ref = ? FOR UPDATE
+            """;
+    private static final String FIND_REQUEST = """
+            SELECT result, bank_reference FROM mock_core_bank.debit_request WHERE external_ref = ?
+            """;
+    private static final String DEBIT_BALANCE = """
+            UPDATE mock_core_bank.account
+            SET balance = balance - ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND balance >= ?
+            RETURNING balance
+            """;
+    private static final String INSERT_LEDGER = """
+            INSERT INTO mock_core_bank.ledger_entry
+                (account_id, direction, amount, balance_after, category, merchant_name, external_ref, booked_at)
+            VALUES (?, 'D', ?, ?, 'PREMIUM', 'InsurBank', ?, ?)
+            """;
+    private static final String INSERT_REQUEST = """
+            INSERT INTO mock_core_bank.debit_request
+                (external_ref, account_id, amount, result, bank_reference, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """;
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate bankTx;
+    private final IdGenerator ids;
+    private final Clock clock;
+
+    MockCoreBankAdapter(JdbcTemplate jdbc, PlatformTransactionManager txManager, IdGenerator ids, Clock clock) {
+        this.jdbc = jdbc;
+        this.ids = ids;
+        this.clock = clock;
+        this.bankTx = new TransactionTemplate(txManager);
+        this.bankTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.bankTx.setTimeout(5); // giây: chờ khóa tài khoản quá lâu → lỗi → use case ghi UNKNOWN
+    }
+
+    @Override
+    public BankDebitOutcome debit(DebitInstruction instruction) {
+        return bankTx.execute(status -> debitInBankTransaction(instruction));
+    }
+
+    private BankDebitOutcome debitInBankTransaction(DebitInstruction in) {
+        List<Account> accounts = jdbc.query(
+                LOCK_ACCOUNT,
+                (rs, i) -> new Account(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("currency"),
+                        rs.getBigDecimal("balance"),
+                        rs.getString("status")),
+                in.accountRef());
+        if (accounts.isEmpty()) {
+            return new BankDebitOutcome.Declined("ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản trích nợ", false);
+        }
+        Account account = accounts.getFirst();
+
+        // Đã khóa tài khoản rồi mới kiểm tra external_ref: lệnh trùng chạy song song cũng thấy kết quả của nhau
+        List<BankDebitOutcome> previous = jdbc.query(
+                FIND_REQUEST, (rs, i) -> replay(rs.getString("result"), rs.getString("bank_reference")),
+                in.externalRef());
+        if (!previous.isEmpty()) {
+            log.info("Mock bank: external_ref {} đã xử lý, trả lại kết quả cũ", in.externalRef());
+            return previous.getFirst();
+        }
+
+        Instant now = clock.instant();
+        BigDecimal amount = in.amount().amount();
+        if (!account.currency().equals(in.amount().currencyCode())) {
+            return new BankDebitOutcome.Declined("CURRENCY_MISMATCH", "Tài khoản khác loại tiền", false);
+        }
+        if (!"ACTIVE".equals(account.status())) {
+            record(in, account, "ACCOUNT_BLOCKED", null, now);
+            return new BankDebitOutcome.Declined("ACCOUNT_BLOCKED", "Tài khoản " + account.status(), false);
+        }
+
+        List<BigDecimal> newBalance =
+                jdbc.queryForList(DEBIT_BALANCE, BigDecimal.class, amount, Timestamp.from(now), account.id(), amount);
+        if (newBalance.isEmpty()) {
+            record(in, account, "INSUFFICIENT_FUNDS", null, now);
+            return new BankDebitOutcome.Declined("INSUFFICIENT_FUNDS", "Số dư không đủ", true);
+        }
+
+        String bankReference = "MCB-" + ids.newId();
+        jdbc.update(INSERT_LEDGER, account.id(), amount, newBalance.getFirst(), in.externalRef(), Timestamp.from(now));
+        record(in, account, "SUCCEEDED", bankReference, now);
+        return new BankDebitOutcome.Approved(bankReference);
+    }
+
+    private void record(DebitInstruction in, Account account, String result, String bankReference, Instant now) {
+        jdbc.update(
+                INSERT_REQUEST,
+                in.externalRef(),
+                account.id(),
+                in.amount().amount(),
+                result,
+                bankReference,
+                Timestamp.from(now));
+    }
+
+    private static BankDebitOutcome replay(String result, String bankReference) {
+        return switch (result) {
+            case "SUCCEEDED" -> new BankDebitOutcome.Approved(bankReference);
+            case "INSUFFICIENT_FUNDS" -> new BankDebitOutcome.Declined(result, "Số dư không đủ", true);
+            case "ACCOUNT_BLOCKED" -> new BankDebitOutcome.Declined(result, "Tài khoản bị khóa", false);
+            default -> new BankDebitOutcome.Unknown("Lệnh trích nợ đang xử lý: " + result);
+        };
+    }
+
+    private record Account(UUID id, String currency, BigDecimal balance, String status) {}
+}
