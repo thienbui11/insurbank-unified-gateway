@@ -101,7 +101,7 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
-        for t in insurbank.policy.premium-due.v1 insurbank.payment.succeeded.v1 insurbank.payment.failed.v1 insurbank.claim.approved.v1; do
+        for t in insurbank.policy.premium-due.v1 insurbank.policy.premium-due.v1.DLT insurbank.payment.succeeded.v1 insurbank.payment.failed.v1 insurbank.claim.approved.v1; do
           kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions 3 --replication-factor 1
         done
     restart: "no"
