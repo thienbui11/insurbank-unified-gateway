@@ -1,4 +1,4 @@
 /**
- * PaymentJpaEntity, Spring Data repository, adapter hiện thực PaymentRepository.
+ * PaymentJpaEntity, PaymentJpaRepository, PaymentPersistenceMapper, PaymentPersistenceAdapter (hiện thực PaymentPersistencePort).
  */
 package com.insurbank.payment.adapter.out.persistence;
