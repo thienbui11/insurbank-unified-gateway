@@ -48,3 +48,8 @@ mock-data/policy-rules/*.pdf
 
 # ===== Kubernetes local =====
 kubeconfig*
+
+# ===== Claude Code =====
+.claude/settings.local.json
+.claude/state/
+CLAUDE.local.md

@@ -1,0 +1,129 @@
+# CLAUDE.md: InsurBank Unified Gateway
+
+Hướng dẫn thường trực cho Claude Code trong repo này. Đọc hết trước khi sửa code. Mỗi service có thêm `CLAUDE.md` riêng trong `services/<tên>/`.
+
+## Dự án là gì
+
+Portfolio để Thien (Java dev bảo hiểm) ứng tuyển **Java Backend / AI Engineer khối ngân hàng, FinTech**. Nghiệp vụ Bancassurance: thu phí bảo hiểm tự động từ tài khoản ngân hàng (auto-debit), thẩm định bồi thường bằng AI, chào bán chéo.
+
+Vì là portfolio phỏng vấn ngân hàng: **mọi lựa chọn thiết kế phải giải thích được trong 1-2 câu**. Khi viết code có quyết định không hiển nhiên, ghi lý do ngắn trong Javadoc/docstring hoặc PR, và cập nhật/thêm ADR nếu quyết định thay đổi.
+
+Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
+1. **Không bao giờ trừ tiền hai lần** cho cùng một kỳ phí (client retry, Kafka giao lặp, pod crash).
+2. **Không mất sự kiện** giữa DB và Kafka.
+3. **AI giải thích và kiểm toán được**: AI chỉ đề xuất, Java quyết định tiền.
+
+## Ngôn ngữ
+
+- Trả lời Thien, viết tài liệu, comment, Javadoc, ADR: **tiếng Việt**.
+- Tên class, method, biến, endpoint, topic, commit message: **tiếng Anh**. Commit theo Conventional Commits (`feat(payment): ...`, `fix(policy): ...`, `test`, `docs`, `chore`, `refactor`).
+
+## Bản đồ repo
+
+| Đường dẫn | Nội dung |
+| --- | --- |
+| `services/payment-service` | Java 21, Spring Boot 3.5, cổng 8082. Auto-debit, idempotency, Redis lock, outbox. DB `payment_db` (host 5434) |
+| `services/policy-service` | Java 21, cổng 8081. Hợp đồng, lịch kỳ phí, `DuePremiumJob`, hạn mức bồi thường. DB `policy_db` (host 5433) |
+| `services/api-gateway` | Spring Cloud Gateway, cổng 8080. JWT, rate limit Redis, route |
+| `services/ai-intelligent-service` | Python 3.12, FastAPI, cổng 8083. OCR, Claim RAG + Fraud Score, Cross-sell. DB `ai_db` pgvector (host 5435) |
+| `contracts/events/*.avsc` | Hợp đồng sự kiện Avro: **nguồn sự thật duy nhất** |
+| `contracts/openapi/*.yaml` | OpenAPI 3.1 của từng service |
+| `docs/architecture.md`, `docs/database-schema.md`, `docs/adr/` | Thiết kế đã chốt. Đọc ADR liên quan trước khi làm một tính năng |
+| `mock-data/` | Dữ liệu **giả lập**: seed SQL, 12 ca bồi thường `golden_cases.json` |
+| `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Ollama |
+
+## Lệnh
+
+```bash
+make infra-up                                   # hạ tầng local (cần .env, copy từ .env.example)
+mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
+mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)
+mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
+cd services/ai-intelligent-service && uv sync && uv run pytest && uv run ruff check . && uv run mypy src
+make seed-local                                 # nạp mock data sau khi Flyway đã migrate
+```
+
+## Bất biến kiến trúc (KHÔNG được vi phạm)
+
+1. **Polyglot, tách bạch**: Java và Python không chia sẻ code, chỉ chia sẻ `contracts/`. Không gộp service.
+2. **Database-per-Service**: Payment và Policy không đọc DB của nhau, không FK chéo. Tham chiếu chéo là UUID logic, đồng bộ qua sự kiện.
+3. **Hexagonal**: phụ thuộc chỉ đi từ ngoài vào trong: `adapter` → `application` → `domain`. `domain` không import Spring/JPA/Kafka/Jackson/Lombok (Python: không FastAPI/Pydantic/LangChain/SQLAlchemy). ArchUnit kiểm tra trong `ArchitectureTest`.
+4. **Không gọi hệ thống ngoài trong transaction DB** (ngân hàng, AI, HTTP). Auto-debit = TX1 (PENDING → PROCESSING) → gọi ngân hàng → TX2 (kết quả + outbox + idempotency COMPLETED). Timeout → `UNKNOWN`, **không tự retry lệnh trừ tiền** (ADR-0007).
+5. **Không gửi Kafka trực tiếp từ code nghiệp vụ**: ghi `outbox_event` cùng transaction, `OutboxRelay` gửi sau (ADR-0005). Consumer ghi `processed_event` (inbox) cùng transaction với thay đổi nghiệp vụ.
+6. **Chống trừ trùng 3 lớp** (ADR-0006): Redis lock chỉ giảm tranh chấp; đúng đắn nằm ở `idempotency_key` + partial unique index `uq_payment_active_per_installment`. Không bỏ lớp nào vì "đã có lớp khác".
+7. **AI đề xuất, Java quyết định tiền**: số tiền chi trả cuối cùng do Policy Service (trừ hạn mức, khóa theo `policyId`). Fraud Score tính bằng code, LLM tối đa 10 điểm (ADR-0010).
+8. **Chỉ dữ liệu giả lập** được gửi lên Gemini free tier, luôn qua `pii/masking` (ADR-0009). Không đưa dữ liệu thật vào repo.
+
+## Quy ước dữ liệu (ADR-0008, G1-G7)
+
+- **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
+- Payment: `V5` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`). Migration production tiếp theo của Payment là **`V6`**, không phải V5 (Flyway gộp hai location nên version không được trùng).
+- Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
+- Tiền: `NUMERIC(19,2)` + `currency CHAR(3)`; Java `BigDecimal` (so sánh bằng `compareTo`, không `equals`); Avro `decimal(19,2)`. Không bao giờ `double/float`.
+- Thời điểm `TIMESTAMPTZ` / `Instant` (UTC), ngày nghiệp vụ `DATE` / `LocalDate`. Lấy giờ qua `java.time.Clock` được inject, không gọi `Instant.now()` trực tiếp trong domain/application.
+- Trạng thái `VARCHAR + CHECK`, không PostgreSQL `ENUM`. Bất biến nghiệp vụ đặt thành `CHECK`/unique index khi có thể.
+- Optimistic lock `@Version` cho chuyển trạng thái; `SELECT ... FOR UPDATE` cho số dư; `FOR UPDATE SKIP LOCKED` cho job/relay. Isolation `READ COMMITTED`.
+- Không lưu PII thô: `customer_ref` (CIF), `debit_account_ref` (token). Không log số tài khoản, CCCD.
+
+## Quy ước Java
+
+Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `package-info.java` từng gói):
+
+| Gói | Chứa | Quy ước tên |
+| --- | --- | --- |
+| `domain.model` | Aggregate, value object, máy trạng thái. Java thuần, bất biến khi có thể (`record`), không setter | `Payment`, `Money`, `PaymentStatus` |
+| `domain.event`, `domain.exception` | Sự kiện miền, lỗi nghiệp vụ (unchecked) | `PaymentSucceeded`, `InvalidPaymentTransitionException` |
+| `application.port.in` | Interface use case | `ExecuteAutoDebitUseCase` |
+| `application.port.out` | Interface ra ngoài | `PaymentPersistencePort`, `CoreBankPort`, `OutboxPort`, `IdGenerator` |
+| `application.command` | Input use case (`record`, tự validate trong constructor) | `ExecuteAutoDebitCommand` |
+| `application.service` | Hiện thực use case, ranh giới `@Transactional` | `ExecuteAutoDebitService` |
+| `adapter.in.web` | Controller, DTO request/response (`record` + Bean Validation) | `PaymentController`, `CreatePaymentRequest` |
+| `adapter.in.messaging` | Kafka consumer (gọi use case, không chứa logic) | `PremiumDueConsumer` |
+| `adapter.out.persistence` | JPA entity, Spring Data repo, mapper, adapter hiện thực port | `PaymentJpaEntity`, `PaymentJpaRepository`, `PaymentPersistenceMapper`, `PaymentPersistenceAdapter` |
+| `adapter.out.bank`, `adapter.out.ai` | Client hệ thống ngoài (timeout + circuit breaker Resilience4j) | `MockCoreBankAdapter` |
+| `infrastructure.*` | Cơ chế kỹ thuật dùng chung: idempotency, lock, outbox relay, error, security, observability | `OutboxRelay`, `ProblemDetailsHandler` |
+| `config` | Nơi duy nhất nối port với adapter | `PaymentConfig` |
+
+- **Self-invocation**: gọi method `@Transactional` trong cùng class sẽ KHÔNG mở transaction. Hai transaction ngắn dùng `TransactionTemplate` hoặc tách bean.
+- Constructor injection (`final` field), không `@Autowired` trên field. Không Lombok trong `domain`.
+- Lỗi HTTP theo RFC 9457 `ProblemDetail` (`type` = `https://insurbank.dev/problems/<ma-loi>`), không lộ stack trace hay SQL.
+- Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client.
+- Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`.
+- Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
+- Cập nhật `contracts/openapi/<service>.yaml` cùng PR khi thêm/sửa endpoint.
+
+## Quy ước test
+
+- `*Test`: unit test, JUnit 5 + AssertJ (+ Mockito cho port), **không** khởi động Spring, không Docker. Chạy ở `mvn test` và hook Stop.
+- `*IT`: integration test với Testcontainers (`@ServiceConnection`, PostgreSQL 16, Kafka), chạy bằng failsafe ở `mvn verify` và CI.
+- Mỗi bất biến tiền phải có test chứng minh, đặc biệt **test đồng thời** (VD 50 luồng cùng trừ một kỳ phí → đúng 1 payment `SUCCEEDED`, số dư trừ đúng một lần).
+- Tên test mô tả hành vi: `shouldRejectSecondActivePaymentForSameInstallment`. Có thể thêm `@DisplayName` tiếng Việt.
+- Python: `pytest`, marker `integration` (Docker) và `evals` (LLM thật) bị loại khỏi lần chạy mặc định.
+
+## Quy ước Avro / sự kiện
+
+- Sửa `.avsc` = sửa hợp đồng: field mới **phải có `default`** (BACKWARD), không đổi kiểu field cũ, không đổi namespace `com.insurbank.events.v1`. Thay đổi phá vỡ → schema/topic `.v2`.
+- Mọi sự kiện có `eventId` (= `outbox_event.id`) và `occurredAt`. Tiền là `decimal(19,2)`.
+- Producer và consumer của một thay đổi hợp đồng đi cùng một PR.
+
+## Quy trình làm việc
+
+1. Đọc ADR + migration + `package-info.java` liên quan. Nếu yêu cầu mâu thuẫn ADR, **dừng và hỏi Thien**, đừng tự đổi kiến trúc.
+2. Nhánh `feat/<service>-<mo-ta>` (hoặc `fix/`, `chore/`), không commit thẳng `main`.
+3. Viết từ trong ra ngoài: domain + unit test → application service + port → adapter → IT.
+4. `mvn test` / `uv run pytest` xanh trước khi commit; PR phải có CI xanh. PR mô tả: làm gì, vì sao, cách kiểm chứng, **ghi chú phỏng vấn** (1-3 câu hỏi người phỏng vấn có thể hỏi và câu trả lời).
+5. Câu hỏi còn mở (đừng tự quyết): **Q1** MANUAL_API có được thu kỳ đang `COLLECTING` không. Mặc định hiện tại: không.
+
+## Tự động hóa Claude Code (`.claude/`)
+
+- **Hooks** (`.claude/settings.json`, script Python trong `.claude/hooks/`, chạy qua `uv run`):
+  - `guard.py` (PreToolUse): chặn sửa migration đã có trên `main`, ghi file bí mật hoặc `target/`, push thẳng/force lên `main`, `flyway clean`, xóa volume.
+  - `post_edit.py` (PostToolUse): ruff cho Python; quét quy ước Java/SQL/Avro; kiểm tra BACKWARD của `.avsc` so với `main`.
+  - `stop_verify.py` (Stop): `mvn test` / ruff + mypy + pytest cho service đã sửa; lỗi thì Claude phải sửa tiếp (tối đa 3 vòng). Tắt tạm: `INSURBANK_SKIP_VERIFY=1`.
+- **Skills**: `/implement-service <service> <use-case>`, `/audit-security [service|diff]`.
+- **MCP** (`.mcp.json`): `context7` (tài liệu thư viện cập nhật, VD Spring Boot 3.5, Spring Kafka), `payment-db` / `policy-db` (Postgres local, **chỉ đọc**, cần `make infra-up`).
+
+## Lưu ý môi trường
+
+- Thien dùng Windows (CMD/PowerShell). Lệnh hướng dẫn cho Thien nên có bản Windows (VD `robocopy` thay `cp`). Claude Code trên Windows chạy hook qua Git Bash; cần `uv`, JDK 21, Maven 3.9+ trên PATH.
+- Môi trường Claude Code cloud **không có Docker** và có thể chặn `packages.confluent.io` (nơi có `kafka-avro-serializer`): khi đó hook Stop chỉ cảnh báo, kiểm chứng cuối cùng là CI trên GitHub Actions.

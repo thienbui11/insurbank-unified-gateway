@@ -110,7 +110,7 @@ services:
     image: confluentinc/cp-schema-registry:7.9.1
     depends_on:
       kafka: { condition: service_healthy }
-    ports: ["8081:8081"]
+    ports: ["8085:8081"]          # host 8085: tránh trùng cổng 8081 của policy-service
     environment:
       SCHEMA_REGISTRY_HOST_NAME: schema-registry
       SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081

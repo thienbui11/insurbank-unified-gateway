@@ -162,6 +162,13 @@
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
 
+            <!-- *Test = unit (surefire, `mvn test`); *IT = Testcontainers (failsafe, `mvn verify`).
+                 Executions integration-test + verify được khai báo sẵn ở spring-boot-starter-parent. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+            </plugin>
+
             <!-- Sinh class Avro từ contracts/events vào target/generated-sources -->
             <plugin>
                 <groupId>org.apache.avro</groupId>

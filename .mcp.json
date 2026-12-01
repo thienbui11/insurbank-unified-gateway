@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp"
+    },
+    "payment-db": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["postgres-mcp@0.3.0", "--access-mode=restricted"],
+      "env": {
+        "DATABASE_URI": "postgresql://${PAYMENT_DB_USER:-payment_app}:${PAYMENT_DB_PASSWORD:-change-me-payment}@localhost:5434/payment_db"
+      }
+    },
+    "policy-db": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["postgres-mcp@0.3.0", "--access-mode=restricted"],
+      "env": {
+        "DATABASE_URI": "postgresql://${POLICY_DB_USER:-policy_app}:${POLICY_DB_PASSWORD:-change-me-policy}@localhost:5433/policy_db"
+      }
+    }
+  }
+}
