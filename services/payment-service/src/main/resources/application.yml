@@ -26,6 +26,10 @@ spring:
     enabled: true
     schemas: payment
     locations: classpath:db/migration
+    postgresql:
+      # Advisory lock theo session thay vì theo transaction: lock theo transaction giữ một transaction mở suốt lúc
+      # migrate, còn CREATE INDEX CONCURRENTLY (V6) chờ mọi transaction mở kết thúc → hai bên chờ nhau mãi
+      transactional-lock: false
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -95,6 +99,14 @@ insurbank:
     not-found-grace: 5m                   # chờ thêm sau hạn lệnh (Payment.DEBIT_INSTRUCTION_VALIDITY) để bù lệch đồng hồ
     batch-size: 100
     max-per-run: 1000
+  housekeeping:                           # dọn outbox SENT / inbox quá hạn, xóa theo lô (HousekeepingJob, V6)
+    enabled: true
+    cron: "0 30 3 * * *"                  # 03:30 mỗi ngày
+    zone: Asia/Ho_Chi_Minh
+    outbox-sent-retention: 7d             # NEW và FAILED không bao giờ bị xóa tự động
+    processed-event-retention: 30d        # > retention của topic Kafka
+    batch-size: 5000
+    max-batches-per-run: 200
 
 management:
   endpoints:

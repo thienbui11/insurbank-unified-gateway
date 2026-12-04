@@ -57,7 +57,7 @@ make seed-local                                 # nạp mock data sau khi Flyway
 ## Quy ước dữ liệu (ADR-0008, G1-G7)
 
 - **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
-- Payment: `V5` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`). Migration production tiếp theo của Payment là **`V6`**, không phải V5 (Flyway gộp hai location nên version không được trùng).
+- Payment: `V5` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`). Migration production tiếp theo của Payment là **`V7`** (V6 đã dùng cho index job dọn dữ liệu); không dùng lại V5 vì Flyway gộp hai location nên version không được trùng.
 - Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
 - Tiền: `NUMERIC(19,2)` + `currency CHAR(3)`; Java `BigDecimal` (so sánh bằng `compareTo`, không `equals`); Avro `decimal(19,2)`. Không bao giờ `double/float`.
 - Thời điểm `TIMESTAMPTZ` / `Instant` (UTC), ngày nghiệp vụ `DATE` / `LocalDate`. Lấy giờ qua `java.time.Clock` được inject, không gọi `Instant.now()` trực tiếp trong domain/application.

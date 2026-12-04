@@ -14,6 +14,7 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Payment | [`V2__idempotency_key.sql`](../services/payment-service/src/main/resources/db/migration/V2__idempotency_key.sql) | Idempotency-Key với lease |
 | Payment | [`V3__outbox.sql`](../services/payment-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát kết quả thanh toán |
 | Payment | [`V4__processed_event.sql`](../services/payment-service/src/main/resources/db/migration/V4__processed_event.sql) | Inbox nhận `PremiumDue` |
+| Payment | [`V6__housekeeping_indexes.sql`](../services/payment-service/src/main/resources/db/migration/V6__housekeeping_indexes.sql) | Index cho job dọn outbox `SENT` / inbox (`CREATE INDEX CONCURRENTLY`, chạy ngoài transaction) |
 | Payment (local/test) | [`V5__mock_core_bank.sql`](../services/payment-service/src/main/resources/db/migration-local/V5__mock_core_bank.sql) | Ngân hàng giả lập: tài khoản, `debit_request`, sổ cái partition theo tháng |
 
 `V5` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`.
@@ -85,5 +86,5 @@ WHERE id = :scheduleId AND status <> 'PAID';
 ## Bảo trì
 
 - Job dọn `idempotency_key` theo `expires_at` (theo lô, `LIMIT 5000`).
-- Job dọn `outbox_event` đã `SENT` quá 7 ngày; `processed_event` quá 30 ngày (lớn hơn thời gian retention của topic).
+- Job dọn `outbox_event` đã `SENT` quá 7 ngày; `processed_event` quá 30 ngày (lớn hơn thời gian retention của topic). Payment: `HousekeepingJob` (03:30 hằng ngày, lô 5000 dòng, `FOR UPDATE SKIP LOCKED`, index ở V6). Outbox `NEW`/`FAILED` không bao giờ bị xóa tự động. Sự kiện cũ hơn 30 ngày bị giao lại vẫn không trừ tiền hai lần vì use case tra `payment.idempotency_key` trước, và payment không bị xóa.
 - Tạo trước partition `ledger_entry` cho tháng tiếp theo (job hoặc `pg_partman`); partition `DEFAULT` là lưới an toàn, cần cảnh báo nếu có dòng rơi vào.

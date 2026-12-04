@@ -28,7 +28,8 @@
 - Luồng Kafka không dùng bảng `idempotency_key`: lặp lệnh được chặn bởi inbox (`processed_event`, theo `eventId`), tra `payment.idempotency_key` và partial unique index. Bảng `idempotency_key` dành cho `POST /payments` (Idempotency-Key header).
 - Thứ tự trong `ExecuteAutoDebitService`: đọc theo khóa idempotency (không lock) → Redis lock → TX1 (inbox + INSERT payment + PROCESSING) → ngân hàng → TX2 → unlock. Lock bận → `LockNotAcquiredException`, chưa ghi gì, Kafka giao lại.
 - **Inbox nằm trong TX1**, không phải transaction riêng (ADR-0011): commit inbox trước rồi pod chết thì sự kiện mất.
-- Chưa có: job dọn `outbox_event` / `processed_event`, `POST /payments`.
+- Chưa có: `POST /payments` (bảng `idempotency_key` + job dọn theo `expires_at`).
+- Dọn dữ liệu: `infrastructure/housekeeping/HousekeepingJob.java` xóa outbox `SENT` > 7 ngày và `processed_event` > 30 ngày, theo lô `FOR UPDATE SKIP LOCKED`, index ở `V6`. Không tự xóa outbox `NEW`/`FAILED`. Hạn lưu < 1 ngày bị chặn lúc khởi động. Test: `HousekeepingIT`, `HousekeepingJobTest`.
 
 ### Đối soát (ADR-0012)
 
@@ -74,8 +75,8 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Migration
 
-- `db/migration`: V1-V4 (bất biến). `db/migration-local`: V5 ngân hàng giả lập.
-- Migration mới cho production bắt đầu từ **V6**. Bảng chi bồi thường (`disbursement`, consumer `ClaimApproved`) dự kiến Tuần 6.
+- `db/migration`: V1-V4, V6 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập.
+- V6 (index cho job dọn) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V7**. Bảng chi bồi thường (`disbursement`, consumer `ClaimApproved`) dự kiến Tuần 6.
 - Test Testcontainers cần profile `test` có `spring.flyway.locations: classpath:db/migration,classpath:db/migration-local` (tạo `application-test.yml` khi viết IT đầu tiên).
 
 ## Kafka
