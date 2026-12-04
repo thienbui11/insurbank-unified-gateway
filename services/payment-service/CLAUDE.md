@@ -28,7 +28,21 @@
 - Luồng Kafka không dùng bảng `idempotency_key`: lặp lệnh được chặn bởi inbox (`processed_event`, theo `eventId`), tra `payment.idempotency_key` và partial unique index. Bảng `idempotency_key` dành cho `POST /payments` (Idempotency-Key header).
 - Thứ tự trong `ExecuteAutoDebitService`: đọc theo khóa idempotency (không lock) → Redis lock → TX1 (inbox + INSERT payment + PROCESSING) → ngân hàng → TX2 → unlock. Lock bận → `LockNotAcquiredException`, chưa ghi gì, Kafka giao lại.
 - **Inbox nằm trong TX1**, không phải transaction riêng (ADR-0011): commit inbox trước rồi pod chết thì sự kiện mất.
-- Chưa có: job đối soát UNKNOWN / PROCESSING treo, job dọn `outbox_event` / `processed_event`, `POST /payments`.
+- Chưa có: job dọn `outbox_event` / `processed_event`, `POST /payments`.
+
+### Đối soát (ADR-0012)
+
+| Thành phần | File |
+| --- | --- |
+| Use case | `application/port/in/ReconcilePaymentsUseCase.java`, `application/service/ReconcilePaymentsService.java`, `ReconciliationSettings.java` |
+| Lịch chạy | `adapter/in/scheduling/PaymentReconciliationJob.java` (60 s, mọi pod, counter `payment.reconciliation.payments{outcome}`) |
+| Giám sát | `infrastructure/observability/StuckPaymentMetrics.java` (gauge `payment.awaiting.reconciliation.oldest.age`) |
+| Ngân hàng | `CoreBankPort.inquire(externalRef)`; `DebitInstruction.expiresAt` = `Payment.debitInstructionExpiresAt()` (`createdAt` + 2 phút) |
+| Test | `ReconcilePaymentsServiceTest`, `PaymentReconciliationIT` (mất phản hồi + 8 pod cùng đối soát, pod chết trước khi gửi + lệnh đến trễ) |
+
+- Job **chỉ tra cứu**, không bao giờ gọi `debit`. Đọc lại payment khi đang giữ lock `lock:policy:{policyId}`, gọi ngân hàng ngoài transaction, cập nhật theo `version` vừa đọc (optimistic lock: nhiều pod chỉ một pod chốt được).
+- "Ngân hàng không có lệnh" chỉ thành `FAILED` (`BANK_NOT_RECEIVED`, retryable) khi đã quá `expiresAt + not-found-grace` (5 phút); trước đó giữ nguyên. Ngân hàng giả lập từ chối lệnh quá hạn (`INSTRUCTION_EXPIRED`).
+- Cấu hình `insurbank.reconciliation.*` (`min-age` 2m, `not-found-grace` 5m, `batch-size`, `max-per-run`). Profile `test` tắt job; IT gọi `reconcileStuckPayments()` trực tiếp.
 
 ## Máy trạng thái `payment.status`
 
@@ -39,7 +53,7 @@
 | `PROCESSING` | `SUCCEEDED` | TX2: ngân hàng trả thành công. Bắt buộc có `bank_reference`, `completed_at` |
 | `PROCESSING` | `FAILED` | TX2: ngân hàng từ chối (`INSUFFICIENT_FUNDS`, `ACCOUNT_BLOCKED`). Có `failure_code`, `completed_at` |
 | `PROCESSING` | `UNKNOWN` | TX2: timeout / lỗi mạng. **Không tự retry**, chờ đối soát |
-| `UNKNOWN`, `PROCESSING` treo | `SUCCEEDED` / `FAILED` | Job đối soát hỏi ngân hàng bằng `payment.id` (= `external_ref`) |
+| `UNKNOWN`, `PROCESSING` treo | `SUCCEEDED` / `FAILED` | Job đối soát hỏi ngân hàng bằng `payment.id` (= `external_ref`), ADR-0012 |
 
 Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. Mỗi lần chuyển ghi `payment_status_history`. Chuyển trạng thái nằm trong domain (`Payment.markSucceeded(...)`), không set field từ service.
 
@@ -49,10 +63,11 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 - Idempotency HTTP: PK `(client_id, idem_key)`, `request_hash` = SHA-256(method + path + body chuẩn hóa), lease `locked_until` 30 s. Bảng kết quả 422 / 409 + `Retry-After` / replay response: xem ADR-0006. Lỗi 5xx thì xóa bản ghi để client retry.
 - Luồng Kafka dùng khóa `autodebit:{premiumScheduleId}:{collectAttempt}`; chi bồi thường dùng `claim:{claimId}`.
 - Redis lock `lock:policy:{policyId}`, `tryLock(2s)` không leaseTime (watchdog). Không lấy được lock thì không xử lý, để Kafka giao lại; **không** coi lock là đảm bảo đúng đắn.
+- **Redis sập: fail-closed** (ADR-0011): lỗi Redisson nổi lên, chưa ghi gì, Kafka giao lại; job đối soát giữ nguyên payment. Không có chế độ chạy không lock. Test: `redisDownFailsClosed...` trong `ExecuteAutoDebitServiceTest`, `ReconcilePaymentsServiceTest`.
 
 ## Ngân hàng giả lập (`mock_core_bank`, chỉ profile local/test)
 
-- `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request`).
+- `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request`). `inquire` đọc `debit_request`; lệnh quá `expiresAt` bị từ chối và không ghi bản ghi.
 - Trừ số dư: `SELECT ... FOR UPDATE` trên `account` (dòng nóng), hoặc UPDATE có điều kiện `WHERE balance >= :amt`. `CHECK (balance >= 0)` là lưới an toàn cuối.
 - Mỗi lần trừ ghi `ledger_entry` (direction `D`, category `PREMIUM`). Bảng partition theo tháng: PK `(id, booked_at)`.
 - Production thay bằng adapter gọi API core banking; application service không được biết đang dùng bản giả.

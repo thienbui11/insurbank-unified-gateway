@@ -49,6 +49,21 @@ class PaymentTest {
     }
 
     @Test
+    @DisplayName("Hạn lệnh trích nợ tính từ createdAt, không đổi theo các lần chuyển trạng thái")
+    void debitInstructionExpiryIsAnchoredToCreation() {
+        Payment unknown = pending().markProcessing(T1).markUnknown("timeout", T1.plusSeconds(30));
+
+        assertThat(unknown.debitInstructionExpiresAt()).isEqualTo(T0.plus(Payment.DEBIT_INSTRUCTION_VALIDITY));
+    }
+
+    @ParameterizedTest
+    @EnumSource(PaymentStatus.class)
+    void onlyProcessingAndUnknownAwaitReconciliation(PaymentStatus status) {
+        assertThat(status.awaitsReconciliation())
+                .isEqualTo(status == PaymentStatus.PROCESSING || status == PaymentStatus.UNKNOWN);
+    }
+
+    @Test
     void shouldSucceedOnlyAfterProcessingAndRecordBankReference() {
         Payment succeeded = pending().markProcessing(T0).markSucceeded("MCB-0001", T1);
 

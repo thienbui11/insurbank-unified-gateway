@@ -87,6 +87,14 @@ insurbank:
       initial-delay-ms: 5000
       batch-size: 100
       send-timeout-ms: 10000              # chờ ack cả lô
+  reconciliation:                         # job đối soát PROCESSING/UNKNOWN treo (ADR-0012)
+    enabled: true
+    interval-ms: 60000
+    initial-delay-ms: 30000
+    min-age: 2m                           # chỉ xét payment đứng yên lâu hơn một lần thu bình thường
+    not-found-grace: 5m                   # chờ thêm sau hạn lệnh (Payment.DEBIT_INSTRUCTION_VALIDITY) để bù lệch đồng hồ
+    batch-size: 100
+    max-per-run: 1000
 
 management:
   endpoints:

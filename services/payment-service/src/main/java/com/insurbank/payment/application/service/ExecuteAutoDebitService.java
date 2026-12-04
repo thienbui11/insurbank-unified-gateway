@@ -166,7 +166,8 @@ public class ExecuteAutoDebitService implements ExecuteAutoDebitUseCase {
     }
 
     private BankDebitOutcome callBank(Payment payment) {
-        DebitInstruction instruction = new DebitInstruction(payment.id(), payment.debitAccountRef(), payment.amount());
+        DebitInstruction instruction = new DebitInstruction(
+                payment.id(), payment.debitAccountRef(), payment.amount(), payment.debitInstructionExpiresAt());
         try {
             BankDebitOutcome outcome = coreBank.debit(instruction);
             return outcome != null ? outcome : new BankDebitOutcome.Unknown("Ngân hàng không trả kết quả");

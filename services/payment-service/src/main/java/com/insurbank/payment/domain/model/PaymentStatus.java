@@ -32,6 +32,15 @@ public enum PaymentStatus {
         return this == SUCCEEDED || this == FAILED;
     }
 
+    /**
+     * Có thể đã gọi ngân hàng nhưng chưa có kết quả chắc chắn: job đối soát phải hỏi lại ngân hàng (ADR-0012).
+     * {@code PENDING} không thuộc nhóm này: chắc chắn chưa gọi ngân hàng, và trong luồng hiện tại không bao giờ được
+     * commit một mình (TX1 chuyển luôn sang {@code PROCESSING}).
+     */
+    public boolean awaitsReconciliation() {
+        return this == PROCESSING || this == UNKNOWN;
+    }
+
     public boolean canTransitionTo(PaymentStatus target) {
         return allowedTargets().contains(target);
     }

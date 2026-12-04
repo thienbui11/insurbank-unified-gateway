@@ -12,6 +12,9 @@ insurbank:
   outbox:
     relay:
       enabled: false
+  # Job đối soát không tự chạy trong IT: test gọi ReconcilePaymentsUseCase trực tiếp
+  reconciliation:
+    enabled: false
 
 logging:
   level:

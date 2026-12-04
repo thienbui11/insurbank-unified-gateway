@@ -108,7 +108,7 @@ sequenceDiagram
 
 - **Hai transaction ngắn kẹp lời gọi ngân hàng**: không giữ connection DB khi chờ mạng; bản ghi `PENDING` luôn là dấu vết trước khi tiền có thể bị trừ.
 - **Chốt cuối chống trùng là partial unique index** `uq_payment_active_per_installment` trên `payment(premium_schedule_id) WHERE status IN ('PENDING','PROCESSING','SUCCEEDED','UNKNOWN')`. Redis lock chỉ giảm tranh chấp.
-- **Timeout → `UNKNOWN`**: không tự retry vì tiền có thể đã bị trừ. Job đối soát hỏi ngân hàng bằng `payment.id` (ngân hàng idempotent theo `external_ref`).
+- **Timeout → `UNKNOWN`**: không tự retry vì tiền có thể đã bị trừ. Job đối soát hỏi ngân hàng bằng `payment.id` (ngân hàng idempotent theo `external_ref`), chỉ tra cứu, không gửi lại lệnh. "Ngân hàng không có lệnh" chỉ được chốt `FAILED` sau khi lệnh hết hạn hiệu lực (`createdAt` + 2 phút, ngân hàng từ chối lệnh đến trễ) cộng khoảng dự phòng lệch đồng hồ (ADR-0012).
 - **Khóa idempotency cho luồng Kafka**: `autodebit:{premiumScheduleId}:{collectAttempt}`; lần thu lại sau `FAILED` có khóa mới.
 - **Inbox nằm trong TX1**, không phải transaction riêng: commit inbox trước rồi pod chết thì lần giao lại bị bỏ qua và kỳ phí không bao giờ được thu (ADR-0011).
 - **Lỗi consumer**: lỗi tạm thời retry vô hạn có backoff (giữ thứ tự theo partition); message hỏng sang `insurbank.policy.premium-due.v1.DLT` (ADR-0011).
