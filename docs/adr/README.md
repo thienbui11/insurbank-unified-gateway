@@ -16,3 +16,4 @@ Mỗi quyết định kiến trúc có ảnh hưởng lâu dài được ghi th�
 | [0010](0010-deterministic-fraud-score.md) | Fraud Score deterministic, LLM chỉ góp tối đa 10 điểm | Accepted | 2026-12-01 |
 | [0011](0011-kafka-error-handling-and-relay.md) | Inbox trong TX1, retry/DLT cho consumer, phân loại lỗi của OutboxRelay | Accepted | 2026-12-01 |
 | [0012](0012-payment-reconciliation.md) | Đối soát payment treo bằng tra cứu ngân hàng, lệnh trích nợ có hạn hiệu lực | Accepted | 2026-12-01 |
+| [0013](0013-manual-api-recollects-failed-installments.md) | MANUAL_API chỉ thu lại kỳ phí đã thất bại, dữ liệu kỳ lấy từ lần thu trước | Accepted | 2026-12-04 |

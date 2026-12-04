@@ -13,6 +13,12 @@ interface PaymentJpaRepository extends JpaRepository<PaymentJpaEntity, UUID> {
 
     Optional<PaymentJpaEntity> findFirstByIdempotencyKeyOrderByCreatedAtDesc(String idempotencyKey);
 
+    /**
+     * Dùng {@code ix_payment_schedule} (V7). Partial unique index {@code uq_payment_active_per_installment} không bao
+     * payment {@code FAILED} nên không dùng được cho truy vấn này.
+     */
+    Optional<PaymentJpaEntity> findFirstByPremiumScheduleIdOrderByCreatedAtDesc(UUID premiumScheduleId);
+
     /** Cùng điều kiện với partial unique index {@code uq_payment_active_per_installment}. */
     @Query("""
             select p from PaymentJpaEntity p

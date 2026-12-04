@@ -58,6 +58,13 @@ class PaymentPersistenceAdapter implements PaymentPersistencePort {
     }
 
     @Override
+    public Optional<Payment> findLatestByPremiumScheduleId(UUID premiumScheduleId) {
+        return repository
+                .findFirstByPremiumScheduleIdOrderByCreatedAtDesc(premiumScheduleId)
+                .map(PaymentPersistenceMapper::toDomain);
+    }
+
+    @Override
     public Optional<Payment> findActiveByPremiumScheduleId(UUID premiumScheduleId) {
         return repository.findActiveByPremiumScheduleId(premiumScheduleId).map(PaymentPersistenceMapper::toDomain);
     }

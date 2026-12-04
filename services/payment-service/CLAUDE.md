@@ -28,7 +28,22 @@
 - Luồng Kafka không dùng bảng `idempotency_key`: lặp lệnh được chặn bởi inbox (`processed_event`, theo `eventId`), tra `payment.idempotency_key` và partial unique index. Bảng `idempotency_key` dành cho `POST /payments` (Idempotency-Key header).
 - Thứ tự trong `ExecuteAutoDebitService`: đọc theo khóa idempotency (không lock) → Redis lock → TX1 (inbox + INSERT payment + PROCESSING) → ngân hàng → TX2 → unlock. Lock bận → `LockNotAcquiredException`, chưa ghi gì, Kafka giao lại.
 - **Inbox nằm trong TX1**, không phải transaction riêng (ADR-0011): commit inbox trước rồi pod chết thì sự kiện mất.
-- Chưa có: `POST /payments` (bảng `idempotency_key` + job dọn theo `expires_at`).
+- Dọn `idempotency_key` quá `expires_at` cũng nằm trong `HousekeepingJob`.
+
+### `POST /v1/payments` (MANUAL_API, ADR-0013)
+
+| Thành phần | File |
+| --- | --- |
+| Use case | `application/service/CreateManualPaymentService.java`, `GetPaymentService.java`; `BankDebitStep.java` (gọi ngân hàng + chốt kết quả, dùng chung với auto-debit) |
+| Idempotency | `application/port/out/IdempotencyPort.java`, `infrastructure/idempotency/JdbcIdempotencyAdapter.java` |
+| Web | `adapter/in/web/PaymentController.java` (POST, GET `/v1/payments/{id}`), `infrastructure/error/ProblemDetailsHandler.java`, `infrastructure/security/SecurityConfig.java` |
+| Test | `CreateManualPaymentServiceTest`, `PaymentApiIT` (MockMvc + `jwt()`, 20 request song song cùng khóa / khác khóa) |
+
+- Chỉ thu lại kỳ có payment mới nhất `FAILED`; `InstallmentCharge` (kể cả tài khoản) lấy từ payment đó, KHÔNG từ client. `amount` của client chỉ để đối chiếu (422 `AMOUNT_MISMATCH`). Q1: kỳ đang PENDING/PROCESSING/UNKNOWN → 409 `PAYMENT_IN_PROGRESS`.
+- Idempotency ở use case (không filter): claim (TX riêng) → tìm payment theo `payment.idempotency_key` = `manual:` + SHA-256(clientId, key, hash) → chọn nguồn → lock → TX1 → ngân hàng → TX2 (kết quả + outbox + `COMPLETED`). Lỗi nghiệp vụ 4xx được lưu; lock bận và 5xx thì xóa khóa.
+- `client_id` = JWT `azp`, không có thì `sub`. `request_hash` tính từ DTO đã parse (`"250000"` = `"250000.00"`). Response trả lại có header `Idempotent-Replayed: true`.
+- `response_body` ghi bằng mapping viết tay trong `JdbcIdempotencyAdapter`: đổi field của `PaymentView` thì phải giữ tương thích JSON đã lưu (24 giờ).
+- Lỗi: `Problems.of(status, CODE, title, detail)` → `type` = `https://insurbank.dev/problems/<code-kebab>`, thuộc tính `code`. Không đưa giá trị client gửi vào `detail`.
 - Dọn dữ liệu: `infrastructure/housekeeping/HousekeepingJob.java` xóa outbox `SENT` > 7 ngày và `processed_event` > 30 ngày, theo lô `FOR UPDATE SKIP LOCKED`, index ở `V6`. Không tự xóa outbox `NEW`/`FAILED`. Hạn lưu < 1 ngày bị chặn lúc khởi động. Test: `HousekeepingIT`, `HousekeepingJobTest`.
 
 ### Đối soát (ADR-0012)
@@ -75,8 +90,8 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Migration
 
-- `db/migration`: V1-V4, V6 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập.
-- V6 (index cho job dọn) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V7**. Bảng chi bồi thường (`disbursement`, consumer `ClaimApproved`) dự kiến Tuần 6.
+- `db/migration`: V1-V4, V6, V7 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập.
+- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V8**. Bảng chi bồi thường (`disbursement`, consumer `ClaimApproved`) dự kiến Tuần 6.
 - Test Testcontainers cần profile `test` có `spring.flyway.locations: classpath:db/migration,classpath:db/migration-local` (tạo `application-test.yml` khi viết IT đầu tiên).
 
 ## Kafka

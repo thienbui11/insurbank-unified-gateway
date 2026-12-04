@@ -1,14 +1,19 @@
 package com.insurbank.payment.config;
 
+import com.insurbank.payment.application.port.in.CreateManualPaymentUseCase;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
+import com.insurbank.payment.application.port.in.GetPaymentQuery;
 import com.insurbank.payment.application.port.in.ReconcilePaymentsUseCase;
 import com.insurbank.payment.application.port.out.CoreBankPort;
 import com.insurbank.payment.application.port.out.DistributedLockPort;
 import com.insurbank.payment.application.port.out.IdGenerator;
+import com.insurbank.payment.application.port.out.IdempotencyPort;
 import com.insurbank.payment.application.port.out.InboxPort;
 import com.insurbank.payment.application.port.out.OutboxPort;
 import com.insurbank.payment.application.port.out.PaymentPersistencePort;
+import com.insurbank.payment.application.service.CreateManualPaymentService;
 import com.insurbank.payment.application.service.ExecuteAutoDebitService;
+import com.insurbank.payment.application.service.GetPaymentService;
 import com.insurbank.payment.application.service.ReconcilePaymentsService;
 import com.insurbank.payment.application.service.ReconciliationSettings;
 import com.insurbank.payment.infrastructure.id.UuidV7Generator;
@@ -82,6 +87,25 @@ public class PaymentConfig {
                 writeTx(txManager),
                 readTx(txManager),
                 new ReconciliationSettings(minAge, notFoundGrace, batchSize, maxPerRun));
+    }
+
+    @Bean
+    CreateManualPaymentUseCase createManualPaymentUseCase(
+            PaymentPersistencePort payments,
+            OutboxPort outbox,
+            IdempotencyPort idempotency,
+            CoreBankPort coreBank,
+            DistributedLockPort locks,
+            IdGenerator ids,
+            Clock clock,
+            PlatformTransactionManager txManager) {
+        return new CreateManualPaymentService(
+                payments, outbox, idempotency, coreBank, locks, ids, clock, writeTx(txManager), readTx(txManager));
+    }
+
+    @Bean
+    GetPaymentQuery getPaymentQuery(PaymentPersistencePort payments, PlatformTransactionManager txManager) {
+        return new GetPaymentService(payments, readTx(txManager));
     }
 
     private static TransactionTemplate writeTx(PlatformTransactionManager txManager) {

@@ -15,7 +15,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Dọn bảng kỹ thuật theo thời hạn lưu (ADR-0011, {@code docs/database-schema.md}):
+ * Dọn bảng kỹ thuật theo thời hạn lưu (ADR-0006, ADR-0011, {@code docs/database-schema.md}):
  *
  * <ul>
  *   <li>{@code outbox_event} đã {@code SENT} quá {@code outbox-sent-retention} (7 ngày). {@code NEW} chưa gửi và
@@ -23,6 +23,8 @@ import org.springframework.stereotype.Component;
  *   <li>{@code processed_event} quá {@code processed-event-retention} (30 ngày, dài hơn retention của topic Kafka).
  *       Một sự kiện cũ hơn thế bị giao lại (VD reset offset) vẫn không trừ tiền lần hai: use case tra
  *       {@code payment.idempotency_key} trước khi làm gì, và payment không bao giờ bị xóa.
+ *   <li>{@code idempotency_key} quá {@code expires_at} (24 giờ, ADR-0006): sau đó client dùng lại khóa thì được xử lý
+ *       như request mới; payment cũ vẫn chặn thu trùng bằng partial unique index.
  * </ul>
  *
  * <p><b>Xóa theo lô</b>, mỗi lô một câu {@code DELETE} tự commit: transaction ngắn, WAL và khóa dòng nhỏ, không làm
@@ -59,6 +61,17 @@ public class HousekeepingJob {
                 FOR UPDATE SKIP LOCKED)
             """;
 
+    /** Dùng index {@code ix_idem_expires} (V2). */
+    private static final String DELETE_EXPIRED_IDEMPOTENCY_KEYS = """
+            DELETE FROM payment.idempotency_key
+            WHERE (client_id, idem_key) IN (
+                SELECT client_id, idem_key FROM payment.idempotency_key
+                WHERE expires_at < ?
+                ORDER BY expires_at
+                LIMIT ?
+                FOR UPDATE SKIP LOCKED)
+            """;
+
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final Duration outboxSentRetention;
@@ -67,6 +80,7 @@ public class HousekeepingJob {
     private final int maxBatchesPerRun;
     private final Counter outboxDeleted;
     private final Counter inboxDeleted;
+    private final Counter idempotencyDeleted;
 
     public HousekeepingJob(
             JdbcTemplate jdbc,
@@ -89,6 +103,7 @@ public class HousekeepingJob {
         this.maxBatchesPerRun = maxBatchesPerRun;
         this.outboxDeleted = meters.counter("housekeeping.deleted.rows", "table", "outbox_event");
         this.inboxDeleted = meters.counter("housekeeping.deleted.rows", "table", "processed_event");
+        this.idempotencyDeleted = meters.counter("housekeeping.deleted.rows", "table", "idempotency_key");
     }
 
     /** Mặc định 03:30 giờ Việt Nam mỗi ngày, ngoài giờ thu phí cao điểm. */
@@ -99,6 +114,7 @@ public class HousekeepingJob {
         try {
             purgeSentOutbox();
             purgeProcessedEvents();
+            purgeExpiredIdempotencyKeys();
         } catch (RuntimeException e) {
             // Dọn dẹp lỗi không ảnh hưởng nghiệp vụ: lần chạy sau làm tiếp từ chỗ còn lại
             log.warn("Dọn dữ liệu lỗi, chạy lại ở lần sau: {}", e.toString());
@@ -118,6 +134,14 @@ public class HousekeepingJob {
         int deleted = deleteInBatches(DELETE_PROCESSED_EVENTS, clock.instant().minus(processedEventRetention));
         inboxDeleted.increment(deleted);
         log.info("Dọn processed_event trước {} ngày: {} dòng", processedEventRetention.toDays(), deleted);
+        return deleted;
+    }
+
+    /** Xóa khóa idempotency đã quá {@code expires_at}. Public để IT gọi trực tiếp. */
+    public int purgeExpiredIdempotencyKeys() {
+        int deleted = deleteInBatches(DELETE_EXPIRED_IDEMPOTENCY_KEYS, clock.instant());
+        idempotencyDeleted.increment(deleted);
+        log.info("Dọn idempotency_key hết hạn: {} dòng", deleted);
         return deleted;
     }
 

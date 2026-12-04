@@ -177,5 +177,5 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 
 | # | Câu hỏi | Mặc định hiện tại |
 | --- | --- | --- |
-| Q1 | Thu phí qua API thủ công (`MANUAL_API`) có được thu kỳ đang `COLLECTING` bằng auto-debit không? | Không: phải chờ kỳ đó `FAILED` (partial unique index chặn) |
+| Q1 | Thu phí qua API thủ công (`MANUAL_API`) có được thu kỳ đang `COLLECTING` bằng auto-debit không? | Không: phải chờ kỳ đó `FAILED` (partial unique index chặn). Hiện thực ở ADR-0013: API chỉ thu lại kỳ có payment mới nhất `FAILED`, còn lại 409 `PAYMENT_IN_PROGRESS` |
 | Q2 | ~~Có thêm sự kiện `ClaimApproved` không?~~ | **Đã chốt 01/12:** có, `contracts/events/ClaimApproved.avsc`. Bảng chi trả (disbursement) bên Payment thiết kế ở Tuần 6 |

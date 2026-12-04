@@ -60,6 +60,18 @@ class HousekeepingIT extends AbstractPaymentIT {
     }
 
     @Test
+    @DisplayName("Khóa idempotency quá expires_at bị xóa, khóa còn hạn được giữ")
+    void purgesExpiredIdempotencyKeys() {
+        String expired = idempotencyKey(-1);
+        String alive = idempotencyKey(23);
+
+        job.purgeExpiredIdempotencyKeys();
+
+        assertThat(count("SELECT count(*) FROM payment.idempotency_key WHERE idem_key = ?", expired)).isZero();
+        assertThat(count("SELECT count(*) FROM payment.idempotency_key WHERE idem_key = ?", alive)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("V6 tạo đủ index cho hai câu DELETE (migration CONCURRENTLY chạy ngoài transaction)")
     void migrationV6CreatedIndexes() {
         assertThat(jdbc.queryForList(
@@ -103,6 +115,22 @@ class HousekeepingIT extends AbstractPaymentIT {
                 eventId,
                 daysAgo);
         return eventId;
+    }
+
+    /** Khóa COMPLETED hết hạn sau {@code hoursLeft} giờ (âm = đã hết hạn). */
+    private String idempotencyKey(int hoursLeft) {
+        String key = "it-" + UUID.randomUUID();
+        jdbc.update(
+                """
+                INSERT INTO payment.idempotency_key
+                    (client_id, idem_key, request_hash, status, locked_until, response_status, created_at, expires_at)
+                VALUES ('teller-app', ?, repeat('a', 64), 'COMPLETED', now(), 201,
+                        now() - interval '1 day' + make_interval(hours => ?), now() + make_interval(hours => ?))
+                """,
+                key,
+                hoursLeft,
+                hoursLeft);
+        return key;
     }
 
     private boolean outboxExists(UUID id) {

@@ -16,6 +16,12 @@ public interface PaymentPersistencePort {
 
     Optional<Payment> findByIdempotencyKey(String idempotencyKey);
 
+    /**
+     * Payment mới nhất của kỳ phí (theo {@code created_at}), bất kể trạng thái. Payment thành công luôn là mới nhất vì
+     * partial unique index chặn tạo payment mới sau nó.
+     */
+    Optional<Payment> findLatestByPremiumScheduleId(UUID premiumScheduleId);
+
     /** Payment đang hiệu lực của kỳ phí (tối đa một, nhờ {@code uq_payment_active_per_installment}). */
     Optional<Payment> findActiveByPremiumScheduleId(UUID premiumScheduleId);
 
