@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.insurbank.payment.application.command.ExecuteAutoDebitCommand;
 import com.insurbank.payment.application.port.in.AutoDebitResult;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
+import com.insurbank.payment.application.port.out.LockNotAcquiredException;
 import com.insurbank.payment.domain.model.Money;
 import com.insurbank.payment.domain.model.PaymentStatus;
 import com.insurbank.payment.support.AbstractPaymentIT;
@@ -22,8 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Auto-debit end-to-end với PostgreSQL thật: partial unique index, optimistic lock, ngân hàng giả lập
- * {@code FOR UPDATE}, outbox. Đây là bằng chứng cho yêu cầu số 1: không bao giờ trừ tiền hai lần.
+ * Auto-debit end-to-end với PostgreSQL và Redis thật: Redis lock, inbox, partial unique index, optimistic lock, ngân
+ * hàng giả lập {@code FOR UPDATE}, outbox. Đây là bằng chứng cho yêu cầu số 1: không bao giờ trừ tiền hai lần.
  */
 class ExecuteAutoDebitIT extends AbstractPaymentIT {
 
@@ -34,10 +35,10 @@ class ExecuteAutoDebitIT extends AbstractPaymentIT {
     private ExecuteAutoDebitUseCase useCase;
 
     @Test
-    @DisplayName("50 luồng cùng thu một kỳ phí: đúng 1 payment SUCCEEDED, số dư bị trừ đúng 1 lần")
-    void fiftyConcurrentDebitsForSameInstallmentChargeExactlyOnce() throws Exception {
+    @DisplayName("Một sự kiện bị giao 50 lần cùng lúc: đúng 1 payment SUCCEEDED, số dư bị trừ đúng 1 lần")
+    void fiftyConcurrentDeliveriesOfSameEventChargeExactlyOnce() throws Exception {
         String account = openAccount("1000000", "ACTIVE");
-        ExecuteAutoDebitCommand command = command(UUID.randomUUID(), 1, account);
+        ExecuteAutoDebitCommand command = command(UUID.randomUUID(), UUID.randomUUID(), 1, account);
 
         int threads = 50;
         CountDownLatch start = new CountDownLatch(1);
@@ -46,7 +47,7 @@ class ExecuteAutoDebitIT extends AbstractPaymentIT {
             for (int i = 0; i < threads; i++) {
                 futures.add(pool.submit(() -> {
                     start.await();
-                    return useCase.execute(command);
+                    return executeLikeKafka(command);
                 }));
             }
             start.countDown(); // thả cả 50 luồng cùng lúc
@@ -71,6 +72,9 @@ class ExecuteAutoDebitIT extends AbstractPaymentIT {
                                 + " ON a.id = le.account_id WHERE a.account_ref = ?",
                         account))
                 .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM payment.processed_event WHERE event_id = ?", command.eventId()))
+                .as("inbox ghi đúng một lần")
+                .isEqualTo(1);
         assertThat(outboxEvents(scheduleId)).containsExactly("PaymentSucceeded");
         assertThat(history(scheduleId)).containsExactly("null>PENDING", "PENDING>PROCESSING", "PROCESSING>SUCCEEDED");
     }
@@ -80,8 +84,9 @@ class ExecuteAutoDebitIT extends AbstractPaymentIT {
     void insufficientFundsFailsThenNextAttemptSucceeds() {
         String account = openAccount("100000", "ACTIVE");
         UUID scheduleId = UUID.randomUUID();
+        ExecuteAutoDebitCommand firstAttempt = command(UUID.randomUUID(), scheduleId, 1, account);
 
-        AutoDebitResult first = useCase.execute(command(scheduleId, 1, account));
+        AutoDebitResult first = useCase.execute(firstAttempt);
 
         assertThat(first.status()).isEqualTo(PaymentStatus.FAILED);
         assertThat(first.failureCode()).isEqualTo("INSUFFICIENT_FUNDS");
@@ -94,13 +99,13 @@ class ExecuteAutoDebitIT extends AbstractPaymentIT {
                 .isEqualTo("true");
 
         // Sự kiện cũ bị giao lặp: không gọi ngân hàng lần nữa
-        AutoDebitResult replay = useCase.execute(command(scheduleId, 1, account));
+        AutoDebitResult replay = useCase.execute(firstAttempt);
         assertThat(replay.replayed()).isTrue();
         assertThat(replay.paymentId()).isEqualTo(first.paymentId());
 
-        // Khách nạp tiền, Policy phát PremiumDue lần thu thứ 2
+        // Khách nạp tiền, Policy phát PremiumDue mới cho lần thu thứ 2
         topUp(account, "500000");
-        AutoDebitResult second = useCase.execute(command(scheduleId, 2, account));
+        AutoDebitResult second = useCase.execute(command(UUID.randomUUID(), scheduleId, 2, account));
 
         assertThat(second.status()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(second.paymentId()).isNotEqualTo(first.paymentId());
@@ -114,7 +119,7 @@ class ExecuteAutoDebitIT extends AbstractPaymentIT {
         String account = openAccount("1000000", "FROZEN");
         UUID scheduleId = UUID.randomUUID();
 
-        AutoDebitResult result = useCase.execute(command(scheduleId, 1, account));
+        AutoDebitResult result = useCase.execute(command(UUID.randomUUID(), scheduleId, 1, account));
 
         assertThat(result.status()).isEqualTo(PaymentStatus.FAILED);
         assertThat(result.failureCode()).isEqualTo("ACCOUNT_BLOCKED");
@@ -129,9 +134,23 @@ class ExecuteAutoDebitIT extends AbstractPaymentIT {
                 .containsEntry("amount", "250000.00");
     }
 
-    private ExecuteAutoDebitCommand command(UUID scheduleId, int attempt, String accountRef) {
+    /** Lock bận thì use case không làm gì; Kafka giao lại message sau backoff. Test mô phỏng đúng hành vi đó. */
+    private AutoDebitResult executeLikeKafka(ExecuteAutoDebitCommand command) throws InterruptedException {
+        for (int delivery = 1; ; delivery++) {
+            try {
+                return useCase.execute(command);
+            } catch (LockNotAcquiredException e) {
+                if (delivery >= 20) {
+                    throw e;
+                }
+                Thread.sleep(100);
+            }
+        }
+    }
+
+    private ExecuteAutoDebitCommand command(UUID eventId, UUID scheduleId, int attempt, String accountRef) {
         return ExecuteAutoDebitCommand.of(
-                POLICY_ID, scheduleId, 1, attempt, "CUS-IT", accountRef, Money.of(PREMIUM, "VND"));
+                eventId, POLICY_ID, scheduleId, 1, attempt, "CUS-IT", accountRef, Money.of(PREMIUM, "VND"));
     }
 
     private String statusOf(UUID scheduleId) {

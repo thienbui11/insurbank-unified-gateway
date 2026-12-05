@@ -34,8 +34,9 @@ class AutoDebitBankTimeoutIT extends AbstractPaymentIT {
     void timeoutLeavesPaymentUnknownAndBlocksFurtherCollection() {
         when(coreBank.debit(any())).thenThrow(new QueryTimeoutException("core bank read timed out"));
         UUID scheduleId = UUID.randomUUID();
+        UUID firstEvent = UUID.randomUUID();
 
-        AutoDebitResult first = useCase.execute(command(scheduleId, 1));
+        AutoDebitResult first = useCase.execute(command(firstEvent, scheduleId, 1));
 
         assertThat(first.status()).isEqualTo(PaymentStatus.UNKNOWN);
         assertThat(jdbc.queryForObject(
@@ -47,12 +48,12 @@ class AutoDebitBankTimeoutIT extends AbstractPaymentIT {
                 .isZero();
 
         // Kafka giao lặp cùng lần thu → trả lại UNKNOWN
-        AutoDebitResult replay = useCase.execute(command(scheduleId, 1));
+        AutoDebitResult replay = useCase.execute(command(firstEvent, scheduleId, 1));
         assertThat(replay.replayed()).isTrue();
         assertThat(replay.status()).isEqualTo(PaymentStatus.UNKNOWN);
 
-        // Lần thu mới (attempt 2) cũng không được tạo payment: UNKNOWN nằm trong partial unique index
-        AutoDebitResult nextAttempt = useCase.execute(command(scheduleId, 2));
+        // Sự kiện mới cho lần thu 2 cũng không được tạo payment: UNKNOWN nằm trong partial unique index
+        AutoDebitResult nextAttempt = useCase.execute(command(UUID.randomUUID(), scheduleId, 2));
         assertThat(nextAttempt.replayed()).isTrue();
         assertThat(nextAttempt.paymentId()).isEqualTo(first.paymentId());
 
@@ -61,8 +62,15 @@ class AutoDebitBankTimeoutIT extends AbstractPaymentIT {
                 .isEqualTo(1);
     }
 
-    private static ExecuteAutoDebitCommand command(UUID scheduleId, int attempt) {
+    private static ExecuteAutoDebitCommand command(UUID eventId, UUID scheduleId, int attempt) {
         return ExecuteAutoDebitCommand.of(
-                UUID.randomUUID(), scheduleId, 1, attempt, "CUS-IT", "ACCTKN-IT-TIMEOUT", Money.of("250000", "VND"));
+                eventId,
+                UUID.randomUUID(),
+                scheduleId,
+                1,
+                attempt,
+                "CUS-IT",
+                "ACCTKN-IT-TIMEOUT",
+                Money.of("250000", "VND"));
     }
 }

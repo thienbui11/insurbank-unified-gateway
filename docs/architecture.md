@@ -89,10 +89,10 @@ sequenceDiagram
     Job->>PDB: TX: schedule → COLLECTING, attempts+1, ghi outbox PremiumDue
     PDB-->>K: OutboxRelay gửi PremiumDue (key = policyId)
     K->>PAY: PremiumDueConsumer
-    PAY->>DB: TX: INSERT processed_event (inbox) — trùng thì bỏ qua
-    PAY->>R: tryLock("lock:policy:{policyId}")
-    PAY->>DB: TX1: INSERT payment PENDING (partial unique index chặn trùng)
-    PAY->>DB: PENDING → PROCESSING
+    PAY->>DB: Đọc payment theo khóa autodebit:{scheduleId}:{attempt} — đã có thì trả lại, dừng
+    PAY->>R: tryLock("lock:policy:{policyId}", 2s) — không được thì Kafka giao lại sau backoff
+    PAY->>DB: TX1: INSERT processed_event (inbox) + INSERT payment PENDING (inbox / partial unique index chặn trùng)
+    PAY->>DB: PENDING → PROCESSING (vẫn TX1)
     PAY->>Bank: debit(paymentId, accountRef, amount)  — ngoài transaction
     alt Ngân hàng trả lời
         PAY->>DB: TX2: SUCCEEDED/FAILED + outbox PaymentSucceeded/Failed + idempotency COMPLETED
@@ -110,6 +110,8 @@ sequenceDiagram
 - **Chốt cuối chống trùng là partial unique index** `uq_payment_active_per_installment` trên `payment(premium_schedule_id) WHERE status IN ('PENDING','PROCESSING','SUCCEEDED','UNKNOWN')`. Redis lock chỉ giảm tranh chấp.
 - **Timeout → `UNKNOWN`**: không tự retry vì tiền có thể đã bị trừ. Job đối soát hỏi ngân hàng bằng `payment.id` (ngân hàng idempotent theo `external_ref`).
 - **Khóa idempotency cho luồng Kafka**: `autodebit:{premiumScheduleId}:{collectAttempt}`; lần thu lại sau `FAILED` có khóa mới.
+- **Inbox nằm trong TX1**, không phải transaction riêng: commit inbox trước rồi pod chết thì lần giao lại bị bỏ qua và kỳ phí không bao giờ được thu (ADR-0011).
+- **Lỗi consumer**: lỗi tạm thời retry vô hạn có backoff (giữ thứ tự theo partition); message hỏng sang `insurbank.policy.premium-due.v1.DLT` (ADR-0011).
 
 ## 5. Luồng thẩm định bồi thường
 
@@ -149,6 +151,7 @@ Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroD
 | Topic | Producer | Consumer | Key | Schema |
 | --- | --- | --- | --- | --- |
 | `insurbank.policy.premium-due.v1` | Policy | Payment | `policyId` | `PremiumDue.avsc` |
+| `insurbank.policy.premium-due.v1.DLT` | Payment (message hỏng) | Vận hành, phát lại tay | `policyId` | `PremiumDue.avsc` hoặc byte gốc |
 | `insurbank.payment.succeeded.v1` | Payment | Policy, AI | `policyId` | `PaymentSucceeded.avsc` |
 | `insurbank.payment.failed.v1` | Payment | Policy | `policyId` | `PaymentFailed.avsc` |
 | `insurbank.claim.approved.v1` | Policy | Payment | `policyId` | `ClaimApproved.avsc` |

@@ -4,6 +4,15 @@ spring:
     # Thêm ngân hàng giả lập (V5) giống profile local
     locations: classpath:db/migration,classpath:db/migration-local
 
+# Mặc định IT không có Kafka: tắt listener và relay. AbstractKafkaIT bật lại cùng Kafka container.
+insurbank:
+  kafka:
+    listeners:
+      auto-startup: false
+  outbox:
+    relay:
+      enabled: false
+
 logging:
   level:
     com.insurbank: INFO
