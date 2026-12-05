@@ -133,7 +133,7 @@ make test-ai           # uv run pytest in services/ai-intelligent-service
 | Kafka errors | Inbox in TX1, infinite retry + DLT for consumers, relay keeps events `NEW` on Kafka errors, Redis down means fail-closed | [0011](docs/adr/0011-kafka-error-handling-and-relay.md) |
 | Reconciliation | Stuck payments are resolved by inquiring the bank; debit instructions expire | [0012](docs/adr/0012-payment-reconciliation.md) |
 | Manual collection | `MANUAL_API` only re-collects failed installments with data from the previous attempt | [0013](docs/adr/0013-manual-api-recollects-failed-installments.md) |
-| Retry, grace, lapse | Failed installments are retried daily within the grace period; the policy lapses once its oldest unpaid installment is past grace (proposed) | [0014](docs/adr/0014-premium-retry-grace-and-lapse.md) |
+| Retry, grace, lapse | Failed installments are retried daily within the grace period; the policy lapses once its oldest unpaid installment is past grace | [0014](docs/adr/0014-premium-retry-grace-and-lapse.md) |
 
 ## 12-week roadmap
 

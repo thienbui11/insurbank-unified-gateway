@@ -1,8 +1,8 @@
 # ADR-0014: Thu lại kỳ phí, ân hạn và mất hiệu lực hợp đồng
 
-- **Trạng thái:** Proposed
+- **Trạng thái:** Accepted
 - **Ngày:** 2026-12-05
-- **Người quyết định:** Thien (chờ duyệt)
+- **Người quyết định:** Thien
 
 ## Bối cảnh
 
