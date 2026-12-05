@@ -59,7 +59,8 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF"]
 ignore = ["RUF001", "RUF002", "RUF003"]   # cho phép ký tự tiếng Việt trong chuỗi/comment
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+# S311: test cố ý dùng random có seed để tái lập, không dùng cho mật mã.
+"tests/**" = ["S101", "S311"]
 
 [tool.mypy]
 python_version = "3.12"

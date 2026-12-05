@@ -193,7 +193,7 @@ Hai loại do tôi thêm (*my call*):
 - `validation.py`: `validate(extraction) -> list[Finding]`. `Finding` gồm `code`, `field`, `expected`, `actual`, `message`. Các mã:
   - `LINE_ARITHMETIC_MISMATCH`, `LINE_SUM_MISMATCH`, `VAT_MISMATCH`, `TOTAL_MISMATCH`;
   - `AMOUNT_WORDS_DIGITS_MISMATCH`, `AMOUNT_WORDS_UNPARSEABLE`;
-  - `DATE_INCONSISTENT`;
+  - `DATE_INCONSISTENT`: ngày kết thúc trước ngày bắt đầu, hóa đơn lập trước ngày bắt đầu, hoặc lập quá 30 ngày sau ngày kết thúc (`ISSUE_DATE_GRACE_DAYS`, giả định của bộ dữ liệu);
   - `INVALID_TAX_CODE_FORMAT` (10 hoặc 13 số dạng `XXXXXXXXXX-XXX`), `INVALID_INVOICE_SYMBOL_FORMAT`;
   - `MISSING_REQUIRED_FIELD`.
 
