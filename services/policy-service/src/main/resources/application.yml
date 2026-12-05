@@ -36,14 +36,23 @@ spring:
         enable.idempotence: true
         auto.register.schemas: false      # schema đăng ký qua CI, không để producer tự đăng ký
         use.latest.version: true
+        # OutboxRelay gửi khi đang giữ khóa dòng outbox: mọi lần chờ phải ngắn và có giới hạn
+        max.block.ms: 5000                # chờ metadata khi Kafka sập (mặc định 60 s)
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000        # >= linger.ms + request.timeout.ms
     consumer:
       group-id: policy-service
       enable-auto-commit: false
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: io.confluent.kafka.serializers.KafkaAvroDeserializer
+      # Bọc deserializer: message hỏng thành lỗi của đúng record đó (→ DLT) thay vì làm kẹt cả partition
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.KafkaAvroDeserializer
         specific.avro.reader: true
+    listener:
+      ack-mode: record                    # commit offset sau từng record: pod chết chỉ xử lý lại tối đa 1 record
+      concurrency: 3                      # = số partition của topic
     properties:
       schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
   security:
@@ -57,8 +66,35 @@ spring:
 
 insurbank:
   kafka:
-    topics:
-      consume: insurbank.payment.succeeded.v1,insurbank.payment.failed.v1
+    topics:                               # DLT: <topic>.DLT (ADR-0011)
+      payment-succeeded: insurbank.payment.succeeded.v1
+      payment-failed: insurbank.payment.failed.v1
+    listeners:
+      auto-startup: true
+    retry:                                # lỗi tạm thời: retry vô hạn, backoff mũ (KafkaConsumerConfig)
+      initial-interval-ms: 1000
+      max-interval-ms: 60000
+  outbox:
+    relay:
+      enabled: true
+      poll-interval-ms: 500
+      initial-delay-ms: 5000
+      batch-size: 100
+      send-timeout-ms: 10000              # chờ ack cả lô
+  premium-collection:                     # thu lại và ân hạn (ADR-0014, GracePeriodRule)
+    retry-interval: 1d                    # PaymentFailed retryable → thu lại sau khoảng này
+    max-collect-attempts: 5               # tính cả lần thu đầu
+    business-zone: Asia/Ho_Chi_Minh       # ngày nghiệp vụ cho ân hạn và cron
+  due-premium-job:                        # DuePremiumJob: kỳ đến hạn → COLLECTING + outbox PremiumDue
+    enabled: true
+    interval-ms: 60000
+    initial-delay-ms: 10000
+    batch-size: 200
+    max-batches-per-run: 50
+  lapse-job:                              # PolicyLapseJob: GRACE quá ân hạn → LAPSED
+    enabled: true
+    cron: "0 15 0 * * *"                  # 00:15 mỗi ngày theo business-zone
+    batch-size: 200
 
 management:
   endpoints:
