@@ -117,6 +117,9 @@ class ExecuteAutoDebitServiceTest {
         verify(coreBank).debit(sent.capture());
         assertThat(sent.getValue().externalRef()).as("external_ref = payment.id").isEqualTo(result.paymentId());
         assertThat(sent.getValue().amount()).isEqualTo(Money.of("1250000", "VND"));
+        assertThat(sent.getValue().expiresAt())
+                .as("lệnh có hạn hiệu lực để job đối soát kết luận được 'ngân hàng không có lệnh' (ADR-0012)")
+                .isEqualTo(NOW.plus(Payment.DEBIT_INSTRUCTION_VALIDITY));
 
         verify(payments).update(any(), eq(PaymentStatus.PENDING));
         verify(payments).update(any(), eq(PaymentStatus.PROCESSING));
@@ -287,6 +290,21 @@ class ExecuteAutoDebitServiceTest {
         assertThat(tx.count).isZero();
     }
 
+    @Test
+    @DisplayName("Redis sập: fail-closed, lỗi nổi lên để Kafka giao lại; không thu tiền khi thiếu một lớp bảo vệ")
+    void redisDownFailsClosedWithoutTouchingMoney() {
+        locks.down = true;
+
+        assertThatThrownBy(() -> service.execute(command))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Redis");
+
+        verify(inbox, never()).markProcessed(any());
+        verify(payments, never()).insert(any());
+        verify(coreBank, never()).debit(any());
+        assertThat(tx.count).isZero();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private Payment failedEarlier() {
@@ -308,11 +326,16 @@ class ExecuteAutoDebitServiceTest {
         final List<Duration> waits = new ArrayList<>();
         int depth;
         boolean busy;
+        /** Giả lập Redis không kết nối được: adapter thật để lỗi Redisson nổi lên (ADR-0011, fail-closed). */
+        boolean down;
 
         @Override
         public <T> T callWithLock(String key, Duration waitTime, Supplier<T> action) {
             keys.add(key);
             waits.add(waitTime);
+            if (down) {
+                throw new IllegalStateException("Redis connection refused");
+            }
             if (busy) {
                 throw new LockNotAcquiredException(key, waitTime);
             }

@@ -1,12 +1,12 @@
 # InsurBank Unified Gateway
 
-Cổng thanh toán phí bảo hiểm và Trợ lý thẩm định bồi thường liên ngân hàng, mô phỏng nghiệp vụ **Bancassurance**: ngân hàng bán và thu phí bảo hiểm qua tài khoản thanh toán của khách, công ty bảo hiểm thẩm định bồi thường có hỗ trợ AI.
+An insurance premium payment gateway and an AI-assisted claim assessment assistant that simulate the **Bancassurance** business: a bank sells insurance and collects premiums from the customer's current account, and the insurer assesses claims with AI support.
 
-> Trạng thái: **khởi tạo repository (Tuần 0)**. Repo đã có tài liệu kiến trúc, ADR, migration Flyway, hợp đồng sự kiện Avro, OpenAPI khung, mock data và hạ tầng local. Code nghiệp vụ bắt đầu từ Tuần 1.
+> **Status: Week 3 of 12.** Payment Service is functionally complete for premium collection: auto-debit, manual re-collection API, idempotency, Redis lock, transactional outbox/inbox with Kafka (Avro), reconciliation of stuck payments and data retention jobs, covered by unit tests, ArchUnit rules and Testcontainers integration tests. Policy Service, API Gateway and AI Service are scaffolded (architecture, migrations, contracts) and come next.
 
-## Kiến trúc tổng quan
+## Architecture overview
 
-Polyglot microservices, Java và Python **không gộp chung một service**. Các service chỉ chia sẻ hợp đồng trong `contracts/`.
+Polyglot microservices: Java and Python are **never merged into one service**. Services share only the contracts in `contracts/`.
 
 ```mermaid
 flowchart LR
@@ -29,105 +29,128 @@ flowchart LR
     AI -. Gemini Flash / Ollama Qwen2.5-VL .- LLM[Vision LLM]
 ```
 
-| Thành phần | Công nghệ | Trách nhiệm |
+| Component | Technology | Responsibility |
 | --- | --- | --- |
-| `services/api-gateway` | Spring Cloud Gateway | Routing, xác thực JWT, rate limit, correlation id |
-| `services/policy-service` | Java 21, Spring Boot 3, Maven | Hợp đồng, lịch kỳ phí, hạn mức bồi thường; phát `PremiumDue`, `ClaimApproved`; cập nhật trạng thái khi nhận kết quả thanh toán |
-| `services/payment-service` | Java 21, Spring Boot 3, Maven | Auto-debit có Idempotency, Redis lock, Outbox + Kafka, lịch sử giao dịch 3 tháng |
-| `services/ai-intelligent-service` | Python 3.12, FastAPI, LangChain, pgvector | OCR hóa đơn (Vision LLM), Claim RAG + Fraud Score, Cross-sell pitch |
-| `contracts/` | Avro, OpenAPI 3.1 | Nguồn sự thật duy nhất cho giao tiếp giữa các service |
-| `infra/` | Docker Compose, Kubernetes (Kustomize), Prometheus, Grafana | Hạ tầng local và triển khai |
+| `services/api-gateway` | Spring Cloud Gateway | Routing, JWT validation, rate limiting, correlation id |
+| `services/policy-service` | Java 21, Spring Boot 3, Maven | Policies, premium schedules, claim limits; publishes `PremiumDue` and `ClaimApproved`; updates status from payment results |
+| `services/payment-service` | Java 21, Spring Boot 3, Maven | Auto-debit with idempotency, Redis lock, outbox + Kafka, reconciliation, 3-month transaction history |
+| `services/ai-intelligent-service` | Python 3.12, FastAPI, LangChain, pgvector | Invoice OCR (Vision LLM), Claim RAG + Fraud Score, cross-sell pitch |
+| `contracts/` | Avro, OpenAPI 3.1 | Single source of truth for inter-service communication |
+| `infra/` | Docker Compose, Kubernetes (Kustomize), Prometheus, Grafana | Local infrastructure and deployment |
 
-Chi tiết: [docs/architecture.md](docs/architecture.md).
+Details: [docs/architecture.md](docs/architecture.md).
 
-## Cấu trúc repository
+## Non-functional requirements
+
+In priority order:
+
+1. **Never charge twice** for the same installment, whether the client retries, Kafka redelivers or a pod crashes mid-call.
+2. **Never lose an event** between the database and Kafka.
+3. **AI is explainable and auditable**: AI only recommends; Java code decides every amount of money.
+
+## Payment Service highlights
+
+| Problem | Solution | ADR |
+| --- | --- | --- |
+| Double charge on retry or concurrency | Three layers: Redis lock per policy (fail-closed), `Idempotency-Key`, and a partial unique index allowing one active payment per installment. A 50-thread test proves exactly one debit | [0006](docs/adr/0006-idempotency-and-locking.md) |
+| Calling the bank inside a DB transaction | Two short transactions around the bank call; a timeout becomes `UNKNOWN` and is never retried automatically | [0007](docs/adr/0007-auto-debit-two-short-transactions.md) |
+| Lost or duplicated events | Transactional outbox with a relay, inbox (`processed_event`) on the consumer side, retry + DLT | [0005](docs/adr/0005-transactional-outbox-inbox.md), [0011](docs/adr/0011-kafka-error-handling-and-relay.md) |
+| Payments stuck in `UNKNOWN` / `PROCESSING` | Reconciliation job that only inquires the bank and never re-debits; debit instructions expire after 2 minutes | [0012](docs/adr/0012-payment-reconciliation.md) |
+| Manual collection without trusting client data | `POST /v1/payments` only re-collects a failed installment, using the account and amount of that failed payment | [0013](docs/adr/0013-manual-api-recollects-failed-installments.md) |
+
+## Repository layout
 
 ```text
 insurbank-unified-gateway/
 ├── services/
 │   ├── api-gateway/               # Spring Cloud Gateway
-│   ├── payment-service/           # Java: auto-debit, idempotency, outbox
-│   ├── policy-service/            # Java: hợp đồng, kỳ phí
-│   └── ai-intelligent-service/    # Python: OCR, Claim RAG, Cross-sell
+│   ├── payment-service/           # Java: auto-debit, idempotency, outbox, reconciliation
+│   ├── policy-service/            # Java: policies, premium schedules
+│   └── ai-intelligent-service/    # Python: OCR, Claim RAG, cross-sell
 ├── contracts/
 │   ├── events/                    # *.avsc: PremiumDue, PaymentSucceeded, PaymentFailed, ClaimApproved
 │   └── openapi/                   # payment.yaml, policy.yaml, ai-service.yaml
 ├── infra/
-│   ├── docker/                    # docker-compose.yml cho hạ tầng local
-│   ├── k8s/                       # Kustomize base + overlays (Tuần 9-10)
+│   ├── docker/                    # docker-compose.yml for local infrastructure
+│   ├── k8s/                       # Kustomize base + overlays (weeks 9-10)
 │   └── observability/             # Prometheus, Grafana
-├── mock-data/                     # quy tắc hợp đồng, bảng giá, 12 ca bồi thường, seed SQL
+├── mock-data/                     # policy rules, price list, 12 claim cases, seed SQL
 ├── docs/
 │   ├── architecture.md
 │   ├── database-schema.md
 │   ├── claim-mock-data.md
 │   ├── adr/                       # Architecture Decision Records
 │   └── diagrams/
-└── .github/workflows/             # CI tách theo path
+└── .github/workflows/             # CI split by path
 ```
 
-## Chạy hạ tầng local
+## Running locally
 
-Yêu cầu: Docker 24+, Java 21, Maven 3.9+, Python 3.12, [uv](https://docs.astral.sh/uv/).
+Requirements: Docker 24+, Java 21, Maven 3.9+, Python 3.12, [uv](https://docs.astral.sh/uv/).
 
 ```bash
-cp .env.example .env                 # điền GEMINI_API_KEY nếu dùng Gemini
-make infra-up                        # Postgres x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI
-make infra-up-llm                    # thêm Ollama (Vision LLM dự phòng, tải model ~6GB)
+cp .env.example .env                 # set GEMINI_API_KEY if you use Gemini (Windows: copy .env.example .env)
+make infra-up                        # PostgreSQL x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI
+make infra-up-llm                    # adds Ollama (fallback Vision LLM, ~6 GB model download)
 make infra-ps
 make infra-down
 ```
 
-| Dịch vụ | Cổng host | Ghi chú |
+| Service | Host port | Notes |
 | --- | --- | --- |
-| policy-db (PostgreSQL 16) | 5433 | DB `policy_db` |
-| payment-db (PostgreSQL 16) | 5434 | DB `payment_db`, gồm schema `mock_core_bank` cho profile local |
-| ai-db (PostgreSQL 16 + pgvector) | 5435 | DB `ai_db` |
+| policy-db (PostgreSQL 16) | 5433 | Database `policy_db` |
+| payment-db (PostgreSQL 16) | 5434 | Database `payment_db`, including the `mock_core_bank` schema for the local profile |
+| ai-db (PostgreSQL 16 + pgvector) | 5435 | Database `ai_db` |
 | Redis 7 | 6379 | Distributed lock |
-| Kafka (KRaft) | 9092 | Broker đơn cho dev |
-| Schema Registry | 8085 | Avro, compatibility BACKWARD |
-| Kafka UI | 8090 | Quan sát topic và message |
-| Ollama | 11434 | Profile `llm` |
+| Kafka (KRaft) | 9092 | Single broker for development |
+| Schema Registry | 8085 | Avro, BACKWARD compatibility |
+| Kafka UI | 8090 | Browse topics and messages |
+| Ollama | 11434 | `llm` profile |
 
-Build từng service:
+Build each service:
 
 ```bash
-make build-payment     # mvn -f services/payment-service verify
+make build-payment     # mvn -f services/payment-service verify (needs Docker for Testcontainers)
 make build-policy
 make build-gateway
-make test-ai           # uv run pytest trong services/ai-intelligent-service
+make test-ai           # uv run pytest in services/ai-intelligent-service
 ```
 
-## Quyết định đã chốt
+## Key decisions
 
-| Hạng mục | Quyết định | ADR |
+| Area | Decision | ADR |
 | --- | --- | --- |
-| Tổ chức repo | Monorepo, mỗi service build và deploy độc lập | [0001](docs/adr/0001-monorepo-polyglot-microservices.md) |
-| Build Java | Maven, mỗi service một `pom.xml` | [0002](docs/adr/0002-maven-build.md) |
-| Ranh giới service | Tách Payment và Policy, mỗi service một DB | [0003](docs/adr/0003-split-payment-policy-database-per-service.md) |
-| Sự kiện | Avro + Confluent Schema Registry | [0004](docs/adr/0004-avro-schema-registry.md) |
-| Phát sự kiện | Transactional Outbox + Inbox (`processed_event`) | [0005](docs/adr/0005-transactional-outbox-inbox.md) |
-| Chống trừ tiền 2 lần | Idempotency-Key + partial unique index; Redis lock chỉ là lớp tối ưu | [0006](docs/adr/0006-idempotency-and-locking.md) |
-| Luồng thu phí | Hai transaction ngắn kẹp lời gọi ngân hàng; timeout thành `UNKNOWN` | [0007](docs/adr/0007-auto-debit-two-short-transactions.md) |
-| Quy ước dữ liệu | PostgreSQL 16, UUIDv7, `NUMERIC(19,2)`, `VARCHAR + CHECK`, không lưu PII thô | [0008](docs/adr/0008-data-conventions.md) |
-| Vision LLM | Gemini Flash free tier, dự phòng Ollama + Qwen2.5-VL; chỉ gửi dữ liệu giả lập | [0009](docs/adr/0009-vision-llm-gemini-ollama.md) |
-| Fraud Score | Quy tắc deterministic bằng code, LLM tối đa 10 điểm | [0010](docs/adr/0010-deterministic-fraud-score.md) |
+| Repository | Monorepo; each service is built and deployed independently | [0001](docs/adr/0001-monorepo-polyglot-microservices.md) |
+| Java build | Maven, one `pom.xml` per service | [0002](docs/adr/0002-maven-build.md) |
+| Service boundaries | Payment and Policy are separate services, each with its own database | [0003](docs/adr/0003-split-payment-policy-database-per-service.md) |
+| Events | Avro + Confluent Schema Registry | [0004](docs/adr/0004-avro-schema-registry.md) |
+| Publishing events | Transactional outbox + inbox (`processed_event`) | [0005](docs/adr/0005-transactional-outbox-inbox.md) |
+| Preventing double charges | Idempotency-Key + partial unique index; the Redis lock is only an optimization layer | [0006](docs/adr/0006-idempotency-and-locking.md) |
+| Collection flow | Two short transactions around the bank call; a timeout becomes `UNKNOWN` | [0007](docs/adr/0007-auto-debit-two-short-transactions.md) |
+| Data conventions | PostgreSQL 16, UUIDv7, `NUMERIC(19,2)`, `VARCHAR + CHECK`, no raw PII | [0008](docs/adr/0008-data-conventions.md) |
+| Vision LLM | Gemini Flash free tier with Ollama + Qwen2.5-VL as fallback; only mock data is sent | [0009](docs/adr/0009-vision-llm-gemini-ollama.md) |
+| Fraud Score | Deterministic rules in code; the LLM contributes at most 10 points | [0010](docs/adr/0010-deterministic-fraud-score.md) |
+| Kafka errors | Inbox in TX1, infinite retry + DLT for consumers, relay keeps events `NEW` on Kafka errors, Redis down means fail-closed | [0011](docs/adr/0011-kafka-error-handling-and-relay.md) |
+| Reconciliation | Stuck payments are resolved by inquiring the bank; debit instructions expire | [0012](docs/adr/0012-payment-reconciliation.md) |
+| Manual collection | `MANUAL_API` only re-collects failed installments with data from the previous attempt | [0013](docs/adr/0013-manual-api-recollects-failed-installments.md) |
 
-## Lộ trình 12 tuần
+## 12-week roadmap
 
-| Giai đoạn | Tuần | Kết quả |
+| Phase | Weeks | Deliverables |
 | --- | --- | --- |
-| Java Core | 1-4 | Policy + Payment, PostgreSQL, Redis lock, Outbox + Kafka, unit/integration test (Testcontainers) |
-| AI Service | 5-8 | OCR hóa đơn, Claim RAG + Fraud Score, Cross-sell, kết nối REST/Kafka với Java |
-| DevOps + Portfolio | 9-12 | Docker multi-stage, Kubernetes, GitHub Actions, Prometheus/Grafana, README portfolio |
+| Java core | 1-4 | Policy + Payment, PostgreSQL, Redis lock, outbox + Kafka, unit/integration tests (Testcontainers) |
+| AI service | 5-8 | Invoice OCR, Claim RAG + Fraud Score, cross-sell, REST/Kafka integration with Java |
+| DevOps + portfolio | 9-12 | Multi-stage Docker, Kubernetes, GitHub Actions, Prometheus/Grafana, portfolio README |
 
-## Tài liệu
+## Documentation
 
-- [Kiến trúc](docs/architecture.md)
-- [Database schema Payment & Policy](docs/database-schema.md)
-- [Mock data luồng thẩm định bồi thường](docs/claim-mock-data.md)
-- [ADR](docs/adr/)
+Design documents and ADRs are written in Vietnamese.
 
-## Lưu ý về dữ liệu
+- [Architecture](docs/architecture.md)
+- [Payment & Policy database schema](docs/database-schema.md)
+- [Mock data for the claim assessment flow](docs/claim-mock-data.md)
+- [ADRs](docs/adr/)
 
-Toàn bộ dữ liệu trong `mock-data/` là **giả lập**: tên người, mã số thuế, số hợp đồng, biển số đều hư cấu. Không đưa dữ liệu khách hàng thật vào repo hay gửi lên LLM gói miễn phí (xem ADR 0009).
+## About the data
+
+All data in `mock-data/` is **fictional**: names, tax codes, policy numbers and licence plates are made up. Real customer data must never be committed or sent to a free-tier LLM (see ADR-0009).

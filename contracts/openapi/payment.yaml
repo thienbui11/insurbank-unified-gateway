@@ -14,7 +14,15 @@ paths:
   /v1/payments:
     post:
       operationId: createManualPayment
-      summary: Thu phí một kỳ qua API (kênh MANUAL_API)
+      summary: Thu lại một kỳ phí qua API (kênh MANUAL_API)
+      description: |
+        Chỉ thu lại kỳ phí mà lần thu gần nhất đã `FAILED` (ADR-0013). Tài khoản trích nợ và hợp đồng lấy từ lần thu
+        trước, client không chọn được. `amount` chỉ để đối chiếu: khác phí của kỳ thì 422 `AMOUNT_MISMATCH`.
+        Kỳ đang có lần thu chưa kết thúc (PENDING/PROCESSING/UNKNOWN) thì 409 `PAYMENT_IN_PROGRESS` (câu hỏi Q1, mặc định không).
+
+        Idempotent theo (client trong JWT `azp`/`sub`, `Idempotency-Key`) trong 24 giờ (ADR-0006): gửi lại cùng khóa và
+        cùng nội dung nhận lại đúng response lần đầu (kể cả lỗi 4xx nghiệp vụ), header `Idempotent-Replayed: true`.
+        Lỗi 5xx không được lưu: gửi lại cùng khóa là an toàn và không trừ tiền lần hai.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -25,27 +33,55 @@ paths:
               $ref: '#/components/schemas/CreatePaymentRequest'
       responses:
         '201':
-          description: Đã tạo và xử lý xong (SUCCEEDED hoặc FAILED)
+          description: Đã có kết quả cuối (SUCCEEDED hoặc FAILED)
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
         '202':
-          description: Ngân hàng timeout, giao dịch ở trạng thái UNKNOWN, chờ đối soát
+          description: Ngân hàng chưa trả lời chắc chắn (UNKNOWN), job đối soát sẽ chốt (ADR-0012); tra lại bằng GET
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '400':
+          description: |
+            Đầu vào sai: `MISSING_REQUIRED_INPUT` (thiếu Idempotency-Key), `INVALID_IDEMPOTENCY_KEY`,
+            `VALIDATION_FAILED`, `MALFORMED_REQUEST`, `INVALID_AMOUNT`
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          description: Thiếu hoặc sai JWT
         '409':
-          description: Request cùng Idempotency-Key đang xử lý, hoặc kỳ phí đã có giao dịch còn hiệu lực
+          description: |
+            `REQUEST_IN_PROGRESS`: request cùng Idempotency-Key hoặc lệnh tiền khác của hợp đồng đang chạy, có `Retry-After`, không lưu.
+            `PAYMENT_IN_PROGRESS`: kỳ phí đang có lần thu chưa kết thúc (Q1). `INSTALLMENT_ALREADY_PAID`: kỳ đã thu.
           headers:
             Retry-After:
+              description: Chỉ có với REQUEST_IN_PROGRESS (giây)
               schema: { type: integer }
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422':
-          description: Idempotency-Key đã dùng cho nội dung khác, hoặc lỗi nghiệp vụ
+          description: |
+            `IDEMPOTENCY_KEY_REUSED`: khóa đã dùng cho nội dung khác. `INSTALLMENT_NOT_COLLECTABLE`: kỳ chưa từng được
+            thu tự động. `AMOUNT_MISMATCH`: số tiền khác phí của kỳ.
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500':
+          description: Lỗi hệ thống (không lưu vào idempotency, gửi lại cùng khóa an toàn)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -63,8 +99,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Payment' }
+        '401':
+          description: Thiếu hoặc sai JWT
         '404':
-          description: Không tìm thấy
+          description: Không tìm thấy (`PAYMENT_NOT_FOUND`)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -92,6 +130,13 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  headers:
+    Location:
+      description: /v1/payments/{paymentId}
+      schema: { type: string }
+    IdempotentReplayed:
+      description: true nếu response được trả lại từ lần xử lý trước cùng Idempotency-Key
+      schema: { type: boolean }
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -160,5 +205,5 @@ components:
         status: { type: integer }
         detail: { type: string }
         instance: { type: string }
-        code: { type: string, description: Mã lỗi nghiệp vụ ổn định, VD PAYMENT_IN_PROGRESS }
+        code: { type: string, description: 'Mã lỗi ổn định, VD PAYMENT_IN_PROGRESS; type = https://insurbank.dev/problems/<code dạng kebab-case>' }
         correlationId: { type: string }

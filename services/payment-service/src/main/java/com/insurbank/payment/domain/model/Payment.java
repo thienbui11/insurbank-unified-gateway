@@ -3,6 +3,7 @@ package com.insurbank.payment.domain.model;
 import com.insurbank.payment.domain.event.PaymentFailed;
 import com.insurbank.payment.domain.event.PaymentSucceeded;
 import com.insurbank.payment.domain.exception.InvalidPaymentTransitionException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -19,6 +20,13 @@ import java.util.UUID;
  * token khi cập nhật.
  */
 public final class Payment {
+
+    /**
+     * Lệnh trích nợ chỉ có hiệu lực trong khoảng này kể từ khi tạo payment; ngân hàng từ chối lệnh đến muộn hơn
+     * (ADR-0012). Nhờ vậy "ngân hàng không có lệnh" sau hạn này nghĩa là lệnh sẽ không bao giờ được thực hiện, và
+     * job đối soát được phép chốt {@code FAILED} mà không sợ một lệnh đến trễ trừ tiền sau đó.
+     */
+    public static final Duration DEBIT_INSTRUCTION_VALIDITY = Duration.ofMinutes(2);
 
     private final UUID id;
     private final InstallmentCharge charge;
@@ -189,6 +197,14 @@ public final class Payment {
 
     public Instant completedAt() {
         return completedAt;
+    }
+
+    /**
+     * Hạn hiệu lực của lệnh trích nợ gửi ngân hàng. Tính từ {@code createdAt} (đã lưu DB) chứ không từ lúc gọi, nên
+     * use case thu phí và job đối soát luôn ra cùng một giá trị mà không cần thêm cột.
+     */
+    public Instant debitInstructionExpiresAt() {
+        return createdAt.plus(DEBIT_INSTRUCTION_VALIDITY);
     }
 
     /** Bản sao có version mới sau khi adapter lưu thành công. */

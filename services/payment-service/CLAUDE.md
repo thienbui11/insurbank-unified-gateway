@@ -28,7 +28,37 @@
 - Luồng Kafka không dùng bảng `idempotency_key`: lặp lệnh được chặn bởi inbox (`processed_event`, theo `eventId`), tra `payment.idempotency_key` và partial unique index. Bảng `idempotency_key` dành cho `POST /payments` (Idempotency-Key header).
 - Thứ tự trong `ExecuteAutoDebitService`: đọc theo khóa idempotency (không lock) → Redis lock → TX1 (inbox + INSERT payment + PROCESSING) → ngân hàng → TX2 → unlock. Lock bận → `LockNotAcquiredException`, chưa ghi gì, Kafka giao lại.
 - **Inbox nằm trong TX1**, không phải transaction riêng (ADR-0011): commit inbox trước rồi pod chết thì sự kiện mất.
-- Chưa có: job đối soát UNKNOWN / PROCESSING treo, job dọn `outbox_event` / `processed_event`, `POST /payments`.
+- Dọn `idempotency_key` quá `expires_at` cũng nằm trong `HousekeepingJob`.
+
+### `POST /v1/payments` (MANUAL_API, ADR-0013)
+
+| Thành phần | File |
+| --- | --- |
+| Use case | `application/service/CreateManualPaymentService.java`, `GetPaymentService.java`; `BankDebitStep.java` (gọi ngân hàng + chốt kết quả, dùng chung với auto-debit) |
+| Idempotency | `application/port/out/IdempotencyPort.java`, `infrastructure/idempotency/JdbcIdempotencyAdapter.java` |
+| Web | `adapter/in/web/PaymentController.java` (POST, GET `/v1/payments/{id}`), `infrastructure/error/ProblemDetailsHandler.java`, `infrastructure/security/SecurityConfig.java` |
+| Test | `CreateManualPaymentServiceTest`, `PaymentApiIT` (MockMvc + `jwt()`, 20 request song song cùng khóa / khác khóa) |
+
+- Chỉ thu lại kỳ có payment mới nhất `FAILED`; `InstallmentCharge` (kể cả tài khoản) lấy từ payment đó, KHÔNG từ client. `amount` của client chỉ để đối chiếu (422 `AMOUNT_MISMATCH`). Q1: kỳ đang PENDING/PROCESSING/UNKNOWN → 409 `PAYMENT_IN_PROGRESS`.
+- Idempotency ở use case (không filter): claim (TX riêng) → tìm payment theo `payment.idempotency_key` = `manual:` + SHA-256(clientId, key, hash) → chọn nguồn → lock → TX1 → ngân hàng → TX2 (kết quả + outbox + `COMPLETED`). Lỗi nghiệp vụ 4xx được lưu; lock bận và 5xx thì xóa khóa.
+- `client_id` = JWT `azp`, không có thì `sub`. `request_hash` tính từ DTO đã parse (`"250000"` = `"250000.00"`). Response trả lại có header `Idempotent-Replayed: true`.
+- `response_body` ghi bằng mapping viết tay trong `JdbcIdempotencyAdapter`: đổi field của `PaymentView` thì phải giữ tương thích JSON đã lưu (24 giờ).
+- Lỗi: `Problems.of(status, CODE, title, detail)` → `type` = `https://insurbank.dev/problems/<code-kebab>`, thuộc tính `code`. Không đưa giá trị client gửi vào `detail`.
+- Dọn dữ liệu: `infrastructure/housekeeping/HousekeepingJob.java` xóa outbox `SENT` > 7 ngày và `processed_event` > 30 ngày, theo lô `FOR UPDATE SKIP LOCKED`, index ở `V6`. Không tự xóa outbox `NEW`/`FAILED`. Hạn lưu < 1 ngày bị chặn lúc khởi động. Test: `HousekeepingIT`, `HousekeepingJobTest`.
+
+### Đối soát (ADR-0012)
+
+| Thành phần | File |
+| --- | --- |
+| Use case | `application/port/in/ReconcilePaymentsUseCase.java`, `application/service/ReconcilePaymentsService.java`, `ReconciliationSettings.java` |
+| Lịch chạy | `adapter/in/scheduling/PaymentReconciliationJob.java` (60 s, mọi pod, counter `payment.reconciliation.payments{outcome}`) |
+| Giám sát | `infrastructure/observability/StuckPaymentMetrics.java` (gauge `payment.awaiting.reconciliation.oldest.age`) |
+| Ngân hàng | `CoreBankPort.inquire(externalRef)`; `DebitInstruction.expiresAt` = `Payment.debitInstructionExpiresAt()` (`createdAt` + 2 phút) |
+| Test | `ReconcilePaymentsServiceTest`, `PaymentReconciliationIT` (mất phản hồi + 8 pod cùng đối soát, pod chết trước khi gửi + lệnh đến trễ) |
+
+- Job **chỉ tra cứu**, không bao giờ gọi `debit`. Đọc lại payment khi đang giữ lock `lock:policy:{policyId}`, gọi ngân hàng ngoài transaction, cập nhật theo `version` vừa đọc (optimistic lock: nhiều pod chỉ một pod chốt được).
+- "Ngân hàng không có lệnh" chỉ thành `FAILED` (`BANK_NOT_RECEIVED`, retryable) khi đã quá `expiresAt + not-found-grace` (5 phút); trước đó giữ nguyên. Ngân hàng giả lập từ chối lệnh quá hạn (`INSTRUCTION_EXPIRED`).
+- Cấu hình `insurbank.reconciliation.*` (`min-age` 2m, `not-found-grace` 5m, `batch-size`, `max-per-run`). Profile `test` tắt job; IT gọi `reconcileStuckPayments()` trực tiếp.
 
 ## Máy trạng thái `payment.status`
 
@@ -39,7 +69,7 @@
 | `PROCESSING` | `SUCCEEDED` | TX2: ngân hàng trả thành công. Bắt buộc có `bank_reference`, `completed_at` |
 | `PROCESSING` | `FAILED` | TX2: ngân hàng từ chối (`INSUFFICIENT_FUNDS`, `ACCOUNT_BLOCKED`). Có `failure_code`, `completed_at` |
 | `PROCESSING` | `UNKNOWN` | TX2: timeout / lỗi mạng. **Không tự retry**, chờ đối soát |
-| `UNKNOWN`, `PROCESSING` treo | `SUCCEEDED` / `FAILED` | Job đối soát hỏi ngân hàng bằng `payment.id` (= `external_ref`) |
+| `UNKNOWN`, `PROCESSING` treo | `SUCCEEDED` / `FAILED` | Job đối soát hỏi ngân hàng bằng `payment.id` (= `external_ref`), ADR-0012 |
 
 Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. Mỗi lần chuyển ghi `payment_status_history`. Chuyển trạng thái nằm trong domain (`Payment.markSucceeded(...)`), không set field từ service.
 
@@ -49,18 +79,19 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 - Idempotency HTTP: PK `(client_id, idem_key)`, `request_hash` = SHA-256(method + path + body chuẩn hóa), lease `locked_until` 30 s. Bảng kết quả 422 / 409 + `Retry-After` / replay response: xem ADR-0006. Lỗi 5xx thì xóa bản ghi để client retry.
 - Luồng Kafka dùng khóa `autodebit:{premiumScheduleId}:{collectAttempt}`; chi bồi thường dùng `claim:{claimId}`.
 - Redis lock `lock:policy:{policyId}`, `tryLock(2s)` không leaseTime (watchdog). Không lấy được lock thì không xử lý, để Kafka giao lại; **không** coi lock là đảm bảo đúng đắn.
+- **Redis sập: fail-closed** (ADR-0011): lỗi Redisson nổi lên, chưa ghi gì, Kafka giao lại; job đối soát giữ nguyên payment. Không có chế độ chạy không lock. Test: `redisDownFailsClosed...` trong `ExecuteAutoDebitServiceTest`, `ReconcilePaymentsServiceTest`.
 
 ## Ngân hàng giả lập (`mock_core_bank`, chỉ profile local/test)
 
-- `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request`).
+- `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request`). `inquire` đọc `debit_request`; lệnh quá `expiresAt` bị từ chối và không ghi bản ghi.
 - Trừ số dư: `SELECT ... FOR UPDATE` trên `account` (dòng nóng), hoặc UPDATE có điều kiện `WHERE balance >= :amt`. `CHECK (balance >= 0)` là lưới an toàn cuối.
 - Mỗi lần trừ ghi `ledger_entry` (direction `D`, category `PREMIUM`). Bảng partition theo tháng: PK `(id, booked_at)`.
 - Production thay bằng adapter gọi API core banking; application service không được biết đang dùng bản giả.
 
 ## Migration
 
-- `db/migration`: V1-V4 (bất biến). `db/migration-local`: V5 ngân hàng giả lập.
-- Migration mới cho production bắt đầu từ **V6**. Bảng chi bồi thường (`disbursement`, consumer `ClaimApproved`) dự kiến Tuần 6.
+- `db/migration`: V1-V4, V6, V7 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập.
+- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V8**. Bảng chi bồi thường (`disbursement`, consumer `ClaimApproved`) dự kiến Tuần 6.
 - Test Testcontainers cần profile `test` có `spring.flyway.locations: classpath:db/migration,classpath:db/migration-local` (tạo `application-test.yml` khi viết IT đầu tiên).
 
 ## Kafka

@@ -5,7 +5,6 @@ import com.insurbank.payment.application.port.in.AutoDebitResult;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
 import com.insurbank.payment.application.port.out.CoreBankPort;
 import com.insurbank.payment.application.port.out.CoreBankPort.BankDebitOutcome;
-import com.insurbank.payment.application.port.out.CoreBankPort.DebitInstruction;
 import com.insurbank.payment.application.port.out.DistributedLockPort;
 import com.insurbank.payment.application.port.out.IdGenerator;
 import com.insurbank.payment.application.port.out.InboxPort;
@@ -57,14 +56,13 @@ public class ExecuteAutoDebitService implements ExecuteAutoDebitUseCase {
     private static final Logger log = LoggerFactory.getLogger(ExecuteAutoDebitService.class);
 
     private final PaymentPersistencePort payments;
-    private final OutboxPort outbox;
     private final InboxPort inbox;
-    private final CoreBankPort coreBank;
     private final DistributedLockPort locks;
     private final IdGenerator ids;
     private final Clock clock;
     private final TransactionOperations tx;
     private final TransactionOperations readTx;
+    private final BankDebitStep bankStep;
 
     public ExecuteAutoDebitService(
             PaymentPersistencePort payments,
@@ -77,14 +75,13 @@ public class ExecuteAutoDebitService implements ExecuteAutoDebitUseCase {
             TransactionOperations tx,
             TransactionOperations readTx) {
         this.payments = payments;
-        this.outbox = outbox;
         this.inbox = inbox;
-        this.coreBank = coreBank;
         this.locks = locks;
         this.ids = ids;
         this.clock = clock;
         this.tx = tx;
         this.readTx = readTx;
+        this.bankStep = new BankDebitStep(payments, outbox, coreBank, ids, clock);
     }
 
     /** Khóa Redis theo hợp đồng: mọi lệnh tiền của một hợp đồng xếp hàng, kể cả từ kênh khác sau này (API, claim). */
@@ -121,10 +118,10 @@ public class ExecuteAutoDebitService implements ExecuteAutoDebitUseCase {
         Payment processing = started.payment();
 
         // Bước 2: gọi ngân hàng, không giữ connection DB
-        BankDebitOutcome outcome = callBank(processing);
+        BankDebitOutcome outcome = bankStep.callBank(processing);
 
         // Bước 3 (TX2): chốt kết quả + outbox trong một commit
-        Payment completed = tx.execute(s -> complete(processing, outcome));
+        Payment completed = tx.execute(s -> bankStep.complete(processing, outcome));
         log.info("Auto-debit xong: paymentId={}, status={}, scheduleId={}",
                 completed.id(), completed.status(), completed.premiumScheduleId());
         return AutoDebitResult.processed(completed);
@@ -163,39 +160,6 @@ public class ExecuteAutoDebitService implements ExecuteAutoDebitUseCase {
         log.info("Kỳ phí {} đã có payment hiệu lực {} ({}), không trừ tiền lần nữa",
                 command.premiumScheduleId(), active.get().id(), active.get().status());
         return AutoDebitResult.replayed(active.get());
-    }
-
-    private BankDebitOutcome callBank(Payment payment) {
-        DebitInstruction instruction = new DebitInstruction(payment.id(), payment.debitAccountRef(), payment.amount());
-        try {
-            BankDebitOutcome outcome = coreBank.debit(instruction);
-            return outcome != null ? outcome : new BankDebitOutcome.Unknown("Ngân hàng không trả kết quả");
-        } catch (RuntimeException e) {
-            // Không biết tiền đã bị trừ hay chưa: tuyệt đối không retry ở đây
-            log.warn("Gọi ngân hàng lỗi, đánh dấu UNKNOWN: paymentId={}, error={}", payment.id(), e.toString());
-            return new BankDebitOutcome.Unknown(e.getClass().getSimpleName() + ": " + e.getMessage());
-        }
-    }
-
-    private Payment complete(Payment processing, BankDebitOutcome outcome) {
-        var now = clock.instant();
-        return switch (outcome) {
-            case BankDebitOutcome.Approved approved -> {
-                Payment saved = payments.update(
-                        processing.markSucceeded(approved.bankReference(), now), PaymentStatus.PROCESSING);
-                outbox.append(saved.succeededEvent(ids.newId(), now));
-                yield saved;
-            }
-            case BankDebitOutcome.Declined declined -> {
-                Payment saved = payments.update(
-                        processing.markFailed(declined.code(), declined.message(), now), PaymentStatus.PROCESSING);
-                outbox.append(saved.failedEvent(ids.newId(), now, declined.retryable()));
-                yield saved;
-            }
-            case BankDebitOutcome.Unknown unknown ->
-                    // Không phát sự kiện: Policy giữ kỳ phí ở COLLECTING cho tới khi đối soát xong
-                    payments.update(processing.markUnknown(unknown.reason(), now), PaymentStatus.PROCESSING);
-        };
     }
 
     /**

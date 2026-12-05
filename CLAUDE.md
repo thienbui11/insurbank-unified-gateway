@@ -16,6 +16,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 ## Ngôn ngữ
 
 - Trả lời Thien, viết tài liệu, comment, Javadoc, ADR: **tiếng Việt**.
+- **Ngoại lệ: mọi `README.md` viết bằng tiếng Anh** (người đọc portfolio là nhà tuyển dụng). Khi thêm tính năng, cập nhật README liên quan bằng tiếng Anh.
 - Tên class, method, biến, endpoint, topic, commit message: **tiếng Anh**. Commit theo Conventional Commits (`feat(payment): ...`, `fix(policy): ...`, `test`, `docs`, `chore`, `refactor`).
 
 ## Bản đồ repo
@@ -57,7 +58,7 @@ make seed-local                                 # nạp mock data sau khi Flyway
 ## Quy ước dữ liệu (ADR-0008, G1-G7)
 
 - **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
-- Payment: `V5` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`). Migration production tiếp theo của Payment là **`V6`**, không phải V5 (Flyway gộp hai location nên version không được trùng).
+- Payment: `V5` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`). Migration production tiếp theo của Payment là **`V8`** (V6, V7 là index tạo bằng `CONCURRENTLY`); không dùng lại V5 vì Flyway gộp hai location nên version không được trùng.
 - Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
 - Tiền: `NUMERIC(19,2)` + `currency CHAR(3)`; Java `BigDecimal` (so sánh bằng `compareTo`, không `equals`); Avro `decimal(19,2)`. Không bao giờ `double/float`.
 - Thời điểm `TIMESTAMPTZ` / `Instant` (UTC), ngày nghiệp vụ `DATE` / `LocalDate`. Lấy giờ qua `java.time.Clock` được inject, không gọi `Instant.now()` trực tiếp trong domain/application.
@@ -112,7 +113,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 2. Nhánh `feat/<service>-<mo-ta>` (hoặc `fix/`, `chore/`), không commit thẳng `main`.
 3. Viết từ trong ra ngoài: domain + unit test → application service + port → adapter → IT.
 4. `mvn test` / `uv run pytest` xanh trước khi commit; PR phải có CI xanh. PR mô tả: làm gì, vì sao, cách kiểm chứng, **ghi chú phỏng vấn** (1-3 câu hỏi người phỏng vấn có thể hỏi và câu trả lời).
-5. Câu hỏi còn mở (đừng tự quyết): **Q1** MANUAL_API có được thu kỳ đang `COLLECTING` không. Mặc định hiện tại: không.
+5. Câu hỏi còn mở (đừng tự quyết): **Q1** MANUAL_API có được thu kỳ đang `COLLECTING` không. Mặc định hiện tại: không (Thien giữ mặc định 04/12; hiện thực ở ADR-0013).
 
 ## Tự động hóa Claude Code (`.claude/`)
 

@@ -1,13 +1,13 @@
-# Kubernetes (Tuần 9-10)
+# Kubernetes (weeks 9-10)
 
-Kustomize, chạy trên Kind hoặc Minikube.
+Kustomize, running on Kind or Minikube.
 
 ```text
 k8s/
-├── base/                 # Deployment, Service, ConfigMap, HPA cho từng service
+├── base/                 # Deployment, Service, ConfigMap, HPA for each service
 └── overlays/
-    ├── dev/              # 1 replica, resource nhỏ
-    └── staging/          # 2+ replica, PodDisruptionBudget
+    ├── dev/              # 1 replica, small resources
+    └── staging/          # 2+ replicas, PodDisruptionBudget
 ```
 
-Nguyên tắc: readiness/liveness dùng `/actuator/health/readiness|liveness` (Java) và `/health` (Python); secret lấy từ Secret (không commit), image build bằng Dockerfile multi-stage ở từng service.
+Principles: readiness/liveness probes use `/actuator/health/readiness|liveness` (Java) and `/health` (Python); secrets come from Kubernetes Secrets (never committed); images are built from the multi-stage Dockerfile in each service.

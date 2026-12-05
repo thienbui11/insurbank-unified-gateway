@@ -3,6 +3,9 @@ package com.insurbank.payment.application.port.out;
 import com.insurbank.payment.domain.exception.ActivePaymentAlreadyExistsException;
 import com.insurbank.payment.domain.model.Payment;
 import com.insurbank.payment.domain.model.PaymentStatus;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -13,8 +16,40 @@ public interface PaymentPersistencePort {
 
     Optional<Payment> findByIdempotencyKey(String idempotencyKey);
 
+    /**
+     * Payment mới nhất của kỳ phí (theo {@code created_at}), bất kể trạng thái. Payment thành công luôn là mới nhất vì
+     * partial unique index chặn tạo payment mới sau nó.
+     */
+    Optional<Payment> findLatestByPremiumScheduleId(UUID premiumScheduleId);
+
     /** Payment đang hiệu lực của kỳ phí (tối đa một, nhờ {@code uq_payment_active_per_installment}). */
     Optional<Payment> findActiveByPremiumScheduleId(UUID premiumScheduleId);
+
+    /**
+     * Payment đang chờ đối soát ({@code PROCESSING}, {@code UNKNOWN}) không đổi từ trước {@code updatedBefore}, xếp
+     * theo {@code (updatedAt, id)} và bắt đầu SAU {@code after} (keyset paging, dùng index {@code ix_payment_reconcile}).
+     *
+     * <p>Keyset thay vì "lấy N dòng cũ nhất": những payment ngân hàng mãi chưa trả lời không làm các payment sau
+     * chúng bị bỏ đói trong mọi lượt chạy.
+     *
+     * @param after con trỏ trang trước, {@link UnresolvedCursor#START} cho trang đầu
+     */
+    List<Payment> findAwaitingReconciliation(Instant updatedBefore, UnresolvedCursor after, int limit);
+
+    /** Vị trí cuối của một trang khi duyệt payment chờ đối soát. */
+    record UnresolvedCursor(Instant updatedAt, UUID id) {
+
+        public static final UnresolvedCursor START = new UnresolvedCursor(Instant.EPOCH, new UUID(0L, 0L));
+
+        public UnresolvedCursor {
+            Objects.requireNonNull(updatedAt, "updatedAt");
+            Objects.requireNonNull(id, "id");
+        }
+
+        public static UnresolvedCursor after(Payment payment) {
+            return new UnresolvedCursor(payment.updatedAt(), payment.id());
+        }
+    }
 
     /**
      * INSERT payment mới và ghi lịch sử {@code null → PENDING}; flush ngay để vi phạm ràng buộc lộ ra tại đây.

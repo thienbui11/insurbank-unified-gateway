@@ -7,12 +7,15 @@ import com.insurbank.payment.domain.exception.ActivePaymentAlreadyExistsExceptio
 import com.insurbank.payment.domain.model.Payment;
 import com.insurbank.payment.domain.model.PaymentStatus;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.data.domain.Limit;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -55,8 +58,24 @@ class PaymentPersistenceAdapter implements PaymentPersistencePort {
     }
 
     @Override
+    public Optional<Payment> findLatestByPremiumScheduleId(UUID premiumScheduleId) {
+        return repository
+                .findFirstByPremiumScheduleIdOrderByCreatedAtDesc(premiumScheduleId)
+                .map(PaymentPersistenceMapper::toDomain);
+    }
+
+    @Override
     public Optional<Payment> findActiveByPremiumScheduleId(UUID premiumScheduleId) {
         return repository.findActiveByPremiumScheduleId(premiumScheduleId).map(PaymentPersistenceMapper::toDomain);
+    }
+
+    @Override
+    public List<Payment> findAwaitingReconciliation(Instant updatedBefore, UnresolvedCursor after, int limit) {
+        return repository
+                .findAwaitingReconciliation(updatedBefore, after.updatedAt(), after.id(), Limit.of(limit))
+                .stream()
+                .map(PaymentPersistenceMapper::toDomain)
+                .toList();
     }
 
     @Override

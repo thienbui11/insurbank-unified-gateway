@@ -12,6 +12,12 @@ insurbank:
   outbox:
     relay:
       enabled: false
+  # Job đối soát không tự chạy trong IT: test gọi ReconcilePaymentsUseCase trực tiếp
+  reconciliation:
+    enabled: false
+  # HousekeepingIT tự dựng job với batch nhỏ, không cần bean theo lịch
+  housekeeping:
+    enabled: false
 
 logging:
   level:

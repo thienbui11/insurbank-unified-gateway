@@ -29,6 +29,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       cùng lúc phải xếp hàng; optimistic lock ở đây sẽ thất bại và retry hàng loạt.
  *   <li><b>Idempotent theo {@code external_ref}</b> (bảng {@code debit_request}): kiểm tra SAU khi đã khóa tài
  *       khoản, nên hai lệnh cùng ref chạy song song cũng chỉ trừ một lần.
+ *   <li><b>Từ chối lệnh quá hạn</b> ({@code expiresAt}) và cho tra cứu theo {@code external_ref}: hai điều kiện để
+ *       job đối soát chốt được kết quả của payment treo (ADR-0012).
  *   <li>{@code CHECK (balance >= 0)} trong DB là lưới an toàn cuối nếu code kiểm tra số dư sai.
  * </ul>
  *
@@ -85,6 +87,28 @@ class MockCoreBankAdapter implements CoreBankPort {
         return bankTx.execute(status -> debitInBankTransaction(instruction));
     }
 
+    /**
+     * Tra cứu theo {@code external_ref} trong {@code debit_request}. Lệnh bị từ chối mà không ghi bản ghi (tài khoản
+     * không tồn tại, sai loại tiền, quá hạn) trả {@code NotFound}: với Payment Service kết quả là như nhau, tiền chưa
+     * bị trừ.
+     */
+    @Override
+    public DebitInquiry inquire(UUID externalRef) {
+        List<DebitInquiry> found = bankTx.execute(status -> jdbc.query(
+                FIND_REQUEST,
+                (rs, i) -> inquiryOf(rs.getString("result"), rs.getString("bank_reference")),
+                externalRef));
+        return found == null || found.isEmpty() ? new DebitInquiry.NotFound() : found.getFirst();
+    }
+
+    private static DebitInquiry inquiryOf(String result, String bankReference) {
+        return switch (replay(result, bankReference)) {
+            case BankDebitOutcome.Approved a -> new DebitInquiry.Approved(a.bankReference());
+            case BankDebitOutcome.Declined d -> new DebitInquiry.Declined(d.code(), d.message(), d.retryable());
+            case BankDebitOutcome.Unknown u -> new DebitInquiry.InProgress();
+        };
+    }
+
     private BankDebitOutcome debitInBankTransaction(DebitInstruction in) {
         List<Account> accounts = jdbc.query(
                 LOCK_ACCOUNT,
@@ -109,6 +133,12 @@ class MockCoreBankAdapter implements CoreBankPort {
         }
 
         Instant now = clock.instant();
+        // Lệnh đến sau hạn: từ chối, KHÔNG ghi debit_request. Lần tra cứu sau vẫn thấy NotFound, và job đối soát chỉ
+        // chốt FAILED khi đã quá hạn, nên không có lệnh nào bị trừ tiền sau khi Payment đã coi là thất bại (ADR-0012)
+        if (now.isAfter(in.expiresAt())) {
+            log.warn("Mock bank: lệnh {} đến sau hạn {}, từ chối", in.externalRef(), in.expiresAt());
+            return new BankDebitOutcome.Declined("INSTRUCTION_EXPIRED", "Lệnh trích nợ đã hết hiệu lực", true);
+        }
         BigDecimal amount = in.amount().amount();
         if (!account.currency().equals(in.amount().currencyCode())) {
             return new BankDebitOutcome.Declined("CURRENCY_MISMATCH", "Tài khoản khác loại tiền", false);

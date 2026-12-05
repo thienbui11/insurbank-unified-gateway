@@ -1,35 +1,35 @@
 # Mock data
 
-**Toàn bộ dữ liệu ở đây là giả lập.** Tên người, mã số thuế, số hợp đồng, biển số, tài khoản đều hư cấu. Đây là dữ liệu duy nhất được phép gửi lên Gemini free tier (ADR-0009).
+**All data here is fictional.** Names, tax codes, policy numbers, licence plates and accounts are made up. This is the only data allowed to be sent to the Gemini free tier (ADR-0009).
 
-Giải thích nghiệp vụ đầy đủ: [docs/claim-mock-data.md](../docs/claim-mock-data.md).
+Full business explanation (in Vietnamese): [docs/claim-mock-data.md](../docs/claim-mock-data.md).
 
 ```text
 mock-data/
 ├── policy-rules/
-│   ├── SK-2026.1.md            # Quy tắc "An Tâm Sức Khỏe" (nguồn để render PDF, nạp pgvector)
-│   └── XE-2026.1.md            # Quy tắc "An Tâm Xe"
-├── price_reference.csv          # Bảng giá tham chiếu (phát hiện thổi phồng chi phí)
+│   ├── SK-2026.1.md            # "An Tâm Sức Khỏe" (health) policy rules: source for PDF rendering and pgvector ingestion
+│   └── XE-2026.1.md            # "An Tâm Xe" (motor) policy rules
+├── price_reference.csv          # Reference price list (detects inflated costs)
 ├── claims/
-│   ├── golden_cases.json        # 12 ca có kết quả kỳ vọng: nguồn cho test + evals
-│   ├── invoices/                # Kết quả OCR kỳ vọng (InvoiceExtraction) cho các ca chi tiết
-│   ├── transactions/            # Lịch sử giao dịch 3 tháng Java gửi sang (ca H5)
-│   └── images/                  # Ảnh hóa đơn render bằng Playwright (không commit, xem .gitignore)
+│   ├── golden_cases.json        # 12 cases with expected outcomes: source for tests and evals
+│   ├── invoices/                # Expected OCR results (InvoiceExtraction) for the detailed cases
+│   ├── transactions/            # 3-month transaction history sent by Java (case H5)
+│   └── images/                  # Invoice images rendered with Playwright (not committed, see .gitignore)
 └── seed/
-    ├── policy_seed.sql          # policy_db: sản phẩm, 12 hợp đồng, lịch kỳ phí
-    └── payment_seed.sql         # payment_db: tài khoản + sổ cái ngân hàng giả lập, payment đã thu
+    ├── policy_seed.sql          # policy_db: products, 12 policies, premium schedules
+    └── payment_seed.sql         # payment_db: mock core bank accounts and ledger, collected payments
 ```
 
-## Cách dùng
+## Usage
 
-1. Khởi động hạ tầng: `make infra-up`.
-2. Chạy Policy Service và Payment Service (profile `local`) một lần để Flyway tạo bảng.
-3. `make seed-local` để nạp `seed/*.sql`.
-4. AI Service: script ingest (Tuần 6) render `policy-rules/*.md` thành PDF, chunk theo mã điều khoản, nạp vào pgvector với metadata `{product, clause_id, version, effective_from}`.
+1. Start the infrastructure: `make infra-up`.
+2. Run Policy Service and Payment Service once with the `local` profile so Flyway creates the tables.
+3. Run `make seed-local` to load `seed/*.sql`.
+4. AI Service: the ingestion script (week 6) renders `policy-rules/*.md` to PDF, chunks it by clause id and loads it into pgvector with metadata `{product, clause_id, version, effective_from}`.
 
-## Quy ước
+## Conventions
 
-- Ngày "hôm nay" của kịch bản demo cố định là **2026-11-15** để kết quả lặp lại được.
-- Tiền là số nguyên VND, không có phần lẻ.
-- Id là UUIDv7 viết tay theo mẫu `0193f000-0000-7000-8000-000000000NNN` để dễ đọc khi debug.
-- Trọng số Fraud Score và ngưỡng là giả định để demo (**[GĐ-8]**), sẽ hiệu chỉnh bằng dữ liệu.
+- "Today" in the demo scenario is fixed at **2026-11-15** so results are reproducible.
+- Amounts are whole VND, with no fractional part.
+- Ids are hand-written UUIDv7 values following `0193f000-0000-7000-8000-000000000NNN` for easy debugging.
+- Fraud Score weights and thresholds are demo assumptions (**[GĐ-8]**) and will be calibrated with data.
