@@ -31,6 +31,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | `contracts/openapi/*.yaml` | OpenAPI 3.1 của từng service |
 | `docs/architecture.md`, `docs/database-schema.md`, `docs/adr/` | Thiết kế đã chốt. Đọc ADR liên quan trước khi làm một tính năng |
 | `mock-data/` | Dữ liệu **giả lập**: seed SQL, 12 ca bồi thường `golden_cases.json` |
+| `tests/e2e` | Test end-to-end (Maven riêng): chạy jar thật của Policy + Payment (2 tiến trình mỗi service) trên Testcontainers. Không import code service, chỉ đọc DB/Kafka |
 | `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Ollama |
 
 ## Lệnh
@@ -42,6 +43,7 @@ mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cầ
 mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
 cd services/ai-intelligent-service && uv sync && uv run pytest && uv run ruff check . && uv run mypy src
 make seed-local                                 # nạp mock data sau khi Flyway đã migrate
+make e2e                                        # đóng gói jar Payment + Policy rồi chạy tests/e2e (cần Docker)
 ```
 
 ## Bất biến kiến trúc (KHÔNG được vi phạm)
@@ -97,6 +99,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 
 - `*Test`: unit test, JUnit 5 + AssertJ (+ Mockito cho port), **không** khởi động Spring, không Docker. Chạy ở `mvn test` và hook Stop.
 - `*IT`: integration test với Testcontainers (`@ServiceConnection`, PostgreSQL 16, Kafka), chạy bằng failsafe ở `mvn verify` và CI.
+- `tests/e2e`: kịch bản xuyên service (thu bình thường, thu lại sau thiếu số dư, mất phản hồi ngân hàng → đối soát). Đổi luồng thu phí, hợp đồng Avro hay cấu hình Kafka thì chạy `make e2e`. Rút ngắn thời gian bằng tham số dòng lệnh, không sửa code service vì test.
 - Mỗi bất biến tiền phải có test chứng minh, đặc biệt **test đồng thời** (VD 50 luồng cùng trừ một kỳ phí → đúng 1 payment `SUCCEEDED`, số dư trừ đúng một lần).
 - Tên test mô tả hành vi: `shouldRejectSecondActivePaymentForSameInstallment`. Có thể thêm `@DisplayName` tiếng Việt.
 - Python: `pytest`, marker `integration` (Docker) và `evals` (LLM thật) bị loại khỏi lần chạy mặc định.

@@ -65,3 +65,4 @@ V1-V4 trong `db/migration` là bất biến. Migration tiếp theo: **V5**. Poli
   - `DuePremiumScanIT`: 8 pod × 40 kỳ → mỗi kỳ đúng 1 `PremiumDue`; bỏ qua ngay khi hợp đồng đang bị khóa.
   - `PaymentResultIT`: GRACE → ACTIVE; 10 lần giao lặp đồng thời được xử lý 1 lần; inbox rollback khi lệch dữ liệu; job mất hiệu lực.
   - `PolicyKafkaIT`: outbox → Kafka, consumer, DLT.
+- End-to-end với Payment thật: `tests/e2e` (`make e2e`), xem README ở đó.
