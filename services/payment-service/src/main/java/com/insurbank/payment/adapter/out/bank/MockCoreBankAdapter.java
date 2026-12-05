@@ -7,9 +7,11 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -32,6 +34,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li><b>Từ chối lệnh quá hạn</b> ({@code expiresAt}) và cho tra cứu theo {@code external_ref}: hai điều kiện để
  *       job đối soát chốt được kết quả của payment treo (ADR-0012).
  *   <li>{@code CHECK (balance >= 0)} trong DB là lưới an toàn cuối nếu code kiểm tra số dư sai.
+ *   <li><b>Mô phỏng mất phản hồi</b> ({@code insurbank.mock-bank.lost-response-account-refs}, mặc định rỗng): với các
+ *       tài khoản này, ngân hàng trừ tiền và commit xong rồi mới ném lỗi timeout, giống mạng đứt sau khi ngân hàng đã
+ *       xử lý. Dùng cho test end-to-end của luồng UNKNOWN → đối soát (ADR-0007, ADR-0012).
  * </ul>
  *
  * <p>Production thay bằng adapter gọi API ngân hàng (timeout + circuit breaker, không retry lệnh trừ tiền). Profile
@@ -72,9 +77,16 @@ class MockCoreBankAdapter implements CoreBankPort {
     private final TransactionTemplate bankTx;
     private final IdGenerator ids;
     private final Clock clock;
+    private final Set<String> lostResponseAccountRefs;
 
-    MockCoreBankAdapter(JdbcTemplate jdbc, PlatformTransactionManager txManager, IdGenerator ids, Clock clock) {
+    MockCoreBankAdapter(
+            JdbcTemplate jdbc,
+            PlatformTransactionManager txManager,
+            IdGenerator ids,
+            Clock clock,
+            @Value("${insurbank.mock-bank.lost-response-account-refs:}") Set<String> lostResponseAccountRefs) {
         this.jdbc = jdbc;
+        this.lostResponseAccountRefs = Set.copyOf(lostResponseAccountRefs);
         this.ids = ids;
         this.clock = clock;
         this.bankTx = new TransactionTemplate(txManager);
@@ -84,7 +96,14 @@ class MockCoreBankAdapter implements CoreBankPort {
 
     @Override
     public BankDebitOutcome debit(DebitInstruction instruction) {
-        return bankTx.execute(status -> debitInBankTransaction(instruction));
+        BankDebitOutcome outcome = bankTx.execute(status -> debitInBankTransaction(instruction));
+        if (lostResponseAccountRefs.contains(instruction.accountRef())) {
+            // Transaction của ngân hàng đã commit: tiền (nếu được duyệt) đã bị trừ, chỉ phản hồi là mất
+            log.warn("Mock bank: mô phỏng mất phản hồi cho lệnh {} (kết quả thật: {})",
+                    instruction.externalRef(), outcome == null ? null : outcome.getClass().getSimpleName());
+            throw new SimulatedLostResponseException(instruction.externalRef());
+        }
+        return outcome;
     }
 
     /**
