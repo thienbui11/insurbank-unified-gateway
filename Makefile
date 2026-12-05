@@ -2,7 +2,7 @@
 COMPOSE = docker compose -f infra/docker/docker-compose.yml --env-file .env
 
 .PHONY: help infra-up infra-up-llm infra-down infra-reset infra-ps infra-logs \
-        build-payment build-policy build-gateway test-ai lint-ai seed-local
+        build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
 
 help: ## Liệt kê các lệnh
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -33,6 +33,11 @@ build-policy: ## Build + test Policy Service
 
 build-gateway: ## Build API Gateway
 	mvn -B -f services/api-gateway/pom.xml verify
+
+e2e: ## Test end-to-end: đóng gói jar Payment + Policy rồi chạy tests/e2e (cần Docker, không cần make infra-up)
+	mvn -B -f services/payment-service/pom.xml package -DskipTests
+	mvn -B -f services/policy-service/pom.xml package -DskipTests
+	mvn -B -f tests/e2e/pom.xml verify
 
 test-ai: ## Chạy test AI Service
 	cd services/ai-intelligent-service && uv sync && uv run pytest

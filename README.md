@@ -2,7 +2,7 @@
 
 An insurance premium payment gateway and an AI-assisted claim assessment assistant that simulate the **Bancassurance** business: a bank sells insurance and collects premiums from the customer's current account, and the insurer assesses claims with AI support.
 
-> **Status: Week 4 of 12.** Both sides of premium collection are implemented and talk only through Kafka events (no joint end-to-end test yet). Payment Service handles auto-debit, the manual re-collection API, idempotency, Redis lock, reconciliation of stuck payments and retention jobs. Policy Service publishes due installments, applies payment results, schedules retries and runs the grace period and lapse rules. Both use a transactional outbox/inbox with Avro and are covered by unit tests, ArchUnit rules and Testcontainers integration tests. API Gateway and AI Service are scaffolded (architecture, migrations, contracts) and come next.
+> **Status: Week 4 of 12.** Both sides of premium collection are implemented and talk only through Kafka events. An end-to-end suite runs the real jars of both services (two processes each) against Kafka, Schema Registry, PostgreSQL and Redis, covering a normal collection, a retry after insufficient funds, and a lost bank response settled by reconciliation ([tests/e2e](tests/e2e/README.md)). Payment Service handles auto-debit, the manual re-collection API, idempotency, Redis lock, reconciliation of stuck payments and retention jobs. Policy Service publishes due installments, applies payment results, schedules retries and runs the grace period and lapse rules. Both use a transactional outbox/inbox with Avro and are covered by unit tests, ArchUnit rules and Testcontainers integration tests. API Gateway and AI Service are scaffolded (architecture, migrations, contracts) and come next.
 
 ## Architecture overview
 
@@ -74,6 +74,8 @@ insurbank-unified-gateway/
 │   ├── docker/                    # docker-compose.yml for local infrastructure
 │   ├── k8s/                       # Kustomize base + overlays (weeks 9-10)
 │   └── observability/             # Prometheus, Grafana
+├── tests/
+│   └── e2e/                       # end-to-end tests: real service jars + Testcontainers
 ├── mock-data/                     # policy rules, price list, 12 claim cases, seed SQL
 ├── docs/
 │   ├── architecture.md
@@ -114,7 +116,10 @@ make build-payment     # mvn -f services/payment-service verify (needs Docker fo
 make build-policy
 make build-gateway
 make test-ai           # uv run pytest in services/ai-intelligent-service
+make e2e               # package Payment + Policy, then run tests/e2e (needs Docker, not infra-up)
 ```
+
+On Windows without `make`, run the Maven commands listed in [tests/e2e/README.md](tests/e2e/README.md).
 
 ## Key decisions
 
