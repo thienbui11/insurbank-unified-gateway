@@ -1,0 +1,18 @@
+# Profile test cho *IT (Testcontainers). Datasource do AbstractPolicyIT cấp qua @DynamicPropertySource.
+# Mặc định IT không có Kafka và không có job tự chạy: test gọi use case trực tiếp để kết quả không phụ thuộc thời điểm.
+# AbstractKafkaIT bật lại listener và relay cùng Kafka container.
+insurbank:
+  kafka:
+    listeners:
+      auto-startup: false
+  outbox:
+    relay:
+      enabled: false
+  due-premium-job:
+    enabled: false
+  lapse-job:
+    enabled: false
+
+logging:
+  level:
+    com.insurbank: INFO

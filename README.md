@@ -2,7 +2,7 @@
 
 An insurance premium payment gateway and an AI-assisted claim assessment assistant that simulate the **Bancassurance** business: a bank sells insurance and collects premiums from the customer's current account, and the insurer assesses claims with AI support.
 
-> **Status: Week 3 of 12.** Payment Service is functionally complete for premium collection: auto-debit, manual re-collection API, idempotency, Redis lock, transactional outbox/inbox with Kafka (Avro), reconciliation of stuck payments and data retention jobs, covered by unit tests, ArchUnit rules and Testcontainers integration tests. Policy Service, API Gateway and AI Service are scaffolded (architecture, migrations, contracts) and come next.
+> **Status: Week 4 of 12.** Both sides of premium collection are implemented and talk only through Kafka events (no joint end-to-end test yet). Payment Service handles auto-debit, the manual re-collection API, idempotency, Redis lock, reconciliation of stuck payments and retention jobs. Policy Service publishes due installments, applies payment results, schedules retries and runs the grace period and lapse rules. Both use a transactional outbox/inbox with Avro and are covered by unit tests, ArchUnit rules and Testcontainers integration tests. API Gateway and AI Service are scaffolded (architecture, migrations, contracts) and come next.
 
 ## Architecture overview
 
@@ -133,6 +133,7 @@ make test-ai           # uv run pytest in services/ai-intelligent-service
 | Kafka errors | Inbox in TX1, infinite retry + DLT for consumers, relay keeps events `NEW` on Kafka errors, Redis down means fail-closed | [0011](docs/adr/0011-kafka-error-handling-and-relay.md) |
 | Reconciliation | Stuck payments are resolved by inquiring the bank; debit instructions expire | [0012](docs/adr/0012-payment-reconciliation.md) |
 | Manual collection | `MANUAL_API` only re-collects failed installments with data from the previous attempt | [0013](docs/adr/0013-manual-api-recollects-failed-installments.md) |
+| Retry, grace, lapse | Failed installments are retried daily within the grace period; the policy lapses once its oldest unpaid installment is past grace | [0014](docs/adr/0014-premium-retry-grace-and-lapse.md) |
 
 ## 12-week roadmap
 

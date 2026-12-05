@@ -4,7 +4,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
- * Điểm khởi động Policy Service. Code nghiệp vụ bắt đầu từ Tuần 1.
+ * Điểm khởi động Policy Service: hợp đồng, lịch kỳ phí, phát {@code PremiumDue}, nhận kết quả thu phí.
  */
 @SpringBootApplication
 public class PolicyApplication {

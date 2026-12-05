@@ -154,6 +154,7 @@ Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroD
 | `insurbank.policy.premium-due.v1.DLT` | Payment (message hỏng) | Vận hành, phát lại tay | `policyId` | `PremiumDue.avsc` hoặc byte gốc |
 | `insurbank.payment.succeeded.v1` | Payment | Policy, AI | `policyId` | `PaymentSucceeded.avsc` |
 | `insurbank.payment.failed.v1` | Payment | Policy | `policyId` | `PaymentFailed.avsc` |
+| `insurbank.payment.succeeded.v1.DLT`, `insurbank.payment.failed.v1.DLT` | Policy (message hỏng hoặc không khớp kỳ phí) | Vận hành, phát lại tay | `policyId` | Schema gốc hoặc byte gốc |
 | `insurbank.claim.approved.v1` | Policy | Payment | `policyId` | `ClaimApproved.avsc` |
 
 Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào cùng partition, giữ thứ tự. Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`), `traceparent`, `correlation_id`. Subject naming: `TopicNameStrategy`, compatibility `BACKWARD`.
@@ -179,3 +180,5 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 | --- | --- | --- |
 | Q1 | Thu phí qua API thủ công (`MANUAL_API`) có được thu kỳ đang `COLLECTING` bằng auto-debit không? | Không: phải chờ kỳ đó `FAILED` (partial unique index chặn). Hiện thực ở ADR-0013: API chỉ thu lại kỳ có payment mới nhất `FAILED`, còn lại 409 `PAYMENT_IN_PROGRESS` |
 | Q2 | ~~Có thêm sự kiện `ClaimApproved` không?~~ | **Đã chốt 01/12:** có, `contracts/events/ClaimApproved.avsc`. Bảng chi trả (disbursement) bên Payment thiết kế ở Tuần 6 |
+| Q3 | Hoàn tiền khi tiền đã thu nhưng không khớp nghĩa vụ phí (kỳ đã hủy, hợp đồng không còn hiệu lực, kỳ đã được payment khác trả)? | Policy ghi nhận và báo vận hành (metric `policy.payment.results`, outcome `needsAttention`), hoàn tiền làm tay. Muốn tự động cần sự kiện hoàn tiền Policy → Payment (ADR-0014) |
+| Q4 | Kỳ phí đầu của hợp đồng `PENDING_ISSUE` có được thu tự động không? | Chưa: `DuePremiumJob` chỉ thu kỳ của hợp đồng `ACTIVE` hoặc `GRACE`. Quyết định khi làm use case phát hành hợp đồng |

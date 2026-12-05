@@ -24,6 +24,8 @@
         <confluent.version>7.9.1</confluent.version>
         <springdoc.version>2.8.9</springdoc.version>
         <archunit.version>1.4.1</archunit.version>
+        <!-- 1.21.4: tương thích Docker Engine 29 (API tối thiểu 1.44) trên runner CI mới -->
+        <testcontainers.version>1.21.4</testcontainers.version>
         <!-- Hợp đồng sự kiện dùng chung (ADR-0004) -->
         <contracts.events.dir>${project.basedir}/../../contracts/events</contracts.events.dir>
     </properties>
