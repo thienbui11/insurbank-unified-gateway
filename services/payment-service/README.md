@@ -1,20 +1,33 @@
 # Payment Service
 
-Java 21 + Spring Boot 3 + Maven. Thu phí tự động (auto-debit) với **Idempotency**, **Redis lock**, **Outbox + Kafka (Avro)**, và tổng hợp lịch sử giao dịch 3 tháng cho cross-sell.
+Java 21 + Spring Boot 3 + Maven. Automatic premium collection (auto-debit) with **idempotency**, **Redis lock**, **outbox + Kafka (Avro)**, reconciliation of stuck payments, and a 3-month transaction history summary for cross-sell.
 
 ```bash
-mvn -B verify                                            # unit + ArchUnit + Testcontainers
-mvn spring-boot:run -Dspring-boot.run.profiles=local     # cần `make infra-up`
+mvn -B test                                              # unit + ArchUnit, no Docker needed
+mvn -B verify                                            # + Testcontainers integration tests (needs Docker)
+mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 ```
 
-| Hạng mục | Vị trí |
+## Features
+
+| Feature | Entry point | ADR |
+| --- | --- | --- |
+| Auto-debit on `PremiumDue` | `PremiumDueConsumer` → `ExecuteAutoDebitService` | [0006](../../docs/adr/0006-idempotency-and-locking.md), [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md), [0011](../../docs/adr/0011-kafka-error-handling-and-relay.md) |
+| Manual re-collection of a failed installment | `POST /v1/payments` → `CreateManualPaymentService` | [0013](../../docs/adr/0013-manual-api-recollects-failed-installments.md) |
+| Payment lookup | `GET /v1/payments/{paymentId}` | |
+| Event publishing | `OutboxRelay` (Avro, Schema Registry) | [0005](../../docs/adr/0005-transactional-outbox-inbox.md) |
+| Reconciliation of `UNKNOWN` / stuck `PROCESSING` | `PaymentReconciliationJob` → `ReconcilePaymentsService` | [0012](../../docs/adr/0012-payment-reconciliation.md) |
+| Retention of outbox, inbox and idempotency keys | `HousekeepingJob` | |
+
+## Where things are
+
+| Item | Location |
 | --- | --- |
-| Migration | `src/main/resources/db/migration` (V1-V4), `db/migration-local` (V5 ngân hàng giả lập, chỉ profile local/test) |
-| Class Avro | sinh từ `../../contracts/events` vào `target/generated-sources/avro` |
-| Quy tắc kiến trúc | `src/test/java/.../architecture/ArchitectureTest.java` |
+| Migrations | `src/main/resources/db/migration` (V1-V4, V6-V7), `db/migration-local` (V5 mock core bank, `local`/`test` profiles only). The next production migration is **V8** |
+| Avro classes | generated from `../../contracts/events` into `target/generated-sources/avro` |
+| Architecture rules | `src/test/java/.../architecture/ArchitectureTest.java` |
+| HTTP contract | [`contracts/openapi/payment.yaml`](../../contracts/openapi/payment.yaml) |
 
-Package (Hexagonal): `domain` → `application` (port.in, port.out, command, service) → `adapter` (in.web, in.messaging, out.persistence, out.bank, out.ai) + `infrastructure` (idempotency, lock, outbox, messaging, error, security, observability) + `config`. Mô tả từng package nằm trong `package-info.java`.
+Packages (hexagonal): `domain` → `application` (port.in, port.out, command, service) → `adapter` (in.web, in.messaging, in.scheduling, out.persistence, out.bank, out.ai) + `infrastructure` (id, idempotency, inbox, lock, outbox, messaging, error, security, observability, housekeeping) + `config`. Each package is described in its `package-info.java`.
 
-Luồng `ExecuteAutoDebitService`: xem [ADR-0007](../../docs/adr/0007-auto-debit-two-short-transactions.md).
-
-> Lưu ý build: `kafka-avro-serializer` lấy từ `https://packages.confluent.io/maven/`; mạng nội bộ chặn host này thì cần mirror qua Nexus/Artifactory.
+> Build note: `kafka-avro-serializer` is downloaded from `https://packages.confluent.io/maven/`; if your network blocks this host, mirror it through Nexus/Artifactory.

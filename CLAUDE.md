@@ -16,6 +16,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 ## Ngôn ngữ
 
 - Trả lời Thien, viết tài liệu, comment, Javadoc, ADR: **tiếng Việt**.
+- **Ngoại lệ: mọi `README.md` viết bằng tiếng Anh** (người đọc portfolio là nhà tuyển dụng). Khi thêm tính năng, cập nhật README liên quan bằng tiếng Anh.
 - Tên class, method, biến, endpoint, topic, commit message: **tiếng Anh**. Commit theo Conventional Commits (`feat(payment): ...`, `fix(policy): ...`, `test`, `docs`, `chore`, `refactor`).
 
 ## Bản đồ repo

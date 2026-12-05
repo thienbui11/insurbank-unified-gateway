@@ -1,8 +1,8 @@
-# Grafana dashboards (Tuần 11)
+# Grafana dashboards (week 11)
 
-Dashboard dự kiến:
+Planned dashboards:
 
-- **Payment health:** tỉ lệ SUCCEEDED/FAILED/UNKNOWN, độ trễ gọi ngân hàng p95/p99, số payment UNKNOWN chờ đối soát.
-- **Outbox lag:** tuổi bản ghi `NEW` cũ nhất mỗi service (cảnh báo khi > 60 s).
-- **Kafka consumer lag** theo consumer group.
-- **AI service:** độ trễ LLM, token tiêu thụ, tỉ lệ parse JSON lỗi, tỉ lệ fallback Gemini → Ollama.
+- **Payment health:** SUCCEEDED/FAILED/UNKNOWN ratio, p95/p99 bank call latency, age of the oldest payment awaiting reconciliation (`payment.awaiting.reconciliation.oldest.age`).
+- **Outbox lag:** age of the oldest `NEW` record per service (alert above 60 s).
+- **Kafka consumer lag** per consumer group.
+- **AI service:** LLM latency, token usage, JSON parse failure rate, Gemini → Ollama fallback rate.

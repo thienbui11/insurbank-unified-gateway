@@ -1,35 +1,35 @@
 # Contracts
 
-Nguồn sự thật duy nhất cho giao tiếp giữa các service. Java và Python **không** chia sẻ code, chỉ chia sẻ thư mục này.
+Single source of truth for communication between services. Java and Python share **no** code, only this folder.
 
 ## events/ (Avro)
 
-| File | Topic | Producer | Consumer | Key |
+| File | Topic | Producer | Consumers | Key |
 | --- | --- | --- | --- | --- |
 | `PremiumDue.avsc` | `insurbank.policy.premium-due.v1` | Policy | Payment | `policyId` |
 | `PaymentSucceeded.avsc` | `insurbank.payment.succeeded.v1` | Payment | Policy, AI | `policyId` |
 | `PaymentFailed.avsc` | `insurbank.payment.failed.v1` | Payment | Policy | `policyId` |
 | `ClaimApproved.avsc` | `insurbank.claim.approved.v1` | Policy | Payment | `policyId` |
 
-Quy tắc (ADR-0004):
+Rules (ADR-0004):
 
-1. Compatibility **BACKWARD**: field mới phải có `default`; không đổi tên hay xóa field bắt buộc.
-2. Thay đổi không tương thích → schema mới trong namespace `v2` và topic mới `.v2`, chạy song song trong thời gian chuyển đổi.
-3. Tiền: `decimal(19,2)`. Thời điểm: `timestamp-millis` UTC. Ngày: `date`. Id: `uuid`.
-4. Giá trị dạng danh mục (`channel`, `failureCode`, `decision`) dùng `string` thay vì Avro `enum`: thêm giá trị mới không làm consumer cũ lỗi khi đọc.
-5. Metadata truyền qua header Kafka: `event_id`, `event_type`, `traceparent`, `correlation_id`.
+1. **BACKWARD** compatibility: new fields must have a `default`; required fields are never renamed or removed.
+2. Breaking change → a new schema in the `v2` namespace and a new `.v2` topic, running side by side during the migration.
+3. Money: `decimal(19,2)`. Timestamps: `timestamp-millis` in UTC. Dates: `date`. Ids: `uuid`.
+4. Code-list values (`channel`, `failureCode`, `decision`) are `string` rather than Avro `enum`, so adding a value does not break older consumers.
+5. Metadata travels in Kafka headers: `event_id`, `event_type`, `traceparent`, `correlation_id`.
 
-Sinh code:
+Code generation:
 
-- Java: `avro-maven-plugin` trong `pom.xml` của payment-service và policy-service đọc `../../contracts/events`.
-- Python: dùng trực tiếp file `.avsc` với `confluent_kafka.schema_registry.avro.AvroDeserializer`.
+- Java: `avro-maven-plugin` in the `pom.xml` of payment-service and policy-service reads `../../contracts/events`.
+- Python: the `.avsc` files are used directly with `confluent_kafka.schema_registry.avro.AvroDeserializer`.
 
 ## openapi/
 
-| File | Service | Ghi chú |
+| File | Service | Notes |
 | --- | --- | --- |
-| `payment.yaml` | Payment | `POST /v1/payments` bắt buộc header `Idempotency-Key` |
-| `policy.yaml` | Policy | Tra cứu hợp đồng và lịch kỳ phí |
-| `ai-service.yaml` | AI | OCR, thẩm định bồi thường, cross-sell |
+| `payment.yaml` | Payment | `POST /v1/payments` (requires the `Idempotency-Key` header) and `GET /v1/payments/{paymentId}`; transaction summary for cross-sell is still a skeleton |
+| `policy.yaml` | Policy | Policy and premium schedule lookup |
+| `ai-service.yaml` | AI | OCR, claim assessment, cross-sell |
 
-Bản OpenAPI hiện là khung (Tuần 0). Endpoint chi tiết bổ sung khi làm từng use case; lỗi luôn theo RFC 9457 `application/problem+json`.
+`payment.yaml` documents the implemented payment endpoints in full; the remaining endpoints and specs are still skeletons and gain detail as each use case is built. Errors always follow RFC 9457 `application/problem+json`.
