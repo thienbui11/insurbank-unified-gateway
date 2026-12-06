@@ -31,11 +31,12 @@ src/insurbank_ai/
 └── main.py
 prompts/               # versioned prompts: ocr_invoice.v1.md, claim_audit.v1.md, cross_sell.v1.md
 alembic/               # ai_db migrations (policy_chunks vectors, claim_assessments), week 5
-evals/datagen/          # synthetic invoice generator for OCR evaluation (dev tool, not shipped; ADR-0015)
+evals/                  # OCR evaluation harness (dev tool, not shipped; ADR-0015), see evals/README.md
 tests/{unit,integration,evals}/
 ```
 
-Synthetic OCR dataset: `uv run --group datagen python -m evals.datagen build --set golden|calibration` renders
-fictional invoices with known ground truth and tampering labels; see [mock-data/README.md](../../mock-data/README.md).
+**Status (week 5):** deterministic invoice checks (`domain/invoice`), `VisionExtractorPort` with a fake extractor,
+and an [OCR evaluation harness](evals/README.md) on synthetic invoices with known ground truth and tampering labels.
+Gemini and Ollama adapters come in week 6.
 
 Rules: only data from `mock-data/` may be sent to the Gemini free tier (ADR-0009). The Fraud Score is computed in code; the LLM contributes at most 10 points (ADR-0010).

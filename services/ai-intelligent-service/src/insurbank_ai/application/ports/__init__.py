@@ -1,4 +1,5 @@
-"""typing.Protocol.
+"""Port ra ngoài, khai báo bằng typing.Protocol.
 
-VisionExtractorPort, ChatLLMPort, PolicyRuleRetrieverPort, AssessmentRepositoryPort, EventPublisherPort.
+Đã có: `vision.VisionExtractorPort` (tuần 5). Sẽ thêm: ChatLLMPort, PolicyRuleRetrieverPort,
+AssessmentRepositoryPort, EventPublisherPort.
 """
