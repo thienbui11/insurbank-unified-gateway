@@ -23,3 +23,12 @@
 
 - `tests/unit` chạy mặc định. `tests/integration` (marker `integration`, Testcontainers) và `tests/evals` (marker `evals`, đọc `mock-data/claims/golden_cases.json`, có thể gọi LLM thật) không chạy mặc định.
 - Mỗi ca trong `golden_cases.json` là một test case kỳ vọng; đổi kết quả kỳ vọng phải giải thích trong PR.
+- Marker `render` (Playwright Chromium thật) không chạy mặc định: `uv run --group datagen pytest -m render`.
+
+## Bộ sinh dữ liệu OCR (`evals/datagen`, ADR-0015)
+
+- Công cụ đo, nằm ngoài wheel và image Docker; phụ thuộc thêm ở nhóm uv `datagen`. mypy: `uv run --group datagen mypy src evals`.
+- **Quy tắc import:** chỉ `render_png.py` import `playwright`, chỉ `degrade.py` import `PIL`/`numpy`; module khác chỉ dùng thư viện chuẩn, `jinja2` và `insurbank_ai.domain`, để unit test chạy với nhóm `dev`. Test cần Pillow/Playwright import bên trong hàm.
+- 12 đặc tả golden (`mock-data/claims/invoices/*.json`) do `golden.py` sinh: sửa script rồi `uv run python -m evals.datagen.golden`, không sửa tay JSON.
+- Nhãn (`expected_findings`) tra từ bảng `EXPECTED_FINDINGS`, không gọi `validate()` để gán nhãn.
+- Không commit `mock-data/claims/generated/`.

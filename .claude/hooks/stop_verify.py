@@ -2,7 +2,8 @@
 
 - Java: `mvn -B -q test` (compile, Avro codegen, unit test, ArchUnit). Test Testcontainers
   đặt tên *IT nên không chạy ở đây (cần Docker, chạy ở `mvn verify` / CI).
-- Python: ruff check, ruff format --check, mypy src, pytest (bỏ integration, evals).
+- Python: ruff check, ruff format --check, mypy src evals (cần nhóm datagen), pytest (bỏ integration,
+  evals, render).
 
 Lỗi → exit 2: Claude không được dừng mà phải sửa. Sau 3 lần liên tiếp vẫn lỗi thì cho dừng
 và báo người dùng, tránh vòng lặp vô hạn. Lỗi tải dependency (mạng) chỉ cảnh báo, không chặn.
@@ -56,7 +57,7 @@ def verify_python() -> tuple[str, str]:
     steps = [
         ["uv", "run", "--frozen", "ruff", "check", "."],
         ["uv", "run", "--frozen", "ruff", "format", "--check", "."],
-        ["uv", "run", "--frozen", "mypy", "src"],
+        ["uv", "run", "--frozen", "--group", "datagen", "mypy", "src", "evals"],
         ["uv", "run", "--frozen", "pytest", "-q", "-x", "--no-header"],
     ]
     for cmd in steps:

@@ -23,6 +23,12 @@ dependencies = [
 ]
 
 [dependency-groups]
+datagen = [
+    "jinja2>=3.1.6",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "playwright>=1.65.3",
+]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
@@ -30,6 +36,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "testcontainers[postgres]>=4.8",
+    "jinja2>=3.1.6",
 ]
 
 [build-system]
@@ -41,18 +48,20 @@ packages = ["src/insurbank_ai"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]          # để test import được công cụ `evals` (không nằm trong wheel)
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: cần Docker (Testcontainers)",
     "evals: đo chất lượng AI trên golden cases, có thể gọi LLM thật",
+    "render: cần Playwright Chromium (uv run --group datagen playwright install chromium)",
 ]
-addopts = "-m 'not integration and not evals'"
+addopts = "-m 'not integration and not evals and not render'"
 
 [tool.ruff]
 line-length = 110
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "."]          # "." để gói `evals` (công cụ đo, ngoài wheel) cũng là first-party
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF"]
@@ -61,6 +70,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]   # cho phép ký tự tiếng Việt tr
 [tool.ruff.lint.per-file-ignores]
 # S311: test cố ý dùng random có seed để tái lập, không dùng cho mật mã.
 "tests/**" = ["S101", "S311"]
+# Bộ sinh dữ liệu dùng random có seed để tái lập (ADR-0015), không dùng cho mật mã.
+"evals/**" = ["S311"]
 
 [tool.mypy]
 python_version = "3.12"

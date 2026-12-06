@@ -1,0 +1,82 @@
+{
+  "data_class": "SYNTHETIC",
+  "doc_id": "golden-H5",
+  "invoice": {
+    "amount_in_words": "Năm mươi lăm triệu hai trăm nghìn đồng",
+    "buyer_citizen_id": "099184199961",
+    "buyer_name": "Trần Văn Bình",
+    "currency": "VND",
+    "diagnosis_or_damage": "M51.1 Thoát vị đĩa đệm cột sống thắt lưng có bệnh lý rễ thần kinh",
+    "free_text_notes": null,
+    "invoice_no": "29159982",
+    "invoice_symbol": "1C26TNL",
+    "invoice_type": "HOSPITAL",
+    "issue_date": "2026-10-26",
+    "line_items": [
+      {
+        "amount": 48000000,
+        "description": "Phẫu thuật thoát vị đĩa đệm cột sống thắt lưng",
+        "item_code": "MED-DISC-SURG",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 48000000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 2800000,
+        "description": "Chụp cộng hưởng từ (MRI) cột sống",
+        "item_code": "MED-MRI",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 2800000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 3000000,
+        "description": "Giường bệnh thường",
+        "item_code": "MED-ROOM-STD",
+        "quantity": 2,
+        "unit": "ngày",
+        "unit_price": 1500000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 1200000,
+        "description": "Dịch truyền Natri clorid 0,9%",
+        "item_code": "MED-IV",
+        "quantity": 10,
+        "unit": "chai",
+        "unit_price": 120000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 200000,
+        "description": "Xét nghiệm công thức máu",
+        "item_code": "MED-BLOOD",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 200000,
+        "vat_rate": "KCT"
+      }
+    ],
+    "lookup_code": "NL2026-0RPEWC",
+    "plate_number": null,
+    "seller_address": "112 Đường Bến Mây, Phường Chợ Lớn, TP. Hồ Chí Minh",
+    "seller_name": "Bệnh viện Chỉnh hình Ngọc Lâm",
+    "seller_tax_code": "0319000251",
+    "service_end": "2026-10-26",
+    "service_start": "2026-10-24",
+    "subtotal": 55200000,
+    "tax_authority_code": "0044D444F49BACE10DEA7B83E6A093737B",
+    "total_amount": 55200000,
+    "vat_amount": 0
+  },
+  "labels": {
+    "case_id": "H5",
+    "degrade_overrides": {},
+    "expected_findings": [],
+    "quality_profile": "CLEAN",
+    "tampering": []
+  },
+  "schema_version": "2"
+}

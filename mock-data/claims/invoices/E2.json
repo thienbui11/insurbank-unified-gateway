@@ -1,0 +1,109 @@
+{
+  "data_class": "SYNTHETIC",
+  "doc_id": "golden-E2",
+  "invoice": {
+    "amount_in_words": "Mười lăm triệu đồng",
+    "buyer_citizen_id": "099470067614",
+    "buyer_name": "Võ Ngọc Yến",
+    "currency": "VND",
+    "diagnosis_or_damage": "A09 Viêm dạ dày ruột nhiễm khuẩn",
+    "free_text_notes": null,
+    "invoice_no": "94969848",
+    "invoice_symbol": "1C26THL",
+    "invoice_type": "HOSPITAL",
+    "issue_date": "2026-11-10",
+    "line_items": [
+      {
+        "amount": 7500000,
+        "description": "Giường bệnh thường",
+        "item_code": "MED-ROOM-STD",
+        "quantity": 5,
+        "unit": "ngày",
+        "unit_price": 1500000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 2500000,
+        "description": "Chụp CT ổ bụng có cản quang",
+        "item_code": "MED-CT-ABD",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 2500000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 1200000,
+        "description": "Dịch truyền Natri clorid 0,9%",
+        "item_code": "MED-IV",
+        "quantity": 10,
+        "unit": "chai",
+        "unit_price": 120000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 540000,
+        "description": "Xét nghiệm công thức máu",
+        "item_code": "MED-BLOOD",
+        "quantity": 3,
+        "unit": "lần",
+        "unit_price": 180000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 450000,
+        "description": "Ceftriaxone 1g",
+        "item_code": "MED-CEF-1G",
+        "quantity": 10,
+        "unit": "lọ",
+        "unit_price": 45000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 250000,
+        "description": "Siêu âm ổ bụng",
+        "item_code": "MED-ULTRA",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 250000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 200000,
+        "description": "Chụp X-quang ngực thẳng",
+        "item_code": "MED-XRAY",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 200000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 2360000,
+        "description": "Thủ thuật nội soi dạ dày",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 2360000,
+        "vat_rate": "KCT"
+      }
+    ],
+    "lookup_code": "HL2026-OQH4NU",
+    "plate_number": null,
+    "seller_address": "61 Đường Mai Vàng, Phường Bàn Cờ, TP. Hồ Chí Minh",
+    "seller_name": "Bệnh viện Đa khoa Hồng Lam",
+    "seller_tax_code": "0319000273",
+    "service_end": "2026-11-10",
+    "service_start": "2026-11-05",
+    "subtotal": 15000000,
+    "tax_authority_code": "006AF986349358E9305EA0BB01339F1E17",
+    "total_amount": 15000000,
+    "vat_amount": 0
+  },
+  "labels": {
+    "case_id": "E2",
+    "degrade_overrides": {},
+    "expected_findings": [],
+    "quality_profile": "CLEAN",
+    "tampering": []
+  },
+  "schema_version": "2"
+}

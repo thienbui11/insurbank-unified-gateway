@@ -43,7 +43,7 @@ test-ai: ## Chạy test AI Service
 	cd services/ai-intelligent-service && uv sync && uv run pytest
 
 lint-ai: ## ruff + mypy cho AI Service
-	cd services/ai-intelligent-service && uv run ruff check . && uv run mypy src
+	cd services/ai-intelligent-service && uv run ruff check . && uv run --group datagen mypy src evals
 
 seed-local: ## Nạp mock data vào DB local (chạy sau khi service đã migrate Flyway)
 	$(COMPOSE) exec -T policy-db psql -U policy_app -d policy_db < mock-data/seed/policy_seed.sql
