@@ -45,6 +45,8 @@ node_modules/
 mock-data/claims/images/*.png
 mock-data/claims/images/*.jpg
 mock-data/policy-rules/*.pdf
+# Bộ dữ liệu OCR tổng hợp: sinh lại được từ seed (ADR-0015)
+mock-data/claims/generated/
 
 # ===== Kubernetes local =====
 kubeconfig*

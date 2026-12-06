@@ -1,0 +1,72 @@
+# OCR evaluation harness
+
+Measures how well an invoice extractor reads Vietnamese hospital and garage invoices, and how much of what it gets wrong (or what a forger changed) the deterministic validator catches. Decision record: [ADR-0015](../../../docs/adr/0015-synthetic-ocr-evaluation.md). Design: [docs/plans/2026-12-05-ocr-eval-dataset-design.md](../../../docs/plans/2026-12-05-ocr-eval-dataset-design.md).
+
+> **Scores measured on synthetic images, including simulated perspective, paper texture and shadow, may be higher than on real photos.** Real photos vary more in lighting, folds, ink and cameras than the generator simulates. The dataset has no real photos by design. Every report starts with this warning.
+
+## Why synthetic data
+
+Real invoices give no per-field ground truth, never tell you which ones were tampered with, and contain personal data that must not be sent to a free-tier LLM (ADR-0009). Invoices generated from a spec have ground truth by construction, are reproducible from a seed, and are fictional.
+
+Labels do **not** come from the validator: `expected_findings` is looked up from a fixed table per tampering kind. A test then checks that the validator agrees with the labels on all 300 calibration invoices, which gives independent evidence for both sides.
+
+## Workflow
+
+Run from `services/ai-intelligent-service`:
+
+```bash
+uv sync
+uv run --group datagen playwright install chromium     # once, for PNG rendering
+
+# 1. Build a dataset (golden: the 12 claim cases; calibration: 300 invoices, seed 20261115)
+uv run --group datagen python -m evals.datagen build --set calibration
+uv run python -m evals.datagen build --set calibration --no-render     # HTML only, no browser
+
+# 2. Score an extractor on it (week 5: fake extractors only; Gemini and Ollama arrive in week 6)
+uv run python -m evals.ocr run \
+    --dataset ../../mock-data/claims/generated/gen1-seed20261115/calibration \
+    --extractor fake:PERFECT
+```
+
+Reports are written to `<dataset>/reports/<extractor>/report.{json,md}`, inside the git-ignored `generated/` folder. Week 5 commits no reports: fake extractors have nothing to compare.
+
+| Fake profile | Behaviour | What it proves |
+| --- | --- | --- |
+| `PERFECT` | Returns the printed text | Scorer and validator are correct on perfect input |
+| `DROP_DIACRITICS` | Strips Vietnamese diacritics from text fields | Field metrics catch diacritic loss |
+| `DIGIT_SWAP` | Misreads the leading digit of one money field | The validator catches most numeric misreads |
+| `WORDS_COPY_DIGITS` | Writes the amount in words from the digits | A misread that slips past the checks: why week 6 reads twice |
+| `MISSING_FIELDS` | Blanks one required field | `MISSING_REQUIRED_FIELD` |
+
+## Metrics
+
+All metrics are split by image quality profile (`CLEAN`, `PHONE`, `POOR`) and reported overall (`ALL`).
+
+| Metric | Definition |
+| --- | --- |
+| Field accuracy | Exact match after Unicode NFC and whitespace collapsing; diacritics must match; money matches exactly. Critical fields: `invoice_symbol`, `invoice_no`, `issue_date`, `seller_tax_code`, `buyer_name`, `subtotal`, `vat_amount`, `total_amount`, `amount_in_words`, line count, and `quantity`/`unit_price`/`amount` per line. Lines are compared by index; every field of an extra or missing line counts as wrong. `seller_name` is also reported. |
+| Document accuracy | Share of documents with every critical field correct. |
+| Caught (recall) | A tampered document is caught if the validator reports at least one of its `expected_findings`. Codes outside that list are counted as unexpected codes. |
+| False positive | A code reported on a clean document that the extractor read **exactly right**. If the extractor misread the document, the code is the validator catching a read error, counted separately. |
+| Leak rate | Among documents on which the validator is silent: those with a wrong critical field or a tampering kind the week 5 checks should catch. **The most important metric.** |
+| Not yet detectable | `UNKNOWN_TAX_CODE` (week 6, mock e-invoice lookup) and `DUPLICATE_INVOICE_NO` (Fraud Score) are reported apart, not as 0% recall. |
+
+An extractor error on one document marks that document as wrong on every field and is listed in the report; the run continues.
+
+## Week 5 targets
+
+Checked on every push by `tests/unit/ocr_eval/test_week5_targets.py` (no browser, about 3 seconds):
+
+- `fake:PERFECT` on the golden and calibration sets: 100% field and document accuracy, 100% recall for the 6 detectable kinds, no unexpected codes, no false positives, zero leak.
+- `fake:WORDS_COPY_DIGITS`: invoices labelled `AMOUNT_WORDS_DIGITS` leak. If the scorer did not see this, the scorer would be wrong.
+- `fake:DROP_DIACRITICS`: lower `buyer_name`/`seller_name` accuracy, money fields unchanged.
+
+## Layout
+
+```text
+evals/
+├── datagen/     # spec → HTML → PNG → simulated photo; manifest, mock e-invoice registry
+└── ocr/         # dataset loader, runner (through VisionExtractorPort), metrics, report, CLI
+```
+
+Import rule: only `datagen/render_png.py` imports Playwright and only `datagen/degrade.py` imports Pillow/numpy, so the default test run needs no browser and no image libraries.

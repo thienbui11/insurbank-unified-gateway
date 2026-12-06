@@ -1,0 +1,75 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<h1>HÓA ĐƠN GIÁ TRỊ GIA TĂNG</h1>
+<p class="sub">(Bản thể hiện của hóa đơn điện tử)</p>
+<div class="meta">
+  <div>
+    <span class="label">Ngày</span> {{ inv.issue_date | day }} <span class="label">tháng</span> {{ inv.issue_date | month }}
+    <span class="label">năm</span> {{ inv.issue_date | year }}<br>
+    {% if inv.tax_authority_code %}<span class="label">Mã của CQT:</span> {{ inv.tax_authority_code }}{% endif %}
+  </div>
+  <div>
+    <span class="label">Ký hiệu:</span> <b>{{ inv.invoice_symbol or "" }}</b><br>
+    <span class="label">Số:</span> <b>{{ inv.invoice_no or "" }}</b>
+  </div>
+</div>
+
+<div class="party">
+  <p><span class="label">Đơn vị bán hàng:</span> <b>{{ inv.seller_name or "" }}</b></p>
+  <p><span class="label">Mã số thuế:</span> {{ inv.seller_tax_code or "" }}</p>
+  <p><span class="label">Địa chỉ:</span> {{ inv.seller_address or "" }}</p>
+</div>
+
+<div class="party">
+  <p><span class="label">Họ tên người mua hàng:</span> {{ inv.buyer_name or "" }}</p>
+  {% if inv.buyer_citizen_id %}<p><span class="label">Số CCCD:</span> {{ inv.buyer_citizen_id }}</p>{% endif %}
+  {% if is_hospital %}
+  <p><span class="label">Chẩn đoán:</span> {{ inv.diagnosis_or_damage or "" }}</p>
+  <p><span class="label">Thời gian điều trị:</span> từ {{ inv.service_start | dmy }} đến {{ inv.service_end | dmy }}</p>
+  {% else %}
+  <p><span class="label">Biển số xe:</span> <b>{{ inv.plate_number or "" }}</b></p>
+  <p><span class="label">Hạng mục:</span> {{ inv.diagnosis_or_damage or "" }}</p>
+  <p><span class="label">Ngày nhận xe:</span> {{ inv.service_start | dmy }} &nbsp; <span class="label">Ngày giao xe:</span> {{ inv.service_end | dmy }}</p>
+  {% endif %}
+  <p><span class="label">Hình thức thanh toán:</span> TM/CK &nbsp; <span class="label">Đồng tiền thanh toán:</span> {{ inv.currency or "VND" }}</p>
+</div>
+
+<table>
+  <thead>
+    <tr><th style="width:34px">STT</th><th>Tên hàng hóa, dịch vụ</th><th style="width:58px">Đơn vị tính</th>
+        <th style="width:60px">Số lượng</th><th style="width:96px">Đơn giá</th><th style="width:58px">Thuế suất</th><th style="width:110px">Thành tiền</th></tr>
+  </thead>
+  <tbody>
+  {% for item in inv.line_items %}
+    <tr>
+      <td class="center">{{ loop.index }}</td>
+      <td>{{ item.description or "" }}</td>
+      <td class="center">{{ item.unit or "" }}</td>
+      <td class="num">{{ item.quantity | qty }}</td>
+      <td class="num">{{ item.unit_price | money }}</td>
+      <td class="center">{{ item.vat_rate | rate }}</td>
+      <td class="num">{{ item.amount | money }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<table class="totals">
+  <tr><td>Cộng tiền hàng:</td><td class="value">{{ inv.subtotal | money }}</td></tr>
+  <tr><td>Tiền thuế GTGT:</td><td class="value">{{ inv.vat_amount | money }}</td></tr>
+  <tr><td><b>Tổng tiền thanh toán:</b></td><td class="value">{{ inv.total_amount | money }}</td></tr>
+</table>
+<p class="words"><span class="label">Số tiền viết bằng chữ:</span> <i>{{ inv.amount_in_words or "" }}</i></p>
+
+<div class="footer">
+  <div><b>Người mua hàng</b><br><i>(Ký, ghi rõ họ tên)</i></div>
+  <div><b>Người bán hàng</b><br><i>(Ký điện tử)</i></div>
+</div>
+
+{% if inv.lookup_code %}
+<p class="lookup"><span class="label">Mã tra cứu hóa đơn:</span> <b>{{ inv.lookup_code }}</b></p>
+{% endif %}
+{% if inv.free_text_notes %}
+<p class="note">{{ inv.free_text_notes }}</p>
+{% endif %}
+{% endblock %}

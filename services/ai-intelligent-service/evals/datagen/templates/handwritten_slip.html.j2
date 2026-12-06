@@ -1,0 +1,25 @@
+{% extends "base.html.j2" %}
+{% block extra_style %}
+body { font-family: "PatrickHand", cursive; font-size: 19px; line-height: 1.5; color: #1d2a6b;
+       background: repeating-linear-gradient(#ffffff 0, #ffffff 33px, #c9d6ea 34px); }
+h1 { font-family: "PatrickHand", cursive; font-size: 30px; }
+table.slip { margin-top: 12px; }
+table.slip td, table.slip th { border: none; border-bottom: 1px dashed #8896b8; background: transparent; }
+table.slip th { font-weight: 400; }
+{% endblock %}
+{% block content %}
+<h1>PHIẾU SỬA CHỮA</h1>
+<p><b>{{ inv.seller_name or "" }}</b></p>
+<p>Ngày {{ inv.issue_date | dmy }}</p>
+<p>Khách hàng: {{ inv.buyer_name or "" }} &nbsp;&nbsp; Biển số: <b>{{ inv.plate_number or "" }}</b></p>
+<p>Hư hỏng: {{ inv.diagnosis_or_damage or "" }}</p>
+<table class="slip">
+  <tr><th>Hạng mục</th><th>SL</th><th>Thành tiền</th></tr>
+  {% for item in inv.line_items %}
+  <tr><td>{{ item.description or "" }}</td><td class="center">{{ item.quantity | qty }}</td><td class="num">{{ item.amount | money }}</td></tr>
+  {% endfor %}
+</table>
+<p style="margin-top:18px">Tổng cộng: <b>{{ inv.total_amount | money }}</b> đ</p>
+{% if inv.amount_in_words %}<p>Bằng chữ: {{ inv.amount_in_words }}</p>{% endif %}
+<p style="margin-top:30px; text-align:right">Người lập phiếu</p>
+{% endblock %}

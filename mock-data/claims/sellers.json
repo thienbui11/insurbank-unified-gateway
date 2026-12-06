@@ -1,0 +1,25 @@
+{
+  "$comment": "Danh mục người bán HƯ CẤU cho bộ dữ liệu OCR tổng hợp (ADR-0015, GĐ-1). Tên, MST, địa chỉ đều bịa; MST mới dùng tiền tố 03190002xx/03180002xx. symbol_suffix là 2 chữ cuối của ký hiệu hóa đơn (TT 78/2021 Điều 4). Garage Hòa Bình của ca M3 cố ý không có ở đây: garage ngoài danh sách, phiếu viết tay.",
+  "sellers": [
+    { "kind": "HOSPITAL", "name": "Bệnh viện Đa khoa An Phúc", "tax_code": "0319876543", "symbol_suffix": "AP", "address": "18 Đường Lam Sơn, Phường An Phú, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Bệnh viện Bình Tâm", "tax_code": "0318765432", "symbol_suffix": "BT", "address": "205 Đường Sông Nhuệ, Phường Bình Tâm, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Phòng khám Đa khoa Lam Hà", "tax_code": "0319000211", "symbol_suffix": "LH", "address": "7 Đường Cây Gạo, Phường Tân Định, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Phòng khám Đa khoa Sao Mai Xanh", "tax_code": "0319000233", "symbol_suffix": "SM", "address": "44 Đường Hoa Sứ, Phường Gia Định, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Bệnh viện Chỉnh hình Ngọc Lâm", "tax_code": "0319000251", "symbol_suffix": "NL", "address": "112 Đường Bến Mây, Phường Chợ Lớn, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Bệnh viện Đa khoa Thanh Vân", "tax_code": "0319000262", "symbol_suffix": "TV", "address": "9 Đường Rạch Cát, Phường Thủ Đức, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Bệnh viện Đa khoa Hồng Lam", "tax_code": "0319000273", "symbol_suffix": "HL", "address": "61 Đường Mai Vàng, Phường Bàn Cờ, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Bệnh viện Đa khoa Kim Ngân", "tax_code": "0319000284", "symbol_suffix": "KN", "address": "3 Đường Sen Hồng, Phường Phú Nhuận, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Phòng khám Đa khoa Thiên Lộc", "tax_code": "0319000295", "symbol_suffix": "TL", "address": "88 Đường Gò Gạo, Phường Hạnh Thông, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Bệnh viện Đa khoa Vạn Xuân Tâm", "tax_code": "0319000206", "symbol_suffix": "VX", "address": "140 Đường Cầu Tre, Phường Phú Lâm, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Bệnh viện Đa khoa Bến Lúa", "tax_code": "0319000217", "symbol_suffix": "BL", "address": "26 Đường Lúa Vàng, Phường Long Trường, TP. Hồ Chí Minh" },
+    { "kind": "HOSPITAL", "name": "Phòng khám Đa khoa Cát Tường Xanh", "tax_code": "0319000228", "symbol_suffix": "CX", "address": "15 Đường Trúc Xanh, Phường Tân Sơn Hòa, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Liên Phát", "tax_code": "0318000251", "symbol_suffix": "LP", "address": "320 Quốc lộ Giả Định, Phường Linh Xuân, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Phúc Khang", "tax_code": "0318000262", "symbol_suffix": "PK", "address": "57 Đường Bánh Xe, Phường Tân Thới Hiệp, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Tân Thịnh Phát", "tax_code": "0318000273", "symbol_suffix": "TT", "address": "19 Đường Vô Lăng, Phường An Nhơn, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Minh Trí Việt", "tax_code": "0318000284", "symbol_suffix": "MT", "address": "404 Đường Piston, Phường Bình Hưng Hòa, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Đông Khởi", "tax_code": "0318000295", "symbol_suffix": "DK", "address": "71 Đường Côn Số, Phường Tăng Nhơn Phú, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Sơn Hà Mới", "tax_code": "0318000206", "symbol_suffix": "SH", "address": "8 Đường Bugi, Phường Thới An, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Bảo Toàn Tín", "tax_code": "0318000217", "symbol_suffix": "BA", "address": "233 Đường Hộp Số, Phường Đông Hưng Thuận, TP. Hồ Chí Minh" },
+    { "kind": "GARAGE", "name": "Garage Ô tô Kim Long Vân", "tax_code": "0318000228", "symbol_suffix": "KL", "address": "50 Đường Lốp Mới, Phường Vĩnh Lộc, TP. Hồ Chí Minh" }
+  ]
+}

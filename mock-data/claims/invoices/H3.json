@@ -1,0 +1,80 @@
+{
+  "data_class": "SYNTHETIC",
+  "doc_id": "golden-H3",
+  "invoice": {
+    "amount_in_words": "Một triệu ba trăm năm mươi nghìn đồng",
+    "buyer_citizen_id": "099367722808",
+    "buyer_name": "Huỳnh Hữu Uyên",
+    "currency": "VND",
+    "diagnosis_or_damage": "K29.7 Viêm dạ dày",
+    "free_text_notes": null,
+    "invoice_no": "60862399",
+    "invoice_symbol": "1C26TSM",
+    "invoice_type": "HOSPITAL",
+    "issue_date": "2026-04-10",
+    "line_items": [
+      {
+        "amount": 150000,
+        "description": "Khám bệnh",
+        "item_code": "MED-EXAM-OUT",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 150000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 250000,
+        "description": "Siêu âm ổ bụng",
+        "item_code": "MED-ULTRA",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 250000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 180000,
+        "description": "Xét nghiệm công thức máu",
+        "item_code": "MED-BLOOD",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 180000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 770000,
+        "description": "Omeprazole 20mg",
+        "item_code": null,
+        "quantity": 28,
+        "unit": "viên",
+        "unit_price": 27500,
+        "vat_rate": "KCT"
+      }
+    ],
+    "lookup_code": "SM2026-7R9KCL",
+    "plate_number": null,
+    "seller_address": "44 Đường Hoa Sứ, Phường Gia Định, TP. Hồ Chí Minh",
+    "seller_name": "Phòng khám Đa khoa Sao Mai Xanh",
+    "seller_tax_code": "0319000233",
+    "service_end": "2026-04-10",
+    "service_start": "2026-04-10",
+    "subtotal": 1350000,
+    "tax_authority_code": "00E3C2FD253343B128BE103845A6362036",
+    "total_amount": 1350000,
+    "vat_amount": 0
+  },
+  "labels": {
+    "case_id": "H3",
+    "degrade_overrides": {},
+    "expected_findings": [],
+    "quality_profile": "PHONE",
+    "tampering": [
+      {
+        "kind": "DUPLICATE_INVOICE_NO",
+        "original": {
+          "previous_claim_id": "CLM-2026-0412"
+        }
+      }
+    ]
+  },
+  "schema_version": "2"
+}

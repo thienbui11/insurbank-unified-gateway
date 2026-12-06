@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="data-class" content="{{ data_class }}">
+<meta name="doc-id" content="{{ doc_id }}">
+<title>{{ doc_id }}</title>
+<style>
+@font-face { font-family: "BeVietnamPro"; src: url("{{ font_dir }}/BeVietnamPro-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "BeVietnamPro"; src: url("{{ font_dir }}/BeVietnamPro-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "PatrickHand"; src: url("{{ font_dir }}/PatrickHand-Regular.ttf"); }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #ffffff; }
+body { width: 794px; min-height: 1123px; padding: 40px 46px; position: relative; color: #1a1a1a;
+       font-family: "BeVietnamPro", sans-serif; font-size: 12.5px; line-height: 1.45; }
+.watermark { position: absolute; top: 470px; left: 0; width: 794px; text-align: center; transform: rotate(-28deg);
+             font-size: 64px; font-weight: 700; color: rgba(200, 40, 40, 0.10); letter-spacing: 4px; pointer-events: none; }
+h1 { font-size: 20px; text-align: center; margin: 0 0 2px; letter-spacing: 0.5px; }
+.sub { text-align: center; font-style: italic; margin: 0 0 4px; }
+.meta { display: flex; justify-content: space-between; margin: 10px 0 12px; }
+.meta div { line-height: 1.6; }
+.party { border-top: 1px solid #999; padding: 8px 0; }
+.party p { margin: 1px 0; }
+.label { color: #555; }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+th, td { border: 1px solid #777; padding: 4px 6px; vertical-align: top; }
+th { background: #eef1f4; font-weight: 700; text-align: center; }
+td.num { text-align: right; white-space: nowrap; }
+td.center { text-align: center; }
+.totals td { border: none; padding: 2px 6px; }
+.totals .value { text-align: right; font-weight: 700; white-space: nowrap; }
+.words { margin-top: 6px; }
+.footer { margin-top: 18px; display: flex; justify-content: space-between; text-align: center; }
+.footer div { width: 45%; }
+.note { margin-top: 26px; font-size: 7.5px; color: #666; }
+.lookup { margin-top: 14px; font-size: 11px; }
+{% block extra_style %}{% endblock %}
+</style>
+</head>
+<body>
+<div class="watermark">DỮ LIỆU GIẢ LẬP</div>
+{% block content %}{% endblock %}
+</body>
+</html>
