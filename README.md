@@ -139,6 +139,7 @@ On Windows without `make`, run the Maven commands listed in [tests/e2e/README.md
 | Reconciliation | Stuck payments are resolved by inquiring the bank; debit instructions expire | [0012](docs/adr/0012-payment-reconciliation.md) |
 | Manual collection | `MANUAL_API` only re-collects failed installments with data from the previous attempt | [0013](docs/adr/0013-manual-api-recollects-failed-installments.md) |
 | Retry, grace, lapse | Failed installments are retried daily within the grace period; the policy lapses once its oldest unpaid installment is past grace | [0014](docs/adr/0014-premium-retry-grace-and-lapse.md) |
+| OCR evaluation | Invoice OCR is scored on synthetic invoices whose ground truth is known by construction; scores may be higher than on real photos | [0015](docs/adr/0015-synthetic-ocr-evaluation.md) |
 
 ## 12-week roadmap
 
