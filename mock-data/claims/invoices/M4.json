@@ -1,0 +1,64 @@
+{
+  "data_class": "SYNTHETIC",
+  "doc_id": "golden-M4",
+  "invoice": {
+    "amount_in_words": "Mười hai triệu sáu trăm nghìn đồng",
+    "buyer_citizen_id": "099174630586",
+    "buyer_name": "Trần Văn Trâm",
+    "currency": "VND",
+    "diagnosis_or_damage": "Va chạm phía trước",
+    "free_text_notes": null,
+    "invoice_no": "28389217",
+    "invoice_symbol": "1C26TTT",
+    "invoice_type": "GARAGE",
+    "issue_date": "2026-11-06",
+    "line_items": [
+      {
+        "amount": 6800000,
+        "description": "Đèn pha trái Toyota Vios",
+        "item_code": "AUTO-HEAD-VIOS",
+        "quantity": 1,
+        "unit": "cái",
+        "unit_price": 6800000,
+        "vat_rate": "10"
+      },
+      {
+        "amount": 4200000,
+        "description": "Cản trước Toyota Vios",
+        "item_code": "AUTO-BUMP-VIOS",
+        "quantity": 1,
+        "unit": "cái",
+        "unit_price": 4200000,
+        "vat_rate": "10"
+      },
+      {
+        "amount": 454545,
+        "description": "Nhân công tháo lắp, căn chỉnh",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "gói",
+        "unit_price": 454545,
+        "vat_rate": "10"
+      }
+    ],
+    "lookup_code": "TT2026-L5L11M",
+    "plate_number": "30G-517.08",
+    "seller_address": "19 Đường Vô Lăng, Phường An Nhơn, TP. Hồ Chí Minh",
+    "seller_name": "Garage Ô tô Tân Thịnh Phát",
+    "seller_tax_code": "0318000273",
+    "service_end": "2026-11-06",
+    "service_start": "2026-11-02",
+    "subtotal": 11454545,
+    "tax_authority_code": "001D0F253499D491F536A3FC8C1824DE79",
+    "total_amount": 12600000,
+    "vat_amount": 1145455
+  },
+  "labels": {
+    "case_id": "M4",
+    "degrade_overrides": {},
+    "expected_findings": [],
+    "quality_profile": "CLEAN",
+    "tampering": []
+  },
+  "schema_version": "2"
+}

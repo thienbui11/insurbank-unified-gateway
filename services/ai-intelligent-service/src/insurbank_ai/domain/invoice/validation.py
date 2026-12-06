@@ -92,8 +92,13 @@ def validate(extraction: InvoiceExtraction) -> tuple[Finding, ...]:
     )
 
 
+def required_fields(invoice_type: InvoiceType) -> tuple[str, ...]:
+    """Tên các trường bắt buộc theo loại chứng từ (dùng chung cho bộ kiểm tra và extractor giả)."""
+    return _REQUIRED[invoice_type]
+
+
 def _check_required(x: InvoiceExtraction) -> Iterator[Finding]:
-    for name in _REQUIRED[x.invoice_type]:
+    for name in required_fields(x.invoice_type):
         value = getattr(x, name)
         if _is_missing(value):
             yield Finding(
