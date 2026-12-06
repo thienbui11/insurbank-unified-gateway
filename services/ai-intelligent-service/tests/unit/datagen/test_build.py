@@ -60,3 +60,10 @@ def test_should_refuse_to_wipe_a_directory_that_is_not_a_dataset(tmp_path: Path)
     with pytest.raises(FileExistsError):
         build(DatasetSet.GOLDEN, out=tmp_path, render=False)
     assert (target / "notes.txt").read_text(encoding="utf-8") == "đừng xóa"
+
+
+def test_cli_builds_without_render(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from evals.datagen.__main__ import main
+
+    assert main(["build", "--set", "golden", "--no-render", "--out", str(tmp_path)]) == 0
+    assert "12 hóa đơn" in capsys.readouterr().out

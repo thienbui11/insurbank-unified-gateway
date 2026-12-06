@@ -8,6 +8,7 @@ Lần đầu render cần cài Chromium: `uv run --group datagen playwright inst
 """
 
 import argparse
+import io
 import sys
 from pathlib import Path
 
@@ -16,6 +17,10 @@ from evals.datagen.calibration import DEFAULT_COUNT, DEFAULT_SEED
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Console Windows mặc định cp1252, không in được tiếng Việt (help và dòng kết quả).
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         prog="python -m evals.datagen", description="Sinh bộ dữ liệu OCR tổng hợp"
     )
