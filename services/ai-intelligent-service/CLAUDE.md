@@ -32,3 +32,10 @@
 - 12 đặc tả golden (`mock-data/claims/invoices/*.json`) do `golden.py` sinh: sửa script rồi `uv run python -m evals.datagen.golden`, không sửa tay JSON.
 - Nhãn (`expected_findings`) tra từ bảng `EXPECTED_FINDINGS`, không gọi `validate()` để gán nhãn.
 - Không commit `mock-data/claims/generated/`.
+
+## Bộ đánh giá OCR (`evals/ocr`, ADR-0015)
+
+- Chấm: `uv run python -m evals.ocr run --dataset <thư mục build> --extractor fake:<HỒ SƠ>`. Báo cáo ghi vào `<dataset>/reports/`, **không commit** (tuần 5); commit báo cáo model thật hay không quyết ở tuần 6.
+- Định nghĩa metric (FP, lọt qua, chưa có bộ phát hiện) ở `evals/README.md`. Câu cảnh báo 6.4 chỉ định nghĩa ở `evals/ocr/report.py` (`SYNTHETIC_WARNING`).
+- `src/` không import `evals`: `FakeVisionExtractor` nhận bảng `sha256 → đáp án` do bên gọi dựng.
+- Tiêu chí 6.1 là test mặc định `tests/unit/ocr_eval/test_week5_targets.py`; đổi ngưỡng phải giải thích trong PR.

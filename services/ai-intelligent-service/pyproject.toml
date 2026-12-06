@@ -72,6 +72,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]   # cho phép ký tự tiếng Việt tr
 "tests/**" = ["S101", "S311"]
 # Bộ sinh dữ liệu dùng random có seed để tái lập (ADR-0015), không dùng cho mật mã.
 "evals/**" = ["S311"]
+# Adapter giả: random có seed chỉ để tái lập lỗi đọc giả, không dùng cho mật mã.
+"src/insurbank_ai/infrastructure/fakes/**" = ["S311"]
 
 [tool.mypy]
 python_version = "3.12"
