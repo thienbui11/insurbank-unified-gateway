@@ -18,4 +18,4 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0012](0012-payment-reconciliation.md) | Reconcile stuck payments by bank inquiry; debit instructions expire | Accepted | 2026-12-01 |
 | [0013](0013-manual-api-recollects-failed-installments.md) | MANUAL_API only re-collects failed installments, using data from the previous attempt | Accepted | 2026-12-04 |
 | [0014](0014-premium-retry-grace-and-lapse.md) | Premium retry, grace period and policy lapse | Accepted | 2026-12-05 |
-| [0015](0015-synthetic-ocr-evaluation.md) | Evaluate invoice OCR on a synthetic dataset whose ground truth is known by construction | Proposed | 2026-12-06 |
+| [0015](0015-synthetic-ocr-evaluation.md) | Evaluate invoice OCR on a synthetic dataset whose ground truth is known by construction | Accepted | 2026-12-06 |

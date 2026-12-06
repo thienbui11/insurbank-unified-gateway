@@ -1,6 +1,6 @@
 # ADR-0015: Đánh giá OCR hóa đơn bằng bộ dữ liệu tổng hợp có đáp án theo cấu tạo
 
-- **Trạng thái:** Proposed
+- **Trạng thái:** Accepted
 - **Ngày:** 2026-12-06
 - **Người quyết định:** Thien
 
