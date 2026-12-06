@@ -1,0 +1,111 @@
+{
+  "data_class": "SYNTHETIC",
+  "doc_id": "golden-E1",
+  "invoice": {
+    "amount_in_words": "Tám triệu bốn trăm năm mươi nghìn đồng",
+    "buyer_citizen_id": "099450218346",
+    "buyer_name": "Vũ Hữu Giang",
+    "currency": "VND",
+    "diagnosis_or_damage": "J18.9 Viêm phổi",
+    "free_text_notes": null,
+    "invoice_no": "54684368",
+    "invoice_symbol": "1C26TTV",
+    "invoice_type": "HOSPITAL",
+    "issue_date": "2026-11-03",
+    "line_items": [
+      {
+        "amount": 2800000,
+        "description": "Giường bệnh thường",
+        "item_code": "MED-ROOM-STD",
+        "quantity": 2,
+        "unit": "ngày",
+        "unit_price": 1400000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 2500000,
+        "description": "Chụp CT ngực",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 2500000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 200000,
+        "description": "Chụp X-quang ngực thẳng",
+        "item_code": "MED-XRAY",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 200000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 360000,
+        "description": "Xét nghiệm công thức máu",
+        "item_code": "MED-BLOOD",
+        "quantity": 2,
+        "unit": "lần",
+        "unit_price": 180000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 720000,
+        "description": "Dịch truyền Natri clorid 0,9%",
+        "item_code": "MED-IV",
+        "quantity": 6,
+        "unit": "chai",
+        "unit_price": 120000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 360000,
+        "description": "Ceftriaxone 1g",
+        "item_code": "MED-CEF-1G",
+        "quantity": 8,
+        "unit": "lọ",
+        "unit_price": 45000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 250000,
+        "description": "Siêu âm ổ bụng",
+        "item_code": "MED-ULTRA",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 250000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 1260000,
+        "description": "Thuốc điều trị nội trú",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "gói",
+        "unit_price": 1260000,
+        "vat_rate": "KCT"
+      }
+    ],
+    "lookup_code": "TV2026-PU8D80",
+    "plate_number": null,
+    "seller_address": "9 Đường Rạch Cát, Phường Thủ Đức, TP. Hồ Chí Minh",
+    "seller_name": "Bệnh viện Đa khoa Thanh Vân",
+    "seller_tax_code": "0319000262",
+    "service_end": "2026-11-03",
+    "service_start": "2026-11-01",
+    "subtotal": 8450000,
+    "tax_authority_code": "00234F9C9E7A431F1F0AD464ED6E85DBE7",
+    "total_amount": 8450000,
+    "vat_amount": 0
+  },
+  "labels": {
+    "case_id": "E1",
+    "degrade_overrides": {
+      "rotate_deg": 7.0
+    },
+    "expected_findings": [],
+    "quality_profile": "POOR",
+    "tampering": []
+  },
+  "schema_version": "2"
+}

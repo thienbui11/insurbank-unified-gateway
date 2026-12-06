@@ -41,7 +41,7 @@ make infra-up                                   # hạ tầng local (cần .env,
 mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
 mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)
 mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
-cd services/ai-intelligent-service && uv sync && uv run pytest && uv run ruff check . && uv run mypy src
+cd services/ai-intelligent-service && uv sync && uv run pytest && uv run ruff check . && uv run --group datagen mypy src evals
 make seed-local                                 # nạp mock data sau khi Flyway đã migrate
 make e2e                                        # đóng gói jar Payment + Policy rồi chạy tests/e2e (cần Docker)
 ```

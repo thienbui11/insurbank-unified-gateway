@@ -37,5 +37,8 @@ jobs:
       - run: uv sync
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy src
+      - run: uv run --group datagen mypy src evals
       - run: uv run pytest
+      # Bộ sinh ảnh hóa đơn tổng hợp (ADR-0015): render thử 2 ảnh bằng Chromium.
+      - run: uv run --group datagen playwright install --with-deps chromium
+      - run: uv run --group datagen pytest -m render

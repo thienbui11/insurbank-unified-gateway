@@ -1,1 +1,1 @@
-"""FakeVisionExtractor, FakeChatLLM: test/CI không tốn token."""
+"""Adapter giả cho test/CI, không tốn token: `FakeVisionExtractor` (tuần 5); sau này `FakeChatLLM`."""

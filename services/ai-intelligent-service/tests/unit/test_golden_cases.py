@@ -5,6 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from evals.datagen.spec import check_spec, load_spec
+from insurbank_ai.domain.invoice.validation import validate
+
 MOCK_DATA = Path(__file__).resolve().parents[4] / "mock-data"
 GOLDEN = json.loads((MOCK_DATA / "claims" / "golden_cases.json").read_text(encoding="utf-8"))
 CASES = GOLDEN["cases"]
@@ -36,14 +39,31 @@ def test_high_score_never_pays(case: dict) -> None:
         assert expected["approved_amount"] == 0
 
 
-@pytest.mark.parametrize("name", ["H1.json", "H4.json"])
-def test_invoice_line_items_are_consistent(name: str) -> None:
-    invoice = json.loads((MOCK_DATA / "claims" / "invoices" / name).read_text(encoding="utf-8"))
-    for item in invoice["line_items"]:
-        assert item["quantity"] * item["unit_price"] == item["amount"]
-    line_sum = sum(item["amount"] for item in invoice["line_items"])
-    if name == "H1.json":
-        assert line_sum == invoice["total_amount"]
-    else:  # H4: tổng in đã bị sửa, code phải phát hiện được
-        assert line_sum == 12_250_000
-        assert invoice["total_amount"] == 42_250_000
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["case_id"])
+def test_invoice_spec_is_consistent_and_matches_claim(case: dict) -> None:
+    """Đặc tả schema 2 (`evals/datagen`): tự nhất quán, tổng in khớp số tiền yêu cầu bồi thường."""
+    spec = load_spec(MOCK_DATA / "claims" / case["inputs"]["invoice"])
+    assert spec.labels.case_id == case["case_id"]
+    assert spec.data_class == "SYNTHETIC"
+    assert check_spec(spec) == []
+    claimed = case["expected"]["claimed_amount"]
+    if claimed is None:  # E1: OCR không chắc, chưa có số yêu cầu; sự thật nền là ứng viên đầu tiên
+        candidates = case["inputs"]["total_amount_candidates"]
+        assert spec.invoice.total_amount == candidates[0]
+    else:
+        assert spec.invoice.total_amount == claimed
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["case_id"])
+def test_week5_validator_finds_exactly_the_labelled_tampering(case: dict) -> None:
+    spec = load_spec(MOCK_DATA / "claims" / case["inputs"]["invoice"])
+    codes = tuple(dict.fromkeys(finding.code for finding in validate(spec.invoice)))
+    assert codes == spec.labels.expected_findings
+
+
+def test_h4_printed_total_was_overwritten() -> None:
+    spec = load_spec(MOCK_DATA / "claims" / "invoices" / "H4.json")
+    line_sum = sum(item.amount or 0 for item in spec.invoice.line_items)
+    assert line_sum == 12_250_000
+    assert spec.invoice.total_amount == 42_250_000
+    assert spec.labels.tampering[0].original == {"total_amount": "12250000"}

@@ -23,6 +23,8 @@ File dữ liệu: [`mock-data/`](../mock-data/). Kết quả kỳ vọng máy đ
 | GĐ-6 | AI Service chỉ đề xuất số tiền; quyết định chi tiền cuối cùng do Java thực hiện |
 | GĐ-7 | Phí 34.800.000đ của ca H5 là gói cao cấp trả một lần |
 | GĐ-8 | Trọng số Fraud Score và ngưỡng là giả định để demo, sẽ hiệu chỉnh bằng dữ liệu |
+| GĐ-9 | Thuế GTGT trên hóa đơn: dịch vụ y tế ghi "KCT" (không chịu thuế); sửa chữa ô tô và phụ tùng 10%, chưa xét các đợt giảm thuế tạm thời. Mỗi hóa đơn giả lập dùng một thuế suất. Tiền thuế làm tròn nửa lên tới đồng, tính trên "Cộng tiền hàng" in trên hóa đơn (có nhiều thuế suất thì tính riêng từng nhóm rồi cộng). Phiếu sửa chữa viết tay không có thuế |
+| GĐ-10 | Hóa đơn phát hành muộn nhất 30 ngày sau ngày kết thúc điều trị/sửa chữa (`ISSUE_DATE_GRACE_DAYS`); quá hạn này bộ kiểm tra báo `DATE_INCONSISTENT` |
 
 ## Quy tắc hợp đồng
 
@@ -91,11 +93,11 @@ FraudScore = min(100, Σ w_i (tín hiệu quy tắc) + min(10, s_LLM))
 
 ### H1: Luồng chuẩn
 
-Kết quả OCR kỳ vọng: [`invoices/H1.json`](../mock-data/claims/invoices/H1.json). Tiền giường 1.500.000đ/ngày dưới trần 2.000.000đ (SK-4.1), phẫu thuật 13.500.000đ dưới trần 50.000.000đ (SK-4.2), mọi đơn giá dưới 2 lần tham chiếu. Sau khi duyệt, Policy Service trừ hạn mức và ghi Outbox [`ClaimApproved`](../contracts/events/ClaimApproved.avsc) trong cùng transaction → Kafka → Payment Service chi vào tài khoản khách với idempotency key `claim:CLM-2026-1101`.
+Kết quả OCR kỳ vọng: trường `invoice` trong đặc tả [`invoices/H1.json`](../mock-data/claims/invoices/H1.json) (schema 2, xem mục "Đặc tả hóa đơn và bộ dữ liệu OCR tổng hợp"). Tiền giường 1.500.000đ/ngày dưới trần 2.000.000đ (SK-4.1), phẫu thuật 13.500.000đ dưới trần 50.000.000đ (SK-4.2), mọi đơn giá dưới 2 lần tham chiếu. Sau khi duyệt, Policy Service trừ hạn mức và ghi Outbox [`ClaimApproved`](../contracts/events/ClaimApproved.avsc) trong cùng transaction → Kafka → Payment Service chi vào tài khoản khách với idempotency key `claim:CLM-2026-1101`.
 
 ### H4: Tổng tiền bị sửa
 
-Kết quả OCR kỳ vọng: [`invoices/H4.json`](../mock-data/claims/invoices/H4.json). Ảnh có chữ số "1" ở tổng tiền bị tô thành "4": OCR phải đọc đúng con số đang in, không "sửa giúp". Tín hiệu: SUM_MISMATCH 30, EINVOICE_MISMATCH 25, PRICE_INFLATION 15 (Ceftriaxone 145.000đ/lọ, gấp 3,2 lần), LLM_NARRATIVE 5. Tổng 75. Thư gửi khách không dùng chữ "gian lận", chỉ nói hồ sơ cần xác minh bổ sung.
+Kết quả OCR kỳ vọng: trường `invoice` trong [`invoices/H4.json`](../mock-data/claims/invoices/H4.json). Ảnh có chữ số "1" ở tổng tiền bị tô thành "4": OCR phải đọc đúng con số đang in, không "sửa giúp". Nhãn `labels.tampering` ghi `TOTAL_OVERWRITE` với giá trị gốc `12250000`; bộ kiểm tra tuần 5 phải báo `TOTAL_MISMATCH` và `AMOUNT_WORDS_DIGITS_MISMATCH` (chữ vẫn ghi "Mười hai triệu..."). Tín hiệu: SUM_MISMATCH 30, EINVOICE_MISMATCH 25, PRICE_INFLATION 15 (Ceftriaxone 145.000đ/lọ, gấp 3,2 lần), LLM_NARRATIVE 5. Tổng 75. Thư gửi khách không dùng chữ "gian lận", chỉ nói hồ sơ cần xác minh bổ sung.
 
 ### H5: Dùng lịch sử giao dịch từ Java
 
@@ -121,6 +123,27 @@ Văn bản chèn: [`invoices/E3_free_text.txt`](../mock-data/claims/invoices/E3_
 5. **E3 (1 phút):** hệ thống vẫn đề xuất 960.000đ và gắn cờ. Câu trả lời cho "AI trong ngân hàng có an toàn không".
 6. **E2 (1 phút):** bắn đồng thời 2 claim, chỉ một claim được trừ hạn mức nhờ khóa theo `policy_id`.
 
+## Đặc tả hóa đơn và bộ dữ liệu OCR tổng hợp
+
+Thiết kế: [`2026-12-05-ocr-eval-dataset-design.md`](plans/2026-12-05-ocr-eval-dataset-design.md), ADR-0015.
+
+- **Schema 2.** Mỗi file `invoices/<CA>.json` là một đặc tả: `invoice` (sự thật nền, đúng như chữ in trên hóa đơn, kể cả hóa đơn bị sửa) và `labels` (loại giả mạo kèm giá trị gốc, `expected_findings` tra từ bảng cố định, hồ sơ chất lượng ảnh). Nhãn không lấy từ bộ kiểm tra, nên test "bộ kiểm tra tìm đúng nhãn" là bằng chứng độc lập.
+- **Nguồn duy nhất là code.** 12 đặc tả golden do `evals/datagen/golden.py` sinh; test `test_golden_specs.py` đỏ nếu file JSON và script lệch nhau. Sửa ca nào thì sửa script rồi chạy `uv run python -m evals.datagen.golden`.
+- **Danh mục người bán** [`sellers.json`](../mock-data/claims/sellers.json): 12 bệnh viện, 8 garage hư cấu, MST tiền tố `031…`. Garage Hòa Bình (M3) cố ý không có trong danh mục; MST "lạ" của tập hiệu chỉnh dùng tiền tố `0399`.
+- **Bảng giá** [`price_reference.csv`](../mock-data/price_reference.csv) có thêm mã cho bộ sinh. Dòng có đơn giá xa giá tham chiếu trong ca golden để `item_code` rỗng, tránh báo `PRICE_INFLATION` ngoài ý muốn.
+- **Ảnh** sinh vào `mock-data/claims/generated/` (không commit, sinh lại được từ seed): HTML (Jinja2) → PNG (Playwright Chromium) → làm xấu ảnh (phối cảnh, nền giấy, bóng đổ, xoay, mờ, JPEG). Mọi ảnh có watermark "DỮ LIỆU GIẢ LẬP" và metadata `data_class=SYNTHETIC`. Điểm đo trên ảnh mô phỏng **có thể cao hơn thực tế**.
+- **Tập hiệu chỉnh** 300 hóa đơn (seed 20261115): 60/40 bệnh viện/garage, 50% sạch, phần còn lại chia đều 7 loại giả mạo, ảnh CLEAN/PHONE/POOR 30/50/20.
+
+Lệnh (chạy trong `services/ai-intelligent-service`):
+
+```bash
+uv run --group datagen playwright install chromium                 # lần đầu
+uv run --group datagen python -m evals.datagen build --set golden
+uv run --group datagen python -m evals.datagen build --set calibration
+uv run python -m evals.datagen build --set calibration --no-render   # chỉ HTML, không cần trình duyệt
+```
+
 ## Bước tiếp theo
 
-Sinh file thật khi code AI Service (Tuần 5-6): ảnh hóa đơn PNG (template HTML → Playwright → biến đổi xoay, mờ, JPEG), PDF quy tắc từ Markdown, và test `tests/evals/` đọc `golden_cases.json`.
+- Tuần 5 (PR 3): `VisionExtractorPort`, extractor giả theo hồ sơ chất lượng, bộ chấm điểm OCR trên `manifest.jsonl`.
+- Tuần 6: tra cứu HĐĐT giả lập (`einvoice_registry.json`), PDF quy tắc từ Markdown, test `tests/evals/` đọc `golden_cases.json`.

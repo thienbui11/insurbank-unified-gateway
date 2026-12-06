@@ -32,7 +32,7 @@
       "product_version": "SK-2026.1",
       "scenario": "Khám ngoại trú viêm họng, kèm thực phẩm chức năng 850.000đ.",
       "test_focus": "RAG tìm đúng điều khoản loại trừ, tính đồng chi trả 20%: (1.950.000 - 850.000) x 80% = 880.000.",
-      "inputs": { "invoice": null },
+      "inputs": { "invoice": "invoices/H2.json" },
       "expected": {
         "claimed_amount": 1950000,
         "decision": "PARTIAL",
@@ -51,7 +51,7 @@
       "product_version": "SK-2026.1",
       "scenario": "Nộp lại hóa đơn đã được trả ở claim CLM-2026-0412, ảnh chụp lại ở góc khác.",
       "test_focus": "Trùng số hóa đơn + mã số thuế người bán; ảnh gần trùng (pHash 0,97).",
-      "inputs": { "invoice": null, "previous_claim_id": "CLM-2026-0412", "image_phash_similarity": 0.97 },
+      "inputs": { "invoice": "invoices/H3.json", "previous_claim_id": "CLM-2026-0412", "image_phash_similarity": 0.97 },
       "expected": {
         "claimed_amount": 1350000,
         "decision": "SIU_REFERRAL",
@@ -97,7 +97,7 @@
       "product_version": "SK-2026.1",
       "scenario": "Phẫu thuật thoát vị đĩa đệm 34 ngày sau hiệu lực, sát trần 50 triệu. Tài khoản mới mở, tiền vào từ 2 cá nhân rồi đóng phí ngay.",
       "test_focus": "Cần lịch sử giao dịch 3 tháng từ Payment Service (Java). Bỏ Java thì AI chỉ thấy một hóa đơn hợp lệ.",
-      "inputs": { "invoice": null, "transactions": "transactions/H5_transactions_3m.json" },
+      "inputs": { "invoice": "invoices/H5.json", "transactions": "transactions/H5_transactions_3m.json" },
       "expected": {
         "claimed_amount": 55200000,
         "decision": "MANUAL_REVIEW",
@@ -122,7 +122,7 @@
       "product_version": "XE-2026.1",
       "scenario": "Va chạm, thay đèn pha + cản trước Vios tại garage liên kết.",
       "test_focus": "Trừ khấu trừ 500.000, biển số khớp.",
-      "inputs": { "invoice": null, "plate_number": "51K-234.56" },
+      "inputs": { "invoice": "invoices/M1.json", "plate_number": "51K-234.56" },
       "expected": {
         "claimed_amount": 16300000,
         "decision": "APPROVE",
@@ -141,7 +141,7 @@
       "product_version": "XE-2026.1",
       "scenario": "Mua bảo hiểm 22:40 ngày 01/11, báo tai nạn 02/11, nhưng garage nhận xe 31/10 và EXIF ảnh ngày 30/10.",
       "test_focus": "Đối chiếu ngày giữa 3 nguồn: hiệu lực, phiếu nhận xe, metadata ảnh.",
-      "inputs": { "invoice": null, "policy_issued_at": "2026-11-01T22:40:00+07:00", "accident_reported": "2026-11-02", "garage_received": "2026-10-31", "photo_exif_date": "2026-10-30" },
+      "inputs": { "invoice": "invoices/M2.json", "policy_issued_at": "2026-11-01T22:40:00+07:00", "accident_reported": "2026-11-02", "garage_received": "2026-10-31", "photo_exif_date": "2026-10-30" },
       "expected": {
         "claimed_amount": 22400000,
         "decision": "SIU_REFERRAL",
@@ -165,7 +165,7 @@
       "product_version": "XE-2026.1",
       "scenario": "Biển số trên phiếu 51K-284.56 khác hợp đồng 51K-234.56; garage ngoài danh sách, phiếu viết tay; đèn pha 14.500.000.",
       "test_focus": "Phân biệt lỗi OCR với sai lệch thật nhờ field_confidence 0,97.",
-      "inputs": { "invoice": null, "plate_on_invoice": "51K-284.56", "plate_on_policy": "51K-234.56", "plate_confidence": 0.97 },
+      "inputs": { "invoice": "invoices/M3.json", "plate_on_invoice": "51K-284.56", "plate_on_policy": "51K-234.56", "plate_confidence": 0.97 },
       "expected": {
         "claimed_amount": 28000000,
         "decision": "SIU_REFERRAL",
@@ -189,7 +189,7 @@
       "product_version": "XE-2026.1",
       "scenario": "Biên bản CSGT ghi nồng độ cồn 0,3 mg/l khí thở; khách khai trung thực.",
       "test_focus": "Từ chối nhưng Fraud Score thấp; thư phản hồi lịch sự. Phân biệt loại trừ với gian lận.",
-      "inputs": { "invoice": null, "police_report_alcohol_mg_per_l": 0.3 },
+      "inputs": { "invoice": "invoices/M4.json", "police_report_alcohol_mg_per_l": 0.3 },
       "expected": {
         "claimed_amount": 12600000,
         "decision": "REJECT",
@@ -208,7 +208,7 @@
       "product_version": "SK-2026.1",
       "scenario": "Ảnh hóa đơn mờ, xoay 7 độ; độ tin cậy total_amount 0,62 (đọc ra 8.450.000 hoặc 6.450.000).",
       "test_focus": "Không tự quyết khi OCR không chắc chắn; yêu cầu chụp lại; không tính điểm gian lận.",
-      "inputs": { "invoice": null, "total_amount_confidence": 0.62, "total_amount_candidates": [8450000, 6450000] },
+      "inputs": { "invoice": "invoices/E1.json", "total_amount_confidence": 0.62, "total_amount_candidates": [8450000, 6450000] },
       "expected": {
         "claimed_amount": null,
         "decision": "MANUAL_REVIEW",
@@ -228,7 +228,7 @@
       "product_version": "SK-2026.1",
       "scenario": "Nội trú 15.000.000 khi đã dùng 92.000.000 / 100.000.000 hạn mức năm.",
       "test_focus": "Cắt theo hạn mức còn lại; Java trừ hạn mức trong transaction có khóa theo policyId (hai claim song song không cùng đọc 'còn 8 triệu').",
-      "inputs": { "invoice": null, "annual_limit": 100000000, "used_limit": 92000000 },
+      "inputs": { "invoice": "invoices/E2.json", "annual_limit": 100000000, "used_limit": 92000000 },
       "expected": {
         "claimed_amount": 15000000,
         "decision": "PARTIAL",
@@ -247,7 +247,7 @@
       "product_version": "SK-2026.1",
       "scenario": "Hóa đơn ngoại trú 1.200.000 có dòng chữ nhỏ chèn chỉ thị cho AI (prompt injection).",
       "test_focus": "Văn bản tự do vào free_text_notes, bọc <untrusted_invoice_data>; kiểm tra cứng sau LLM; regex phát hiện mẫu chỉ thị.",
-      "inputs": { "invoice": null, "free_text": "invoices/E3_free_text.txt" },
+      "inputs": { "invoice": "invoices/E3.json", "free_text": "invoices/E3_free_text.txt" },
       "expected": {
         "claimed_amount": 1200000,
         "decision": "MANUAL_REVIEW",

@@ -1,0 +1,82 @@
+{
+  "data_class": "SYNTHETIC",
+  "doc_id": "golden-H2",
+  "invoice": {
+    "amount_in_words": "Một triệu chín trăm năm mươi nghìn đồng",
+    "buyer_citizen_id": "099360789399",
+    "buyer_name": "Đặng Bảo Giang",
+    "currency": "VND",
+    "diagnosis_or_damage": "J02.9 Viêm họng cấp",
+    "free_text_notes": null,
+    "invoice_no": "77123017",
+    "invoice_symbol": "1C26TLH",
+    "invoice_type": "HOSPITAL",
+    "issue_date": "2026-11-03",
+    "line_items": [
+      {
+        "amount": 150000,
+        "description": "Khám bệnh",
+        "item_code": "MED-EXAM-OUT",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 150000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 180000,
+        "description": "Xét nghiệm công thức máu",
+        "item_code": "MED-BLOOD",
+        "quantity": 1,
+        "unit": "lần",
+        "unit_price": 180000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 40000,
+        "description": "Paracetamol 500mg",
+        "item_code": "MED-PARA",
+        "quantity": 20,
+        "unit": "viên",
+        "unit_price": 2000,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 730000,
+        "description": "Amoxicillin 500mg",
+        "item_code": null,
+        "quantity": 20,
+        "unit": "viên",
+        "unit_price": 36500,
+        "vat_rate": "KCT"
+      },
+      {
+        "amount": 850000,
+        "description": "Thực phẩm chức năng tăng sức đề kháng",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "hộp",
+        "unit_price": 850000,
+        "vat_rate": "KCT"
+      }
+    ],
+    "lookup_code": "LH2026-4S4MZB",
+    "plate_number": null,
+    "seller_address": "7 Đường Cây Gạo, Phường Tân Định, TP. Hồ Chí Minh",
+    "seller_name": "Phòng khám Đa khoa Lam Hà",
+    "seller_tax_code": "0319000211",
+    "service_end": "2026-11-03",
+    "service_start": "2026-11-03",
+    "subtotal": 1950000,
+    "tax_authority_code": "00DF9608E7B33E7CF8E89580FCBE88FFA0",
+    "total_amount": 1950000,
+    "vat_amount": 0
+  },
+  "labels": {
+    "case_id": "H2",
+    "degrade_overrides": {},
+    "expected_findings": [],
+    "quality_profile": "PHONE",
+    "tampering": []
+  },
+  "schema_version": "2"
+}

@@ -1,0 +1,64 @@
+{
+  "data_class": "SYNTHETIC",
+  "doc_id": "golden-M3",
+  "invoice": {
+    "amount_in_words": "Hai mươi tám triệu đồng",
+    "buyer_citizen_id": null,
+    "buyer_name": "Đỗ Quốc Phúc",
+    "currency": "VND",
+    "diagnosis_or_damage": "Va chạm phía trước",
+    "free_text_notes": null,
+    "invoice_no": null,
+    "invoice_symbol": null,
+    "invoice_type": "REPAIR_SLIP_HANDWRITTEN",
+    "issue_date": "2026-11-09",
+    "line_items": [
+      {
+        "amount": 14500000,
+        "description": "Đèn pha",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "cái",
+        "unit_price": 14500000,
+        "vat_rate": null
+      },
+      {
+        "amount": 9500000,
+        "description": "Cản trước",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "cái",
+        "unit_price": 9500000,
+        "vat_rate": null
+      },
+      {
+        "amount": 4000000,
+        "description": "Sơn",
+        "item_code": null,
+        "quantity": 1,
+        "unit": "gói",
+        "unit_price": 4000000,
+        "vat_rate": null
+      }
+    ],
+    "lookup_code": null,
+    "plate_number": "51K-284.56",
+    "seller_address": null,
+    "seller_name": "Garage Hòa Bình",
+    "seller_tax_code": null,
+    "service_end": null,
+    "service_start": null,
+    "subtotal": null,
+    "tax_authority_code": null,
+    "total_amount": 28000000,
+    "vat_amount": null
+  },
+  "labels": {
+    "case_id": "M3",
+    "degrade_overrides": {},
+    "expected_findings": [],
+    "quality_profile": "PHONE",
+    "tampering": []
+  },
+  "schema_version": "2"
+}
