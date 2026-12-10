@@ -76,6 +76,19 @@ async def test_check_ready_rejects_digest_mismatch() -> None:
         await extractor.check_ready()
 
 
+async def test_check_ready_not_ready_when_digest_lookup_fails() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["completion", "vision"]})
+        return httpx.Response(500)
+
+    extractor = _extractor(handle, digest=DIGEST)
+
+    await extractor.check_ready()
+
+    assert extractor.ready is False
+
+
 async def test_check_ready_accepts_pinned_digest_with_sha256_prefix() -> None:
     extractor = _extractor(_router(), digest=f"sha256:{DIGEST}")
 
@@ -132,6 +145,7 @@ async def test_request_body_pins_options() -> None:
 @pytest.mark.parametrize(
     ("handler", "reason"),
     [
+        (lambda request: httpx.Response(429), UnavailableReason.RATE_LIMITED),
         (lambda request: httpx.Response(500), UnavailableReason.SERVER_ERROR),
         (lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("slow")), UnavailableReason.TIMEOUT),
         (lambda request: (_ for _ in ()).throw(httpx.ConnectError("down")), UnavailableReason.CONNECTION),

@@ -87,6 +87,11 @@ class OllamaVisionExtractor:
             raise OllamaModelRejected(f"Model {self._model} có khả năng thinking, không dùng cho OCR")
 
         self._actual_digest = await self._lookup_digest()
+        if self._pinned_digest is not None and self._actual_digest is None:
+            _logger.warning(
+                "Không xác định được digest của %s để so với giá trị ghim: chưa sẵn sàng", self._model
+            )
+            return
         if self._pinned_digest is not None and self._actual_digest != self._pinned_digest:
             raise OllamaModelRejected(
                 f"Digest của {self._model} là {self._actual_digest}, khác giá trị ghim {self._pinned_digest}"
@@ -134,6 +139,8 @@ class OllamaVisionExtractor:
             raise ExtractorUnavailable(UnavailableReason.CONNECTION, type(exc).__name__) from exc
 
         status = response.status_code
+        if status == httpx.codes.TOO_MANY_REQUESTS:
+            raise ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "HTTP 429")
         if status >= 500:
             raise ExtractorUnavailable(UnavailableReason.SERVER_ERROR, f"HTTP {status}")
         if status != httpx.codes.OK:
