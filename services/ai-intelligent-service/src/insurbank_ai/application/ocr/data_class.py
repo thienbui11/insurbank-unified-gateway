@@ -31,6 +31,7 @@ def read_data_class(image: bytes) -> DataClass:
 def _scan(image: bytes) -> DataClass:
     if not image.startswith(_PNG_SIGNATURE):
         return DataClass.UNMARKED
+    synthetic = False
     offset = len(_PNG_SIGNATURE)
     while offset + _CHUNK_HEADER.size <= len(image):
         length, kind = _CHUNK_HEADER.unpack_from(image, offset)
@@ -40,9 +41,11 @@ def _scan(image: bytes) -> DataClass:
             return DataClass.UNMARKED
         if kind == b"tEXt":
             keyword, separator, value = image[start:end].partition(b"\x00")
-            if separator and keyword == _KEYWORD and value == _SYNTHETIC:
-                return DataClass.SYNTHETIC
+            if separator and keyword == _KEYWORD:
+                if value != _SYNTHETIC:  # từ chối khi có nhãn mâu thuẫn, bất kể thứ tự chunk
+                    return DataClass.UNMARKED
+                synthetic = True
         elif kind == b"IEND":
             break
         offset = end + 4  # bỏ qua CRC
-    return DataClass.UNMARKED
+    return DataClass.SYNTHETIC if synthetic else DataClass.UNMARKED

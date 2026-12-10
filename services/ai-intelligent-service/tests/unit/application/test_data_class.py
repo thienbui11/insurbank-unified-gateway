@@ -47,6 +47,16 @@ def test_text_chunk_after_iend_is_ignored() -> None:
     assert read_data_class(png) is DataClass.UNMARKED
 
 
+def test_real_then_synthetic_is_unmarked() -> None:
+    png = _png([_IHDR, (b"tEXt", b"data_class\x00REAL"), (b"tEXt", b"data_class\x00SYNTHETIC"), _IDAT, _IEND])
+    assert read_data_class(png) is DataClass.UNMARKED
+
+
+def test_synthetic_then_real_is_unmarked() -> None:
+    png = _png([_IHDR, (b"tEXt", b"data_class\x00SYNTHETIC"), _IDAT, (b"tEXt", b"data_class\x00REAL"), _IEND])
+    assert read_data_class(png) is DataClass.UNMARKED
+
+
 def test_other_keyword_with_synthetic_value_is_unmarked() -> None:
     png = _png([_IHDR, (b"tEXt", b"note\x00SYNTHETIC"), _IDAT, _IEND])
     assert read_data_class(png) is DataClass.UNMARKED
