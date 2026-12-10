@@ -55,7 +55,7 @@ make e2e                                        # đóng gói jar Payment + Poli
 5. **Không gửi Kafka trực tiếp từ code nghiệp vụ**: ghi `outbox_event` cùng transaction, `OutboxRelay` gửi sau (ADR-0005). Consumer ghi `processed_event` (inbox) cùng transaction với thay đổi nghiệp vụ.
 6. **Chống trừ trùng 3 lớp** (ADR-0006): Redis lock chỉ giảm tranh chấp; đúng đắn nằm ở `idempotency_key` + partial unique index `uq_payment_active_per_installment`. Không bỏ lớp nào vì "đã có lớp khác".
 7. **AI đề xuất, Java quyết định tiền**: số tiền chi trả cuối cùng do Policy Service (trừ hạn mức, khóa theo `policyId`). Fraud Score tính bằng code, LLM tối đa 10 điểm (ADR-0010).
-8. **Chỉ dữ liệu giả lập** được gửi lên Gemini free tier, luôn qua `pii/masking` (ADR-0009). Không đưa dữ liệu thật vào repo.
+8. **Chỉ dữ liệu giả lập** được gửi lên Gemini free tier: văn bản luôn qua `pii/masking`, ảnh phải mang nhãn PNG `data_class=SYNTHETIC` (ADR-0016). Không đưa dữ liệu thật vào repo.
 
 ## Quy ước dữ liệu (ADR-0008, G1-G7)
 

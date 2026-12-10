@@ -12,10 +12,11 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0006](0006-idempotency-and-locking.md) | Idempotency-Key, partial unique index and Redis lock | Accepted | 2026-12-01 |
 | [0007](0007-auto-debit-two-short-transactions.md) | Auto-debit with two short transactions | Accepted | 2026-12-01 |
 | [0008](0008-data-conventions.md) | PostgreSQL data conventions (G1 to G7) | Accepted | 2026-12-01 |
-| [0009](0009-vision-llm-gemini-ollama.md) | Vision LLM: Gemini Flash with Ollama + Qwen2.5-VL as fallback | Accepted | 2026-12-01 |
+| [0009](0009-vision-llm-gemini-ollama.md) | Vision LLM: Gemini Flash with Ollama + Qwen2.5-VL as fallback | Superseded by ADR-0016 | 2026-12-01 |
 | [0010](0010-deterministic-fraud-score.md) | Deterministic Fraud Score; the LLM contributes at most 10 points | Accepted | 2026-12-01 |
 | [0011](0011-kafka-error-handling-and-relay.md) | Inbox in TX1, consumer retry/DLT, OutboxRelay error classification | Accepted | 2026-12-01 |
 | [0012](0012-payment-reconciliation.md) | Reconcile stuck payments by bank inquiry; debit instructions expire | Accepted | 2026-12-01 |
 | [0013](0013-manual-api-recollects-failed-installments.md) | MANUAL_API only re-collects failed installments, using data from the previous attempt | Accepted | 2026-12-04 |
 | [0014](0014-premium-retry-grace-and-lapse.md) | Premium retry, grace period and policy lapse | Accepted | 2026-12-05 |
 | [0015](0015-synthetic-ocr-evaluation.md) | Evaluate invoice OCR on a synthetic dataset whose ground truth is known by construction | Accepted | 2026-12-06 |
+| [0016](0016-vision-ocr-fallback-and-async.md) | Vision OCR: Gemini primary, Qwen3-VL fallback on availability only, asynchronous jobs | Supersedes ADR-0009 | 2026-12-10 |
