@@ -106,6 +106,12 @@ def test_float_with_fraction_is_unparseable() -> None:
         parse_extraction('{"total_amount": 16300000.5}', InvoiceType.GARAGE)
 
 
+def test_integral_float_is_accepted() -> None:
+    result = parse_extraction('{"total_amount": 16300000.0}', InvoiceType.GARAGE)
+
+    assert result.total_amount == Decimal("16300000")
+
+
 def test_string_money_with_fraction_is_unparseable() -> None:
     with pytest.raises(ExtractionUnparseable):
         parse_extraction('{"total_amount": "16.300.000,5"}', InvoiceType.GARAGE)

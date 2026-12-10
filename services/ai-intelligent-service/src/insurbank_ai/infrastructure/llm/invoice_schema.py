@@ -35,7 +35,7 @@ def _vat_rate_as_text(value: object) -> object:
     return str(value) if isinstance(value, int) and not isinstance(value, bool) else value
 
 
-Money = StrictInt | StrictStr
+Money = StrictInt | StrictFloat | StrictStr
 Quantity = StrictInt | StrictFloat | StrictStr
 VatRateField = Annotated[VatRate | None, BeforeValidator(_vat_rate_as_text)]
 
@@ -131,10 +131,15 @@ def _to_line(line: _LineItemModel) -> LineItem:
     )
 
 
-def _money(value: int | str | None) -> Decimal | None:
+def _money(value: int | float | str | None) -> Decimal | None:
     if value is None:
         return None
-    return parse_vnd(value) if isinstance(value, str) else Decimal(value)
+    if isinstance(value, str):
+        return parse_vnd(value)
+    number = Decimal(value) if isinstance(value, int) else Decimal(str(value))
+    if not number.is_finite() or number != number.to_integral_value():
+        raise ValueError(f"Số tiền phải là số nguyên đồng: {value!r}")
+    return number.to_integral_value()
 
 
 def _quantity(value: int | float | str | None) -> Decimal | None:
