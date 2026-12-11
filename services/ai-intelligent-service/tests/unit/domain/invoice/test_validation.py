@@ -10,8 +10,10 @@ import pytest
 from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, LineItem, VatRate
 from insurbank_ai.domain.invoice.validation import (
     ISSUE_DATE_GRACE_DAYS,
+    CheckKind,
     FindingCode,
     validate,
+    validate_detailed,
 )
 
 
@@ -237,3 +239,21 @@ def test_should_never_modify_the_extraction(clean_garage: InvoiceExtraction) -> 
     validate(tampered)
 
     assert repr(tampered) == before
+
+
+def test_checks_run_skips_line_sum_without_subtotal(clean_hospital: InvoiceExtraction) -> None:
+    assert CheckKind.LINE_SUM in validate_detailed(clean_hospital).checks_run
+
+    outcome = validate_detailed(replace(clean_hospital, subtotal=None))
+
+    assert CheckKind.LINE_SUM not in outcome.checks_run
+
+
+def test_validate_equals_detailed_findings_on_all_golden_specs() -> None:
+    from evals.datagen import golden
+
+    specs = golden.build_golden_specs()
+
+    assert specs
+    for spec in specs:
+        assert validate(spec.invoice) == validate_detailed(spec.invoice).findings
