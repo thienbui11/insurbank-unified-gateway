@@ -14,10 +14,27 @@
 ## LLM
 
 - Mọi model nằm sau port: `VisionExtractorPort`, `ChatLLMPort`. Chọn bằng `VISION_PROVIDER` (`gemini` | `ollama` | `fake`). Test và CI luôn dùng `fake`.
-- **Chỉ gửi dữ liệu trong `mock-data/`** lên Gemini free tier, luôn qua `infrastructure/pii/masking.py` trước.
+- **Chỉ dữ liệu giả lập được lên Gemini free tier** (ADR-0016). Văn bản luôn qua `infrastructure/pii/masking.py`. Ảnh không che PII được, nên thay bằng **cổng nhãn**: chỉ PNG có chunk tEXt `data_class=SYNTHETIC` mới được gửi Gemini, ảnh khác chỉ đọc bằng Ollama local.
+  - Cổng có hai lớp có chủ ý: `FallbackVisionExtractor` định tuyến theo nhãn, và `GeminiVisionExtractor` tự kiểm lại nhãn trên chính byte sắp gửi. Không bao giờ dựng Gemini trần ngoài chuỗi dự phòng; runtime chỉ dựng extractor qua `infrastructure/llm/factory.py` (`fake` chỉ dựng trong lifespan cho test/dev).
+  - Nhãn ai cũng giả được: cổng chống gửi nhầm, không chống người cố tình.
 - Prompt nằm trong `prompts/*.vN.md`, có version; đổi nội dung đáng kể thì tạo version mới, ghi version vào kết quả thẩm định.
 - Văn bản tự do từ hóa đơn bọc trong `<untrusted_invoice_data>`; kết quả LLM luôn bị kiểm tra cứng bằng code (`approved_amount <= total_amount` và `<= hạn mức còn lại`).
 - Fraud Score: `domain/fraud.py`, deterministic, mỗi tín hiệu có `code`, `weight`, `evidence`; LLM tối đa 10 điểm. Ngưỡng 30 (MANUAL_REVIEW) và 60 (SIU_REFERRAL).
+
+## OCR bất đồng bộ (thiết kế OCR 5.7-5.8, ADR-0016)
+
+- **Job:** bảng `ocr_job` trong `ai_db`. Nhận job = một câu `UPDATE ... (SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1)` với `lease_token` mới; gọi model **ngoài** mọi transaction; ghi kết quả `WHERE id = ? AND lease_token = ?`. Ghi trả `False` nghĩa là đã mất hạn giữ: bỏ kết quả, log WARN. Chống job trùng bằng partial unique index `uq_ocr_job_active_image`, không bằng "đọc rồi chèn".
+- **Hạn giữ** (`main.ocr_lease`) phải lớn hơn `GEMINI_TIMEOUT_SECONDS + OLLAMA_TIMEOUT_SECONDS`; đổi timeout thì hạn giữ tự đổi theo. Thử lại khi mọi model không trả lời: 30 s rồi 2 phút, tối đa 3 lần nhận. `ExtractionUnparseable` không thử lại.
+- **Worker** (`infrastructure/ocr_worker.py`) chạy trong lifespan: `OCR_WORKER_CONCURRENCY` vòng `run_once`, cộng một vòng bảo trì (`expire_exhausted` mỗi phút, `purge` mỗi giờ). Lỗi chỉ log loại lỗi, vòng lặp không được chết; `stop()` chờ job đang chạy.
+- **`result` JSONB** là cây JSON thuần; tiền là chuỗi thập phân không cố định số lẻ (`"16300000"`, `"1000.5"`), khớp `^\d{1,17}(\.\d{1,2})?$`. Số tiền ngoài pattern → job `FAILED` / `EXTRACTION_UNPARSEABLE`.
+- **API** (`api/v1`): chủ sở hữu là cặp (`azp` hoặc `sub`, `sub`) lấy từ JWT đã kiểm (JWKS của `JWT_ISSUER_URI`, `iss`, `exp`), không đọc danh tính từ header client. Job của chủ khác trả 404 như job không tồn tại. Mọi lỗi là RFC 9457 `application/problem+json`, `type` = `https://insurbank.dev/problems/<code>`. Sửa endpoint thì sửa `contracts/openapi/ai-service.yaml` cùng PR.
+- **Log:** `logging` chuẩn, định dạng JSON bằng structlog (`core/logging.py`), `correlation_id` từ `X-Correlation-Id` nằm trong contextvars. Không log ảnh, nội dung hóa đơn, `raw_output`, token hay message của exception (có thể chứa tham số SQL): chỉ log loại lỗi và id job.
+
+## Alembic (`ai_db`)
+
+- Schema do Alembic quản lý (`alembic/versions/`), migration viết tay, không autogenerate: CHECK và partial unique index phải hiện rõ.
+- Migration đã có trên `main` là bất biến: muốn đổi thì thêm version mới. `uv run alembic upgrade head` trước khi chạy service; `DATABASE_URL` ghi đè cấu hình.
+- Bảng Core trong `ocr_job_repository.py` chỉ là bản sao kiểu cột; nguồn sự thật là migration. Test `integration` migrate từ DB trống lên mới nhất.
 
 ## Test
 

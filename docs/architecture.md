@@ -126,10 +126,15 @@ sequenceDiagram
     participant POL as Policy Service
     participant K as Kafka
     C->>PAY: Nộp ảnh hóa đơn + policyId
-    PAY->>AI: POST /v1/ocr/invoices (ảnh)
-    AI->>AI: pii/masking
-    AI->>V: Trích xuất → InvoiceExtraction (Pydantic)
-    AI->>AI: Tự cộng lại line_items, kiểm tra field_confidence
+    PAY->>AI: POST /v1/ocr/invoices (ảnh, invoiceType, JWT)
+    AI->>AI: Lưu job PENDING vào ai_db (trùng ảnh thì trả job cũ)
+    AI-->>PAY: 202 {jobId}, Location, Retry-After: 5
+    Note over AI,V: Worker trong AI Service, ngoài mọi transaction DB
+    AI->>V: Đọc ảnh: Gemini (chỉ ảnh SYNTHETIC) → Ollama nếu Gemini không trả lời
+    AI->>AI: Kiểm tra cứng bằng code, tra cứu HĐĐT, field_confidence đã đo
+    AI->>AI: Ghi kết quả nếu lease_token còn khớp → SUCCEEDED
+    PAY->>AI: GET /v1/ocr/jobs/{jobId} (lặp theo Retry-After)
+    AI-->>PAY: 200 {status, result: extraction + findings + review_required}
     PAY->>AI: POST /v1/claims/assess (invoice + policy + lịch sử 3 tháng)
     AI->>PG: Retrieve điều khoản (metadata product, clause_id, version)
     AI->>AI: Fraud rules deterministic (+ LLM ≤ 10 điểm)
@@ -139,6 +144,8 @@ sequenceDiagram
     POL-->>K: ClaimApproved (key = policyId)
     K->>PAY: Chi tiền vào tài khoản khách (idempotency key = claim:{claimId})
 ```
+
+OCR chạy **bất đồng bộ** (ADR-0016): model có thể mất vài giây (Gemini) tới vài phút (Ollama trên CPU), quá dài cho một request HTTP đồng bộ. Job nằm trong bảng `ocr_job` của `ai_db`; worker nhận job bằng `FOR UPDATE SKIP LOCKED` (TX1), gọi model ngoài transaction, rồi ghi kết quả có điều kiện theo `lease_token` (TX2), cùng khuôn với auto-debit của Payment. Chủ sở hữu job là cặp (`azp`, `sub`) của JWT; job của người khác trả 404. Tiền trong JSON là chuỗi thập phân.
 
 Phân vai: **AI đề xuất, Java quyết định tiền**. AI không bao giờ tự chi trả. Policy Service trừ hạn mức và ghi outbox `ClaimApproved` trong cùng một transaction, nên `approvedAmount` trong sự kiện là con số cuối cùng; Payment Service chi tiền với idempotency key `claim:{claimId}`, mỗi claim chỉ chi một lần dù sự kiện bị giao lặp.
 
@@ -164,7 +171,7 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 - Gateway xác thực JWT (OAuth2 resource server), downstream xác thực lại token (zero trust nội bộ).
 - `client_id` của idempotency lấy từ claim JWT (`azp`/`sub`), không tin header do client tự gửi.
 - Không lưu PII thô: khách hàng chỉ là `customer_ref` (CIF), tài khoản là `debit_account_ref` (token).
-- AI Service che CCCD, số tài khoản trước khi gửi LLM (`infrastructure/pii/masking.py`); chỉ dữ liệu giả lập được gửi lên Gemini free tier.
+- Chỉ dữ liệu giả lập được gửi lên Gemini free tier (ADR-0016): văn bản đi qua `infrastructure/pii/masking.py`; ảnh không che PII được nên phải mang nhãn PNG `data_class=SYNTHETIC`, ảnh không nhãn chỉ đọc bằng Ollama local.
 - Prompt injection: văn bản tự do trong hóa đơn nằm trong `free_text_notes`, được bọc trong thẻ `<untrusted_invoice_data>`; kết quả LLM bị chặn bởi kiểm tra cứng bằng code.
 - Lỗi trả về theo RFC 9457 `application/problem+json`, không lộ stack trace.
 
