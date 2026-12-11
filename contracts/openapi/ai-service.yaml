@@ -69,9 +69,23 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OcrJobAccepted' }
+        '400':
+          description: Body multipart hỏng, VD thiếu `boundary` (`bad-request`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '411':
+          description: |
+            Thiếu `Content-Length` (upload chunked) (`ocr-length-required`). Service kiểm kích thước trước khi đọc
+            body nên cần độ dài khai trước.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '413':
-          description: Ảnh vượt giới hạn kích thước (`ocr-image-too-large`)
+          description: |
+            Ảnh vượt giới hạn kích thước (`ocr-image-too-large`); `Content-Length` vượt xa giới hạn thì bị từ chối
+            trước khi đọc body.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -469,10 +483,12 @@ components:
           description: '`https://insurbank.dev/problems/<code dạng kebab-case>`'
           examples:
             - https://insurbank.dev/problems/ocr-image-too-large
+            - https://insurbank.dev/problems/ocr-length-required
             - https://insurbank.dev/problems/ocr-unsupported-media-type
             - https://insurbank.dev/problems/ocr-invalid-invoice-type
             - https://insurbank.dev/problems/ocr-job-not-found
             - https://insurbank.dev/problems/unauthorized
+            - https://insurbank.dev/problems/bad-request
         title: { type: string }
         status: { type: integer }
         detail: { type: string, description: Không bao giờ chứa stack trace, SQL hay giá trị client gửi lên. }

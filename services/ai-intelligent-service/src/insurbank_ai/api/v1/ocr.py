@@ -2,7 +2,10 @@
 
 - Xác thực chạy **trước** khi đọc body: multipart được parse tay trong handler (không khai `File`/`Form`
   ở chữ ký, vì FastAPI parse body trước cả dependency), nên người chưa xác thực không đẩy được file lên.
-  `Content-Length` vượt giới hạn thì trả 413 ngay, không đọc body.
+  `Content-Length` vượt giới hạn thì trả 413 ngay, không đọc body. Thiếu `Content-Length` (upload
+  chunked) thì trả 411: không có độ dài khai trước thì chỉ biết ảnh quá lớn sau khi đã nhận và
+  spool hết body, nên client phải gửi body có độ dài.
+- Multipart hỏng do Starlette báo 400, được chuẩn hóa thành problem `bad-request` (`problems.py`).
 - `Location` là đường dẫn tương đối theo service; gọi qua Gateway thì client tự thêm tiền tố `/ai`.
 - Job của chủ khác hoặc không tồn tại đều trả 404 (không lộ việc job tồn tại, chống IDOR).
 """
@@ -65,6 +68,15 @@ def _job_not_found() -> ProblemError:
     return ProblemError(404, "OCR_JOB_NOT_FOUND", "Không tìm thấy job", "Không có job OCR với id này")
 
 
+def _length_required() -> ProblemError:
+    return ProblemError(
+        411,
+        "OCR_LENGTH_REQUIRED",
+        "Thiếu Content-Length",
+        "Gửi ảnh với header Content-Length (không nhận upload chunked)",
+    )
+
+
 def _declared_length(request: Request) -> int | None:
     raw = request.headers.get("content-length")
     return int(raw) if raw is not None and raw.isdigit() else None
@@ -84,7 +96,9 @@ async def submit_invoice(
     submit: Annotated[SubmitOcrJob, Depends(get_submit_job)],
 ) -> OcrJobAccepted:
     declared = _declared_length(request)
-    if declared is not None and declared > submit.max_bytes + _MULTIPART_OVERHEAD:
+    if declared is None:
+        raise _length_required()
+    if declared > submit.max_bytes + _MULTIPART_OVERHEAD:
         raise _too_large(submit.max_bytes)
 
     async with request.form(max_files=1, max_fields=4) as form:

@@ -9,6 +9,7 @@ import hashlib
 import json
 import struct
 import zlib
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -254,6 +255,36 @@ def test_declared_body_far_over_limit_is_413_before_reading() -> None:
     )
 
     _assert_problem(response, 413, "ocr-image-too-large")
+
+
+def test_chunked_upload_without_content_length_is_411() -> None:
+    client = TestClient(_app(InMemoryJobs(), max_bytes=1024))
+
+    def chunks() -> Iterator[bytes]:
+        # Body là generator nên httpx gửi `Transfer-Encoding: chunked`, không có Content-Length.
+        # Nếu có Content-Length, 200 KB sẽ ra 413 chứ không phải 411.
+        yield b"--b\r\n"
+        yield b"x" * 200_000
+
+    response = client.post(
+        "/v1/ocr/invoices",
+        content=chunks(),
+        headers={"Content-Type": "multipart/form-data; boundary=b"},
+    )
+
+    _assert_problem(response, 411, "ocr-length-required")
+
+
+def test_malformed_multipart_is_400_problem() -> None:
+    client = TestClient(_app(InMemoryJobs()))
+
+    response = client.post(
+        "/v1/ocr/invoices",
+        content=b"not multipart at all",
+        headers={"Content-Type": "multipart/form-data"},  # thiếu boundary
+    )
+
+    _assert_problem(response, 400, "bad-request")
 
 
 def _process(repo: InMemoryJobs, image: bytes, golden: str) -> None:
