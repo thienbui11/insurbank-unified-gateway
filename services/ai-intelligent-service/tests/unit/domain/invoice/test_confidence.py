@@ -91,3 +91,52 @@ def test_finding_on_field_flags_it(clean_hospital: InvoiceExtraction) -> None:
     result = _situations(wrong)
 
     assert result["vat_amount"] is CheckSituation.FLAGGED
+
+
+def test_unparseable_words_do_not_credit_total(clean_hospital: InvoiceExtraction) -> None:
+    broken = replace(clean_hospital, subtotal=None, amount_in_words="xyz abc")
+
+    result = _situations(broken)
+
+    assert result["amount_in_words"] is CheckSituation.FLAGGED
+    assert result["total_amount"] is not CheckSituation.CROSS_CHECKED
+
+
+def test_words_digits_mismatch_flags_total_even_without_subtotal(clean_hospital: InvoiceExtraction) -> None:
+    broken = replace(
+        clean_hospital, subtotal=None, amount_in_words="Hai mươi mốt triệu tám trăm ba mươi bảy nghìn đồng"
+    )
+
+    result = _situations(broken)
+
+    assert result["amount_in_words"] is CheckSituation.FLAGGED
+    assert result["total_amount"] is CheckSituation.FLAGGED
+
+
+def test_total_mismatch_flags_all_touched_fields(clean_hospital: InvoiceExtraction) -> None:
+    broken = replace(clean_hospital, total_amount=Decimal(21_838_001))
+
+    result = _situations(broken)
+
+    for name in ("total_amount", "subtotal", "vat_amount"):
+        assert result[name] is CheckSituation.FLAGGED
+
+
+def test_vat_mismatch_flags_subtotal(clean_hospital: InvoiceExtraction) -> None:
+    broken = replace(clean_hospital, vat_amount=Decimal(5))
+
+    result = _situations(broken)
+
+    assert result["vat_amount"] is CheckSituation.FLAGGED
+    assert result["subtotal"] is CheckSituation.FLAGGED
+
+
+def test_issue_date_not_credited_when_only_service_dates_compared(clean_hospital: InvoiceExtraction) -> None:
+    # Có ngày phát hành nhưng không có ngày dịch vụ nào để so: DATES không chạy phép so ngày phát hành.
+    only_issue = replace(clean_hospital, service_start=None, service_end=None)
+
+    assert _situations(only_issue)["issue_date"] is CheckSituation.UNCHECKED
+
+
+def test_issue_date_credited_when_compared_and_clean(clean_hospital: InvoiceExtraction) -> None:
+    assert _situations(clean_hospital)["issue_date"] is CheckSituation.CROSS_CHECKED
