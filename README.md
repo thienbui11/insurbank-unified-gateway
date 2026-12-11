@@ -26,7 +26,7 @@ flowchart LR
     PAY --- PADB[(payment_db<br/>+ mock_core_bank)]
     PAY --- R[(Redis lock)]
     AI --- VDB[(ai_db + pgvector)]
-    AI -. Gemini Flash / Ollama Qwen2.5-VL .- LLM[Vision LLM]
+    AI -. Gemini Flash / Ollama Qwen3-VL 8b-instruct .- LLM[Vision LLM]
 ```
 
 | Component | Technology | Responsibility |
@@ -34,7 +34,7 @@ flowchart LR
 | `services/api-gateway` | Spring Cloud Gateway | Routing, JWT validation, rate limiting, correlation id |
 | `services/policy-service` | Java 21, Spring Boot 3, Maven | Policies, premium schedules, claim limits; publishes `PremiumDue` and `ClaimApproved`; updates status from payment results |
 | `services/payment-service` | Java 21, Spring Boot 3, Maven | Auto-debit with idempotency, Redis lock, outbox + Kafka, reconciliation, 3-month transaction history |
-| `services/ai-intelligent-service` | Python 3.12, FastAPI, LangChain, pgvector | Invoice OCR (Vision LLM), Claim RAG + Fraud Score, cross-sell pitch |
+| `services/ai-intelligent-service` | Python 3.12, FastAPI, httpx Vision adapters (Gemini primary, Qwen3-VL 8b-instruct on Ollama as fallback), SQLAlchemy + Alembic, pgvector | Async invoice OCR jobs (Vision LLM), Claim RAG + Fraud Score (planned, LangChain), cross-sell pitch |
 | `contracts/` | Avro, OpenAPI 3.1 | Single source of truth for inter-service communication |
 | `infra/` | Docker Compose, Kubernetes (Kustomize), Prometheus, Grafana | Local infrastructure and deployment |
 
@@ -93,7 +93,7 @@ Requirements: Docker 24+, Java 21, Maven 3.9+, Python 3.12, [uv](https://docs.as
 ```bash
 cp .env.example .env                 # set GEMINI_API_KEY if you use Gemini (Windows: copy .env.example .env)
 make infra-up                        # PostgreSQL x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI
-make infra-up-llm                    # adds Ollama (fallback Vision LLM, ~6 GB model download)
+make infra-up-llm                    # adds Ollama (fallback Vision LLM); then `ollama pull qwen3-vl:8b-instruct` (~6 GB)
 make infra-ps
 make infra-down
 ```

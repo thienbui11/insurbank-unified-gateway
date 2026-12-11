@@ -1,6 +1,6 @@
 # AI Intelligent Service
 
-Python 3.12 + FastAPI + LangChain + pgvector. Three modules: **invoice OCR** (Vision LLM), **Claim RAG + Fraud Score**, and **cross-sell pitch**. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
+Python 3.12 + FastAPI + SQLAlchemy/Alembic + pgvector. Three modules: **invoice OCR** (asynchronous jobs; Vision LLM through plain httpx adapters: Gemini first, Qwen3-VL 8b-instruct on Ollama as availability fallback), **Claim RAG + Fraud Score** (planned, LangChain), and **cross-sell pitch**. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
 
 ```bash
 uv sync                       # install dependencies (creates .venv)

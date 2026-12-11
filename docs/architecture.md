@@ -48,7 +48,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | Policy | `policy`, `premium_schedule`, lịch sử trạng thái, hạn mức bồi thường | REST (qua Gateway), Kafka `payment.*` | Kafka `premium-due`, `claim.approved` |
 | Payment | `payment`, `idempotency_key`, outbox/inbox, ngân hàng giả lập | REST `POST /payments` (Idempotency-Key), Kafka `premium-due`, `claim.approved` | Kafka `payment.*`, REST gọi AI |
-| AI | `policy_chunks` (vector), `claim_assessments` | REST `/v1/ocr`, `/v1/claims`, Kafka `payment.succeeded` | Vision LLM, Chat LLM |
+| AI | `ocr_job` (job OCR bất đồng bộ + cột kiểm toán model/prompt), `policy_chunks` (vector), `claim_assessments` | REST `/v1/ocr`, `/v1/claims`, Kafka `payment.succeeded` | Vision LLM, Chat LLM |
 
 Hai service Java **không đọc DB của nhau** và không có foreign key chéo. Tham chiếu chéo chỉ là UUID logic, nhất quán cuối cùng qua sự kiện.
 
