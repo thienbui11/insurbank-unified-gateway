@@ -285,6 +285,23 @@ async def test_unavailable_releases_with_backoff_30s_then_120s() -> None:
         assert repo.failed == [] and repo.completed == []
 
 
+async def test_unavailable_logs_warning_with_reason_and_attempt_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    job = _job(2)
+    repo = _Repo(job)
+    error = ExtractorUnavailable(UnavailableReason.CONNECTION, "secret-detail ConnectError host=ollama")
+    with caplog.at_level(logging.WARNING):
+        await _use_case(repo, _Extractor(error)).run_once()
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert str(job.id) in warnings[0]
+    assert "CONNECTION" in warnings[0]
+    assert "lần nhận 2" in warnings[0]
+    assert "secret-detail" not in warnings[0]
+
+
 async def test_lost_lease_result_is_discarded_and_logged(caplog: pytest.LogCaptureFixture) -> None:
     job = _job()
     repo = _Repo(job, written=False)
@@ -305,7 +322,7 @@ async def test_lost_lease_on_fail_and_release_also_logged(caplog: pytest.LogCapt
         caplog.clear()
         with caplog.at_level(logging.WARNING):
             assert await _use_case(repo, _Extractor(error)).run_once() is True
-        assert sum(r.levelno == logging.WARNING for r in caplog.records) == 1
+        assert sum("mất hạn giữ" in r.getMessage() for r in caplog.records) == 1
 
 
 async def test_unexpected_error_is_logged_and_job_released(caplog: pytest.LogCaptureFixture) -> None:

@@ -88,7 +88,14 @@ class ProcessOcrJob:
             )
             self._note_lost(written, job)
             return
-        except ExtractorUnavailable:
+        except ExtractorUnavailable as unavailable:
+            # Chỉ log mã lý do và lần nhận: `detail` có thể chứa thông điệp của thư viện HTTP.
+            logger.warning(
+                "Job %s: không extractor nào khả dụng (reason=%s, lần nhận %d)",
+                job.id,
+                unavailable.reason.value,
+                job.attempts,
+            )
             # Index theo số lần đã nhận; lần cuối (attempts == MAX) repository tự chuyển FAILED.
             retry_after = self._backoff[min(job.attempts - 1, len(self._backoff) - 1)]
             self._note_lost(await self._repo.release(job, retry_after), job)
