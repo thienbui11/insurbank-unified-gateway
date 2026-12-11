@@ -338,6 +338,38 @@ async def test_unexpected_error_is_logged_and_job_released(caplog: pytest.LogCap
     assert all(r.exc_info is None for r in caplog.records)
 
 
+async def test_unexpected_error_on_last_attempt_fails_as_processing_error() -> None:
+    repo = _Repo(_job(3))
+    assert await _use_case(repo, _Extractor(RuntimeError("bug"))).run_once() is True
+    assert repo.failed == [("PROCESSING_ERROR", None)]
+    assert repo.failed_audit == [None]
+    assert repo.released == []
+
+
+async def test_unavailable_on_last_attempt_still_goes_through_release() -> None:
+    repo = _Repo(_job(3))
+    err = ExtractorUnavailable(UnavailableReason.TIMEOUT, "t")
+    await _use_case(repo, _Extractor(err)).run_once()
+    # repository tự chuyển FAILED / EXTRACTORS_UNAVAILABLE ở lần nhận cuối
+    assert repo.released == [timedelta(seconds=120)]
+    assert repo.failed == []
+
+
+async def test_unexpected_error_on_last_attempt_and_fail_error_does_not_raise() -> None:
+    class _BrokenRepo(_Repo):
+        async def fail(
+            self,
+            job: ClaimedJob,
+            reason: str,
+            raw_output: str | None = None,
+            extractor: ExtractorAudit | None = None,
+        ) -> bool:
+            raise ConnectionError("db down")
+
+    repo = _BrokenRepo(_job(3))
+    assert await _use_case(repo, _Extractor(RuntimeError("boom"))).run_once() is True
+
+
 async def test_unexpected_error_and_release_failure_does_not_raise() -> None:
     class _BrokenRepo(_Repo):
         async def release(self, job: ClaimedJob, retry_after: timedelta) -> bool:

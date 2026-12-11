@@ -2,8 +2,12 @@
 
 Một lần `run_once` xử lý tối đa một job và **không bao giờ ném lỗi** ra vòng worker: lỗi không
 lường trước chỉ được ghi log (loại lỗi + id job, không ghi nội dung ảnh/hóa đơn) rồi trả job về
-hàng đợi. Mọi lệnh ghi kết quả đều có điều kiện theo `lease_token`; trả `False` nghĩa là worker
-khác đã nhận lại job, kết quả của ta bị bỏ và chỉ ghi một dòng WARNING.
+hàng đợi như khi model không trả lời (lỗi tạm thời như DB chập chờn có cơ hội qua khỏi); ở lần nhận
+cuối thì job FAILED / `PROCESSING_ERROR`, không lẫn với `EXTRACTORS_UNAVAILABLE`. Bug tất định sẽ
+thất bại cả 3 lần, cái giá chấp nhận được để không đánh rơi job vì lỗi thoáng qua.
+
+Mọi lệnh ghi kết quả đều có điều kiện theo `lease_token`; trả `False` nghĩa là worker khác đã nhận
+lại job, kết quả của ta bị bỏ và chỉ ghi một dòng WARNING.
 
 `result` là cây JSON thuần (dict/list/str/int/bool/None) vì repository chỉ serialize nông.
 Tiền trong `result` là chuỗi thập phân (thiết kế 5.8) để client không mất chính xác khi parse số.
@@ -19,9 +23,11 @@ from insurbank_ai.application.ocr.codec import invoice_to_dict
 from insurbank_ai.application.ocr.confidence_table import ConfidenceTable, field_confidence
 from insurbank_ai.application.ports.einvoice import EInvoiceVerificationPort
 from insurbank_ai.application.ports.ocr_jobs import (
+    MAX_ATTEMPTS,
     ClaimedJob,
     CompletedJob,
     ExtractorAudit,
+    FailureReason,
     OcrJobRepository,
 )
 from insurbank_ai.application.ports.vision import (
@@ -74,7 +80,7 @@ class ProcessOcrJob:
             await self._process(job)
         except Exception as exc:  # vòng worker không được chết vì một job lỗi
             logger.error("Lỗi không lường trước khi xử lý job %s (%s)", job.id, type(exc).__name__)
-            await self._release_safely(job)
+            await self._release_after_error(job)
         return True
 
     async def _process(self, job: ClaimedJob) -> None:
@@ -142,11 +148,17 @@ class ProcessOcrJob:
             fallback_reason=extracted.fallback_reason,
         )
 
-    async def _release_safely(self, job: ClaimedJob) -> None:
-        retry_after = self._backoff[min(job.attempts - 1, len(self._backoff) - 1)]
+    async def _release_after_error(self, job: ClaimedJob) -> None:
+        """Thử lại sau backoff; lần nhận cuối thì FAILED / `PROCESSING_ERROR` (không qua `release`,
+        vì `release` ghi `EXTRACTORS_UNAVAILABLE`)."""
         try:
-            self._note_lost(await self._repo.release(job, retry_after), job)
-        except Exception as exc:  # DB hỏng: job sẽ được nhận lại khi hết hạn giữ
+            if job.attempts >= MAX_ATTEMPTS:
+                written = await self._repo.fail(job, FailureReason.PROCESSING_ERROR.value)
+            else:
+                retry_after = self._backoff[min(job.attempts - 1, len(self._backoff) - 1)]
+                written = await self._repo.release(job, retry_after)
+            self._note_lost(written, job)
+        except Exception as exc:  # DB hỏng: job được nhận lại (hoặc expire_exhausted) khi hết hạn giữ
             logger.error("Không trả được job %s về hàng đợi (%s)", job.id, type(exc).__name__)
 
     @staticmethod

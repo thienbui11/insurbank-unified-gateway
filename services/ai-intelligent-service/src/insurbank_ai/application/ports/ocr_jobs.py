@@ -27,10 +27,18 @@ class JobStatus(StrEnum):
 
 
 class FailureReason(StrEnum):
-    """Mã lỗi do repository tự ghi; bên gọi `fail` có thể truyền mã khác (VD `EXTRACTION_UNPARSEABLE`)."""
+    """Mã lỗi kết thúc job; bên gọi `fail` có thể truyền mã khác (VD `EXTRACTION_UNPARSEABLE`).
+
+    Cột `failure_reason` là văn bản tự do (không có CHECK), nên thêm mã không cần migration.
+    """
 
     EXTRACTORS_UNAVAILABLE = "EXTRACTORS_UNAVAILABLE"
+    """Mọi model không trả lời ở cả MAX_ATTEMPTS lần nhận (repository tự ghi trong `release`)."""
     ATTEMPTS_EXHAUSTED = "ATTEMPTS_EXHAUSTED"
+    """Hết hạn giữ ở lần nhận cuối (worker chết giữa chừng)."""
+    PROCESSING_ERROR = "PROCESSING_ERROR"
+    """Lỗi không lường trước (bug, DB lỗi...) ở lần nhận cuối: tách khỏi EXTRACTORS_UNAVAILABLE để
+    kiểm toán không đổ lỗi cho model."""
 
 
 @dataclass(frozen=True)

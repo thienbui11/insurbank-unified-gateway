@@ -411,8 +411,10 @@ components:
           description: |
             Có khi `FAILED`. `EXTRACTION_UNPARSEABLE`: model trả lời nhưng không đọc được (hoặc số tiền ngoài
             `DecimalAmount`), không thử lại; `EXTRACTORS_UNAVAILABLE`: mọi model không trả lời sau 3 lần nhận
-            (chờ 30 s rồi 2 phút); `ATTEMPTS_EXHAUSTED`: hết hạn giữ ở lần nhận thứ 3. Cả ba đều chuyển duyệt tay.
-          examples: [EXTRACTION_UNPARSEABLE, EXTRACTORS_UNAVAILABLE, ATTEMPTS_EXHAUSTED]
+            (chờ 30 s rồi 2 phút); `ATTEMPTS_EXHAUSTED`: hết hạn giữ ở lần nhận thứ 3; `PROCESSING_ERROR`: lỗi
+            nội bộ của service (không phải của model) ở lần nhận thứ 3, các lần trước được thử lại như khi model
+            không trả lời. Cả bốn đều chuyển duyệt tay.
+          examples: [EXTRACTION_UNPARSEABLE, EXTRACTORS_UNAVAILABLE, ATTEMPTS_EXHAUSTED, PROCESSING_ERROR]
         purgedAt:
           type: [string, 'null']
           format: date-time
