@@ -14,7 +14,11 @@ from insurbank_ai.application.ports.vision import (
 )
 from insurbank_ai.domain.invoice.extraction import InvoiceType
 from insurbank_ai.infrastructure.llm.invoice_schema import response_json_schema
-from insurbank_ai.infrastructure.llm.ollama_vision import OllamaModelRejected, OllamaVisionExtractor
+from insurbank_ai.infrastructure.llm.ollama_vision import (
+    READINESS_RECHECK_SECONDS,
+    OllamaModelRejected,
+    OllamaVisionExtractor,
+)
 from insurbank_ai.infrastructure.llm.prompts import Prompt
 
 MODEL = "qwen3-vl:4b-instruct"
@@ -47,11 +51,50 @@ def _chat_ok(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"message": {"content": INVOICE_JSON}, "done_reason": "stop"})
 
 
-def _extractor(handler: Handler, digest: str | None = None) -> OllamaVisionExtractor:
+class _FakeMonotonic:
+    """Đồng hồ đơn điệu điều khiển tay: test không ngủ."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _extractor(
+    handler: Handler, digest: str | None = None, monotonic: _FakeMonotonic | None = None
+) -> OllamaVisionExtractor:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://ollama.test")
     return OllamaVisionExtractor(
-        client, model=MODEL, digest=digest, prompt=PROMPT, timeout=5.0, num_predict=2048
+        client,
+        model=MODEL,
+        digest=digest,
+        prompt=PROMPT,
+        timeout=5.0,
+        num_predict=2048,
+        monotonic=monotonic or _FakeMonotonic(),
     )
+
+
+class _SwitchableOllama:
+    """Ollama giả có thể "bật" (đang tắt → từ chối kết nối) và "kéo model" về sau; đếm lần gọi /api/show."""
+
+    def __init__(self, *, up: bool, pulled: bool, capabilities: list[str] | None = None) -> None:
+        self.up = up
+        self.pulled = pulled
+        self.capabilities = capabilities
+        self.show_calls = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if not self.up:
+            raise httpx.ConnectError("down")
+        if request.url.path == "/api/show":
+            self.show_calls += 1
+            if not self.pulled:
+                return httpx.Response(404, json={"error": "model not found"})
+        if request.url.path == "/api/tags" and not self.pulled:
+            return httpx.Response(200, json={"models": []})
+        return _router(capabilities=self.capabilities, chat=_chat_ok)(request)
 
 
 async def test_check_ready_rejects_thinking_model() -> None:
@@ -193,3 +236,84 @@ async def test_result_records_model_digest_and_prompt_version() -> None:
     assert result.prompt_version == "v1"
     assert result.raw_output == INVOICE_JSON
     assert result.fallback_reason is None
+
+
+async def test_extract_rechecks_readiness_after_interval_when_ollama_was_down_at_startup() -> None:
+    ollama = _SwitchableOllama(up=False, pulled=True)
+    clock = _FakeMonotonic()
+    extractor = _extractor(ollama, monotonic=clock)
+    await extractor.check_ready()
+    assert extractor.ready is False
+
+    ollama.up = True
+    clock.now += READINESS_RECHECK_SECONDS
+    result = await extractor.extract(b"img", InvoiceType.HOSPITAL)
+
+    assert extractor.ready is True
+    assert result.model_digest == DIGEST
+
+
+async def test_extract_does_not_recheck_within_interval() -> None:
+    ollama = _SwitchableOllama(up=True, pulled=False)
+    clock = _FakeMonotonic()
+    extractor = _extractor(ollama, monotonic=clock)
+    await extractor.check_ready()
+    ollama.pulled = True  # đã kéo model, nhưng chưa tới lượt kiểm lại
+
+    clock.now += READINESS_RECHECK_SECONDS - 1
+    with pytest.raises(ExtractorUnavailable) as caught:
+        await extractor.extract(b"img", InvoiceType.HOSPITAL)
+
+    assert caught.value.reason is UnavailableReason.NOT_CONFIGURED
+    assert ollama.show_calls == 1
+
+
+async def test_extract_succeeds_after_model_is_pulled_later() -> None:
+    ollama = _SwitchableOllama(up=True, pulled=False)
+    clock = _FakeMonotonic()
+    extractor = _extractor(ollama, digest=DIGEST, monotonic=clock)
+    await extractor.check_ready()
+    assert extractor.ready is False
+
+    clock.now += READINESS_RECHECK_SECONDS
+    with pytest.raises(ExtractorUnavailable):  # vẫn chưa kéo: kiểm lại rồi vẫn NOT_CONFIGURED
+        await extractor.extract(b"img", InvoiceType.HOSPITAL)
+    assert ollama.show_calls == 2
+
+    ollama.pulled = True
+    clock.now += READINESS_RECHECK_SECONDS
+    result = await extractor.extract(b"img", InvoiceType.HOSPITAL)
+
+    assert ollama.show_calls == 3
+    assert result.model_digest == DIGEST
+
+
+async def test_lazy_recheck_still_rejects_thinking_model() -> None:
+    ollama = _SwitchableOllama(up=False, pulled=True, capabilities=["completion", "vision", "thinking"])
+    clock = _FakeMonotonic()
+    extractor = _extractor(ollama, monotonic=clock)
+    await extractor.check_ready()
+
+    ollama.up = True
+    clock.now += READINESS_RECHECK_SECONDS
+    with pytest.raises(OllamaModelRejected):
+        await extractor.extract(b"img", InvoiceType.HOSPITAL)
+    assert extractor.ready is False
+
+
+async def test_check_ready_resets_digest_when_model_no_longer_listed() -> None:
+    listed = True
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags" and not listed:
+            return httpx.Response(200, json={"models": []})
+        return _router(chat=_chat_ok)(request)
+
+    extractor = _extractor(handle)
+    await extractor.check_ready()
+    listed = False
+    await extractor.check_ready()
+
+    result = await extractor.extract(b"img", InvoiceType.HOSPITAL)
+
+    assert result.model_digest is None
