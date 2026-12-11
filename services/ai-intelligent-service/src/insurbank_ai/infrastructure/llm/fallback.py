@@ -1,0 +1,55 @@
+"""Chuỗi dự phòng Gemini -> Ollama (thiết kế OCR, mục 5.2 và 5.3).
+
+- Chỉ chuyển sang extractor local khi extractor chính **không khả dụng** (`ExtractorUnavailable`).
+  Không bao giờ chuyển vì chất lượng: `ExtractionUnparseable` được ném lại nguyên vẹn, vì đổi model
+  để "thử lại cho đến khi ra kết quả ưng ý" làm mất khả năng kiểm toán.
+- Ảnh không có nhãn `SYNTHETIC` (ADR-0009) chỉ đi Ollama, kể cả khi Ollama lỗi: không bao giờ lên Gemini.
+"""
+
+import logging
+from dataclasses import replace
+from typing import Final
+
+from insurbank_ai.application.ocr.data_class import DataClass, read_data_class
+from insurbank_ai.application.ports.vision import (
+    ExtractionResult,
+    ExtractorUnavailable,
+    UnavailableReason,
+    VisionExtractorPort,
+)
+from insurbank_ai.domain.invoice.extraction import InvoiceType
+
+logger = logging.getLogger(__name__)
+
+NOT_SYNTHETIC: Final = "NOT_SYNTHETIC"
+
+_FALLBACK_REASONS: Final[dict[UnavailableReason, str]] = {
+    UnavailableReason.RATE_LIMITED: "GEMINI_RATE_LIMITED",
+    UnavailableReason.SERVER_ERROR: "GEMINI_UNAVAILABLE",
+    UnavailableReason.TIMEOUT: "GEMINI_UNAVAILABLE",
+    UnavailableReason.CONNECTION: "GEMINI_UNAVAILABLE",
+    UnavailableReason.NOT_CONFIGURED: "GEMINI_UNAVAILABLE",
+    UnavailableReason.AUTH: "GEMINI_AUTH",
+    UnavailableReason.BLOCKED: "GEMINI_BLOCKED",
+}
+
+
+class FallbackVisionExtractor:
+    def __init__(self, primary: VisionExtractorPort | None, local: VisionExtractorPort) -> None:
+        self._primary = primary
+        self._local = local
+
+    async def extract(self, image: bytes, invoice_type: InvoiceType) -> ExtractionResult:
+        if self._primary is None:
+            return await self._local.extract(image, invoice_type)
+        if read_data_class(image) is not DataClass.SYNTHETIC:
+            result = await self._local.extract(image, invoice_type)
+            logger.warning("Vision fallback: reason=%s", NOT_SYNTHETIC)
+            return replace(result, fallback_reason=NOT_SYNTHETIC)
+        try:
+            return await self._primary.extract(image, invoice_type)
+        except ExtractorUnavailable as unavailable:
+            reason = _FALLBACK_REASONS[unavailable.reason]
+        result = await self._local.extract(image, invoice_type)
+        logger.warning("Vision fallback: reason=%s", reason)
+        return replace(result, fallback_reason=reason)
