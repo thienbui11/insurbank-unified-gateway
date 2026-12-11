@@ -12,12 +12,13 @@ import argparse
 import asyncio
 import sys
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
 
 from evals._console import use_utf8_console
+from evals.ocr.calibrate import calibrate, load_stored_extractions, write_calibration
 from evals.ocr.dataset import EvalDataset, answers, load_dataset
 from evals.ocr.report import build_report, write_report
 from evals.ocr.runner import RunResult, run
@@ -68,6 +69,25 @@ async def _run_real(
         return await run(dataset, ollama, name, verifier=verifier)
 
 
+def _calibrate(args: argparse.Namespace) -> int:
+    try:
+        result = calibrate(
+            load_dataset(args.dataset),
+            load_stored_extractions(args.run / "extractions.jsonl"),
+            built_on=args.built_on or datetime.now(UTC).date(),  # đồng hồ chỉ ở biên CLI
+            model=args.model,
+            model_digest=args.model_digest,
+            prompt_version=args.prompt_version,
+        )
+    except ValueError as exc:
+        raise SystemExit(f"calibrate thất bại: {exc}") from exc
+    if result.held_out_points == 0:
+        raise SystemExit("calibrate thất bại: nửa giữ lại không có điểm nào, ECE không có nghĩa")
+    table_path, report_path = write_calibration(args.out, result)
+    sys.stdout.write(f"ECE {result.table.ece:.4f}, bảng: {table_path}, báo cáo: {report_path}\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     use_utf8_console()
     parser = argparse.ArgumentParser(prog="python -m evals.ocr", description="Chấm điểm OCR hóa đơn")
@@ -83,8 +103,20 @@ def main(argv: list[str] | None = None) -> int:
     run_cmd.add_argument("--limit", type=int, default=None, help="Chỉ chạy N tài liệu đầu (kiểm tra khói)")
     run_cmd.add_argument("--seed", type=int, default=0, help="Seed lỗi đọc của extractor giả")
     run_cmd.add_argument("--out", type=Path, default=None)
+    cal_cmd = commands.add_parser("calibrate", help="Dựng bảng độ tin cậy từ một lần chạy đã lưu")
+    cal_cmd.add_argument("--dataset", type=Path, required=True, help="Bộ dữ liệu (calibration) đã build")
+    cal_cmd.add_argument("--run", type=Path, required=True, help="Thư mục báo cáo có extractions.jsonl")
+    cal_cmd.add_argument("--out", type=Path, required=True, help="File bảng JSON; báo cáo ghi cạnh nó")
+    cal_cmd.add_argument(
+        "--built-on", type=date.fromisoformat, default=None, help="YYYY-MM-DD, mặc định hôm nay"
+    )
+    cal_cmd.add_argument("--model", default=None, help="Chỉ khi artifact không ghi model")
+    cal_cmd.add_argument("--model-digest", default=None, help="Chỉ khi artifact không ghi digest")
+    cal_cmd.add_argument("--prompt-version", default=None, help="Chỉ khi artifact không ghi prompt")
     args = parser.parse_args(argv)
 
+    if args.command == "calibrate":
+        return _calibrate(args)
     dataset = load_dataset(args.dataset)
     if args.limit is not None:
         dataset = replace(dataset, documents=dataset.documents[: args.limit])

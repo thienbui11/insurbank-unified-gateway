@@ -61,6 +61,25 @@ All metrics are split by image quality profile (`CLEAN`, `PHONE`, `POOR`) and re
 
 An extractor error on one document marks that document as wrong on every field and is listed in the report; the run continues.
 
+## Confidence calibration (`calibrate`)
+
+Builds the measured per-field confidence table that the service looks up at runtime (`ConfidenceTable`, keyed by field and check situation). It never calls a model: it reads a stored run.
+
+```bash
+# 1. Run a real model on the 300-invoice calibration set (writes extractions.jsonl)
+uv run python -m evals.ocr run --dataset <calibration dir> --extractor ollama
+# 2. Build the table from that run
+uv run python -m evals.ocr calibrate --dataset <calibration dir> \
+    --run <calibration dir>/reports/ollama --out <table>.json
+```
+
+- Model, digest and prompt version come from `extractions.jsonl`. If the run lacks the model or prompt version the command fails; pass `--model`, `--prompt-version` (and `--model-digest`) explicitly, nothing is guessed. A `null` digest is legitimate for Gemini. `--built-on YYYY-MM-DD` defaults to today.
+- For each document the situation of every critical field is recomputed (`validate_detailed` plus the e-invoice registry next to the manifest); whether the field is correct comes from the scorer's `field_checks`.
+- Documents are split by the trailing number of `doc_id`: **even builds the table, odd is held out**. A cell is `(field, situation) -> hits / n`; confidence is `(hits + 1) / (n + 2)`, and cells with fewer than 20 samples fall back to the field total (pooled over all situations of the build half).
+- **ECE** (expected calibration error) is measured on the held-out half: for every (document, field) point, the table's confidence is compared with whether the field was right, in 10 equal-width bins over [0, 1], weighted by bin size. 0 is perfect; with no held-out points it is reported as 0 and the command refuses to write.
+- Documents where the extractor failed (no extraction) are excluded from both halves and counted in the report.
+- Outputs: the table JSON, and `<table>.report.md` with the ECE, the per-bin reliability table and the synthetic-data warning. The table is only valid for the exact model, digest and prompt it was built from, and carries the synthetic-data caveat above.
+
 ## Week 5 targets
 
 Checked on every push by `tests/unit/ocr_eval/test_week5_targets.py` (no browser, about 3 seconds):
