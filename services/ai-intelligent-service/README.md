@@ -49,7 +49,7 @@ design: [ADR-0016](../../docs/adr/0016-vision-ocr-fallback-and-async.md). The
 | --- | --- |
 | `POST /v1/ocr/invoices` (multipart `image` PNG/JPEG ≤ 5 MB, `invoiceType`) | `202 {jobId, status}`, `Location: /v1/ocr/jobs/{jobId}`, `Retry-After: 5`; the same image from the same owner returns the existing job |
 | `GET /v1/ocr/jobs/{jobId}` | `200 {status, result, extractor, ...}`; another owner's job is `404` (no existence leak) |
-| Errors | RFC 9457 `application/problem+json`: `413`, `415`, `422`, `401`, `404` |
+| Errors | RFC 9457 `application/problem+json`: `400` (malformed multipart), `401`, `404`, `411` (no `Content-Length`), `413`, `415`, `422` |
 
 - **Auth:** JWT bearer verified against the issuer's JWKS (`JWT_ISSUER_URI`, signature + `iss` + `exp`).
   The job owner is the (`azp`, `sub`) pair, never a client-supplied header.
@@ -68,7 +68,9 @@ make infra-up                        # from the repo root: PostgreSQL ai_db on p
 ollama pull qwen3-vl:4b-instruct     # or qwen3-vl:8b-instruct with a GPU
 cd services/ai-intelligent-service
 uv run alembic upgrade head          # creates ocr_job
+uv run --group datagen python -m evals.datagen build --set golden   # 12 synthetic invoice PNGs + e-invoice registry
 VISION_PROVIDER=ollama OLLAMA_VISION_MODEL=qwen3-vl:4b-instruct OLLAMA_TIMEOUT_SECONDS=900 \
+  EINVOICE_REGISTRY_PATH=../../mock-data/claims/generated/gen1-seed20261115/golden/einvoice_registry.json \
   uv run uvicorn insurbank_ai.main:app --port 8083
 ```
 
@@ -77,9 +79,15 @@ Windows PowerShell:
 ```powershell
 cd services\ai-intelligent-service
 uv run alembic upgrade head
+uv run --group datagen python -m evals.datagen build --set golden
 $env:VISION_PROVIDER = "ollama"; $env:OLLAMA_VISION_MODEL = "qwen3-vl:4b-instruct"; $env:OLLAMA_TIMEOUT_SECONDS = "900"
+$env:EINVOICE_REGISTRY_PATH = "..\..\mock-data\claims\generated\gen1-seed20261115\golden\einvoice_registry.json"
 uv run uvicorn insurbank_ai.main:app --port 8083
 ```
+
+The build needs Chromium once (`uv run --group datagen playwright install chromium`, see
+[evals/README.md](evals/README.md)). Without `EINVOICE_REGISTRY_PATH` there is no registry: every lookup is
+`UNAVAILABLE`, so every job comes back with `review_required: true`.
 
 `VISION_PROVIDER=gemini` adds Gemini in front of Ollama (needs `GEMINI_API_KEY`); `fake` is for tests only.
 Requests need a token from the issuer in `JWT_ISSUER_URI` (default `http://localhost:9000/realms/insurbank`).
