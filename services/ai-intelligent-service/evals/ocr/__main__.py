@@ -110,9 +110,19 @@ def main(argv: list[str] | None = None) -> int:
     cal_cmd.add_argument(
         "--built-on", type=date.fromisoformat, default=None, help="YYYY-MM-DD, mặc định hôm nay"
     )
-    cal_cmd.add_argument("--model", default=None, help="Chỉ khi artifact không ghi model")
-    cal_cmd.add_argument("--model-digest", default=None, help="Chỉ khi artifact không ghi digest")
-    cal_cmd.add_argument("--prompt-version", default=None, help="Chỉ khi artifact không ghi prompt")
+    cal_cmd.add_argument(
+        "--model", default=None, help="Dự phòng khi lần chạy không ghi model (khác giá trị đã ghi thì lỗi)"
+    )
+    cal_cmd.add_argument(
+        "--model-digest",
+        default=None,
+        help="Dự phòng khi lần chạy không ghi khóa digest (khác giá trị đã ghi thì lỗi)",
+    )
+    cal_cmd.add_argument(
+        "--prompt-version",
+        default=None,
+        help="Dự phòng khi lần chạy không ghi prompt (khác giá trị đã ghi thì lỗi)",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "calibrate":

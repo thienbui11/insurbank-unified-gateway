@@ -46,6 +46,8 @@ class StoredExtraction:
     model: str | None
     model_digest: str | None
     prompt_version: str | None
+    digest_recorded: bool = True
+    """False khi dòng không có khóa `model_digest` (khác với giá trị `null` hợp lệ của Gemini)."""
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,7 @@ def load_stored_extractions(path: Path) -> tuple[StoredExtraction, ...]:
                 model=row.get("model"),
                 model_digest=row.get("model_digest"),
                 prompt_version=row.get("prompt_version"),
+                digest_recorded="model_digest" in row,
             )
         )
     return tuple(rows)
@@ -144,6 +147,20 @@ def _unique(rows: Sequence[StoredExtraction], attribute: str) -> str | None:
     return next(iter(values), None)
 
 
+def _resolve(name: str, flag: str | None, stored: str | None, recorded: bool = False) -> str | None:
+    """Giá trị đã ghi trong lần chạy luôn thắng; cờ chỉ là phương án dự phòng khi lần chạy không ghi.
+
+    Cờ khác giá trị đã ghi thì lỗi: bảng gắn nhãn sai model sẽ bị runtime khớp với model nó chưa từng đo.
+    """
+    if flag is None:
+        return stored
+    if stored is None and not recorded:
+        return flag
+    if flag != stored:
+        raise ValueError(f"cờ {name}={flag!r} khác giá trị lần chạy đã ghi ({stored!r}); không ghi đè")
+    return stored
+
+
 def _table_id(model: str, prompt_version: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", f"{model}-{prompt_version}").strip("-")
 
@@ -186,9 +203,11 @@ def calibrate(
     unknown = sorted({r.doc_id for r in extractions} - by_id.keys())
     if unknown:
         raise ValueError(f"extractions có tài liệu ngoài bộ dữ liệu: {unknown[:5]}")
-    model = model or _unique(extractions, "model")
-    prompt_version = prompt_version or _unique(extractions, "prompt_version")
-    model_digest = model_digest or _unique(extractions, "model_digest")
+    model = _resolve("model", model, _unique(extractions, "model"))
+    prompt_version = _resolve("prompt_version", prompt_version, _unique(extractions, "prompt_version"))
+    if any(r.digest_recorded for r in extractions):
+        # Digest `None` đã ghi là giá trị thật (Gemini): cờ không được ghi đè, chỉ được trùng.
+        model_digest = _resolve("model_digest", model_digest, _unique(extractions, "model_digest"), True)
     if model is None or prompt_version is None:
         raise ValueError(
             "lần chạy không ghi model hoặc prompt_version: truyền --model và --prompt-version, không đoán"

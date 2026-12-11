@@ -73,7 +73,7 @@ uv run python -m evals.ocr calibrate --dataset <calibration dir> \
     --run <calibration dir>/reports/ollama --out <table>.json
 ```
 
-- Model, digest and prompt version come from `extractions.jsonl`. If the run lacks the model or prompt version the command fails; pass `--model`, `--prompt-version` (and `--model-digest`) explicitly, nothing is guessed. A `null` digest is legitimate for Gemini. `--built-on YYYY-MM-DD` defaults to today.
+- Model, digest and prompt version come from `extractions.jsonl`. The recorded value always wins. If the run lacks the model or prompt version the command fails unless you pass `--model` / `--prompt-version`; a flag that differs from a recorded value is an error (equal is accepted). `--model-digest` is accepted only when no row has a `model_digest` key at all; nothing is guessed. A `null` digest is legitimate for Gemini. `--built-on YYYY-MM-DD` defaults to today.
 - For each document the situation of every critical field is recomputed (`validate_detailed` plus the e-invoice registry next to the manifest); whether the field is correct comes from the scorer's `field_checks`.
 - Documents are split by the trailing number of `doc_id`: **even builds the table, odd is held out**. A cell is `(field, situation) -> hits / n`; confidence is `(hits + 1) / (n + 2)`, and cells with fewer than 20 samples fall back to the field total (pooled over all situations of the build half).
 - **ECE** (expected calibration error) is measured on the held-out half: for every (document, field) point, the table's confidence is compared with whether the field was right, in 10 equal-width bins over [0, 1], weighted by bin size. 0 is perfect; with no held-out points it is reported as 0 and the command refuses to write.
