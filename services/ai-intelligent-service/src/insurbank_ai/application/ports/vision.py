@@ -1,7 +1,12 @@
-"""Port đọc hóa đơn bằng Vision model (thiết kế OCR, mục 5.6; ADR-0009).
+"""Port đọc hóa đơn bằng Vision model (thiết kế OCR, mục 5.2-5.3 và 5.6; ADR-0009, ADR-0016).
 
-Adapter thật (Gemini Flash, Ollama Qwen2.5-VL) viết ở tuần 6; tuần 5 chỉ có extractor giả. Kết quả
-chưa có độ tin cậy theo trường: ý nghĩa `field_confidence` là quyết định còn mở của Thien.
+Hiện thực: Gemini (chính, chỉ ảnh mang nhãn `SYNTHETIC`), Ollama Qwen3-VL chạy local (dự phòng) đi qua
+`FallbackVisionExtractor`, và extractor giả cho test/eval. Port chỉ trả **chữ đọc được trên ảnh** kèm
+dấu vết kiểm toán (extractor, model, digest, prompt, lý do dự phòng, nguyên văn đầu ra); model không tự
+chấm độ tin cậy. `field_confidence` do application tính sau, từ bảng tỷ lệ đúng đã đo (thiết kế 5.6).
+
+Hai loại lỗi tách bạch: `ExtractorUnavailable` (model không trả lời: được dự phòng và thử lại) và
+`ExtractionUnparseable` (model trả lời nhưng không đọc được: không dự phòng, không thử lại).
 """
 
 from dataclasses import dataclass
