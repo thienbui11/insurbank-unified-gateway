@@ -254,3 +254,35 @@ def test_inline_schema_refs_removes_defs_and_refs() -> None:
     assert "$ref" not in json.dumps(inlined)
     items = inlined["properties"]["line_items"]["anyOf"][0]["items"]
     assert "description" in items["properties"]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_auth_errors_are_logged_without_key(status: int, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.ERROR), pytest.raises(ExtractorUnavailable):
+        await _extractor(_respond(status)).extract(SYNTHETIC, InvoiceType.HOSPITAL)
+
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
+    assert API_KEY not in caplog.text
+
+
+async def test_http_404_is_not_configured_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.ERROR), pytest.raises(ExtractorUnavailable) as caught:
+        await _extractor(_respond(404)).extract(SYNTHETIC, InvoiceType.HOSPITAL)
+
+    assert caught.value.reason is UnavailableReason.NOT_CONFIGURED
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"candidates": [{"finishReason": "OTHER"}]},
+        {"candidates": [{"finishReason": "FINISH_REASON_UNSPECIFIED"}]},
+        {"candidates": [{"content": {"parts": [{"text": ""}]}, "finishReason": "STOP"}]},
+    ],
+)
+async def test_empty_candidate_content_is_unavailable(body: dict[str, Any]) -> None:
+    with pytest.raises(ExtractorUnavailable) as caught:
+        await _extractor(_respond(200, body)).extract(SYNTHETIC, InvoiceType.HOSPITAL)
+
+    assert caught.value.reason is UnavailableReason.BLOCKED

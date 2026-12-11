@@ -5,6 +5,9 @@ Tài liệu đã đối chiếu:
 - https://ai.google.dev/gemini-api/docs/generate-content/thinking (`thinkingConfig.thinkingBudget`)
 - https://ai.google.dev/gemini-api/docs/generate-content/safety-settings (`promptFeedback`, `finishReason`)
 
+HTTP 404 (sai `GEMINI_MODEL`) là lỗi cấu hình như 401/403: `NOT_CONFIGURED` + log ERROR để chuỗi
+chuyển sang Ollama; 4xx khác (400...) là lỗi lập trình: `ExtractionUnparseable`.
+
 Hai quyết định đáng nhớ:
 - **Cổng giả lập lớp 2**: adapter tự đọc nhãn `data_class` trên đúng các byte sắp gửi; ảnh không phải
   `SYNTHETIC` thì ném `NotSyntheticImageError` trước khi chạm mạng (lớp 1 nằm ở composition root).
@@ -161,7 +164,11 @@ class GeminiVisionExtractor:
         if status == httpx.codes.TOO_MANY_REQUESTS:
             raise ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "HTTP 429")
         if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
+            _logger.error("Gemini từ chối xác thực (HTTP %s): kiểm tra GEMINI_API_KEY", status)
             raise ExtractorUnavailable(UnavailableReason.AUTH, f"HTTP {status}")
+        if status == httpx.codes.NOT_FOUND:
+            _logger.error("Gemini trả HTTP 404: kiểm tra GEMINI_MODEL")
+            raise ExtractorUnavailable(UnavailableReason.NOT_CONFIGURED, "HTTP 404")
         if status >= 500:
             raise ExtractorUnavailable(UnavailableReason.SERVER_ERROR, f"HTTP {status}")
         if status != httpx.codes.OK:
@@ -194,4 +201,8 @@ class GeminiVisionExtractor:
         text = "".join(str(part.get("text", "")) for part in parts if not part.get("thought"))
         if finish_reason == "MAX_TOKENS":
             raise ExtractionUnparseable("Đầu ra bị cắt do chạm giới hạn token", text)
+        if not text.strip():
+            raise ExtractorUnavailable(
+                UnavailableReason.BLOCKED, f"Gemini không trả nội dung (finishReason={finish_reason})"
+            )
         return text
