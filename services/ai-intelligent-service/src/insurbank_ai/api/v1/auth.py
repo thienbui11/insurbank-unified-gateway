@@ -41,7 +41,17 @@ class AuthenticationFailed(Exception):  # noqa: N818 - lỗi nội bộ, đổi 
 
 
 class JwksKeySource:
-    """Tải và cache JWKS của issuer qua OIDC discovery."""
+    """Tải và cache JWKS của issuer qua OIDC discovery.
+
+    - Mọi lần tải nằm trong một `asyncio.Lock`. Request thấy cache cũ hoặc `kid` lạ luôn vào khóa rồi
+      kiểm lại: nếu request khác vừa tải xong thì dùng luôn kết quả đó, IdP chỉ bị gọi một lần (cả lúc
+      khởi động lạnh có nhiều request đồng thời).
+    - `_fetched_at` chỉ ghi khi tải **thành công**; `_last_attempt_at` ghi mỗi lần thử và giới hạn số
+      lần gọi IdP ở mức một lần mỗi `min_refresh_seconds` (chống token bịa `kid`, và không dồn dập khi
+      IdP sập).
+    - Tải lại thất bại thì giữ khóa cũ: token có `kid` đã cache vẫn được chấp nhận; chỉ `kid` thật sự
+      không biết mới bị từ chối.
+    """
 
     def __init__(
         self,
@@ -60,12 +70,13 @@ class JwksKeySource:
         self._lock = asyncio.Lock()
         self._keys: dict[str, jwt.PyJWK] = {}
         self._fetched_at: float | None = None
+        self._last_attempt_at: float | None = None
 
     async def key(self, kid: str | None) -> jwt.PyJWK:
-        if self._stale() or (kid not in self._keys and self._may_refresh()):
+        if self._stale() or not self._knows(kid):
             async with self._lock:
-                # Request khác có thể vừa tải xong trong lúc chờ khóa.
-                if self._stale() or (kid not in self._keys and self._may_refresh()):
+                # Kiểm lại trong khóa: request đi trước có thể vừa tải xong (hoặc vừa thử và thất bại).
+                if (self._stale() or not self._knows(kid)) and self._attempt_allowed():
                     await self._refresh()
         if kid is None and len(self._keys) == 1:
             return next(iter(self._keys.values()))
@@ -73,27 +84,35 @@ class JwksKeySource:
             raise AuthenticationFailed("kid không có trong JWKS")
         return self._keys[kid]
 
+    def _knows(self, kid: str | None) -> bool:
+        return kid in self._keys if kid is not None else len(self._keys) == 1
+
     def _stale(self) -> bool:
         return self._fetched_at is None or self._monotonic() - self._fetched_at >= self._ttl
 
-    def _may_refresh(self) -> bool:
-        return self._fetched_at is None or self._monotonic() - self._fetched_at >= self._min_refresh
+    def _attempt_allowed(self) -> bool:
+        return self._last_attempt_at is None or self._monotonic() - self._last_attempt_at >= self._min_refresh
 
     async def _refresh(self) -> None:
-        # Đánh dấu thời điểm trước khi gọi: IdP lỗi cũng không bị gọi lại liên tục.
-        self._fetched_at = self._monotonic()
+        """Tải JWKS; lỗi chỉ ghi log và giữ nguyên khóa đang cache (không ném)."""
+        self._last_attempt_at = self._monotonic()
         try:
             discovery = await self._get_json(self._issuer.rstrip("/") + "/.well-known/openid-configuration")
             if discovery.get("issuer") != self._issuer:
-                raise AuthenticationFailed("issuer trong discovery khác cấu hình")
+                raise ValueError("issuer trong discovery khác cấu hình")
             jwks_uri = discovery.get("jwks_uri")
             if not isinstance(jwks_uri, str):
-                raise AuthenticationFailed("discovery không có jwks_uri")
+                raise ValueError("discovery không có jwks_uri")
             key_set = jwt.PyJWKSet.from_dict(await self._get_json(jwks_uri))
         except (httpx.HTTPError, ValueError, jwt.PyJWTError) as exc:
-            logger.warning("Không tải được JWKS của issuer (%s)", type(exc).__name__)
-            raise AuthenticationFailed(f"không tải được JWKS ({type(exc).__name__})") from exc
+            logger.warning(
+                "Không tải được JWKS của issuer (%s), dùng %d khóa đang cache",
+                type(exc).__name__,
+                len(self._keys),
+            )
+            return
         self._keys = {k.key_id: k for k in key_set.keys if k.key_id is not None}
+        self._fetched_at = self._monotonic()
 
     async def _get_json(self, url: str) -> dict[str, object]:
         response = await self._http.get(url)

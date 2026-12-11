@@ -1,6 +1,7 @@
 """Xác thực JWT với khóa RSA sinh trong test và issuer giả (discovery + JWKS qua `httpx.MockTransport`)."""
 
 import asyncio
+import logging
 import time
 from typing import Any
 from uuid import uuid4
@@ -11,7 +12,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from insurbank_ai.api.v1.auth import JwksKeySource, JwtVerifier, get_jwt_verifier
+from insurbank_ai.api.v1.auth import AuthenticationFailed, JwksKeySource, JwtVerifier, get_jwt_verifier
 from insurbank_ai.api.v1.ocr import get_job_repository
 from insurbank_ai.application.ports.ocr_jobs import Owner
 from insurbank_ai.core.config import Settings
@@ -140,3 +141,96 @@ def test_discovery_with_other_issuer_is_rejected() -> None:
     issuer.handler = lying  # type: ignore[method-assign]
 
     assert _get_job(_client(issuer), _token()).status_code == 401
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class _RotatingIssuer:
+    """Issuer có thể đổi bộ khóa, chậm tùy chỉnh, hoặc sập (503); đếm số lần tải JWKS."""
+
+    def __init__(self, delay: float = 0.0) -> None:
+        self.delay = delay
+        self.down = False
+        self.jwks_fetches = 0
+        self.publish(_KEY, "k1")
+
+    def publish(self, key: Any, kid: str) -> None:
+        jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+        self.jwks = {"keys": [{**jwk, "kid": kid, "alg": "RS256"}]}
+
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(self.delay)
+        if self.down:
+            return httpx.Response(503)
+        if str(request.url).endswith("/.well-known/openid-configuration"):
+            return httpx.Response(200, json={"issuer": ISSUER, "jwks_uri": f"{ISSUER}/certs"})
+        self.jwks_fetches += 1
+        return httpx.Response(200, json=self.jwks)
+
+    def verifier(self, clock: _Clock) -> JwtVerifier:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(self.handler))
+        return JwtVerifier(ISSUER, JwksKeySource(ISSUER, client, monotonic=clock))
+
+
+async def test_concurrent_cold_requests_all_succeed_and_fetch_jwks_once() -> None:
+    issuer = _RotatingIssuer(delay=0.2)
+    verifier = issuer.verifier(_Clock())
+    token = _token()
+
+    owners = await asyncio.gather(*(verifier.owner(token) for _ in range(3)), return_exceptions=True)
+
+    assert owners == [Owner(client_id="claim-service", subject="user-42")] * 3
+    assert issuer.jwks_fetches == 1
+
+
+async def test_failed_ttl_refresh_keeps_cached_keys(caplog: pytest.LogCaptureFixture) -> None:
+    issuer, clock = _RotatingIssuer(), _Clock()
+    verifier = issuer.verifier(clock)
+    token = _token()
+    assert await verifier.owner(token)
+
+    clock.now += 3600  # cache hết hạn TTL
+    issuer.down = True
+    with caplog.at_level(logging.WARNING):
+        owner = await verifier.owner(token)
+
+    assert owner.subject == "user-42"
+    assert "JWKS" in caplog.text
+    assert token not in caplog.text
+
+
+async def test_new_kid_after_rotation_is_accepted_once_refreshed() -> None:
+    issuer, clock = _RotatingIssuer(), _Clock()
+    verifier = issuer.verifier(clock)
+    assert await verifier.owner(_token())
+
+    issuer.publish(_OTHER_KEY, "k2")
+    clock.now += 61  # qua ngưỡng chống dồn dập
+    owner = await verifier.owner(_token(key=_OTHER_KEY, kid="k2"))
+
+    assert owner.subject == "user-42"
+    assert issuer.jwks_fetches == 2
+
+
+async def test_unknown_kid_refresh_is_throttled_to_once_per_minute() -> None:
+    issuer, clock = _RotatingIssuer(), _Clock()
+    verifier = issuer.verifier(clock)
+    assert await verifier.owner(_token())
+    bogus = _token(kid="bogus")
+
+    for _ in range(5):
+        clock.now += 10
+        with pytest.raises(AuthenticationFailed):
+            await verifier.owner(bogus)
+    # 50 s sau lần tải đầu: chưa được tải lại; 70 s: tải lại đúng một lần.
+    assert issuer.jwks_fetches == 1
+    clock.now += 20
+    with pytest.raises(AuthenticationFailed):
+        await verifier.owner(bogus)
+    assert issuer.jwks_fetches == 2
