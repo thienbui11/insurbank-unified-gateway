@@ -12,6 +12,7 @@ Tiền trong `result` là chuỗi thập phân (thiết kế 5.8) để client k
 import logging
 from collections.abc import Sequence
 from datetime import timedelta
+from decimal import Decimal
 from typing import Final
 
 from insurbank_ai.application.ocr.codec import invoice_to_dict
@@ -25,6 +26,7 @@ from insurbank_ai.application.ports.vision import (
     VisionExtractorPort,
 )
 from insurbank_ai.domain.invoice.confidence import field_situations
+from insurbank_ai.domain.invoice.extraction import InvoiceExtraction
 from insurbank_ai.domain.invoice.validation import Finding, validate_detailed
 from insurbank_ai.domain.invoice.verification import needs_review, verification_findings
 
@@ -56,7 +58,11 @@ class ProcessOcrJob:
 
     async def run_once(self) -> bool:
         """Xử lý một job; `False` nếu không có job nào để nhận."""
-        job = await self._repo.claim(self._lease)
+        try:
+            job = await self._repo.claim(self._lease)
+        except Exception as exc:  # DB lỗi: worker sẽ nghỉ rồi thử lại, không được chết
+            logger.error("Không nhận được job (%s)", type(exc).__name__)
+            return False
         if job is None:
             return False
         try:
@@ -78,6 +84,12 @@ class ProcessOcrJob:
             retry_after = self._backoff[min(job.attempts - 1, len(self._backoff) - 1)]
             self._note_lost(await self._repo.release(job, retry_after), job)
             return
+        bad_field = _invalid_amount_field(extracted.extraction)
+        if bad_field is not None:
+            # Số tiền không biểu diễn được theo hợp đồng (5.8): đọc lại cũng ra như cũ, không thử lại.
+            logger.warning("Job %s có số tiền không hợp lệ ở trường %s", job.id, bad_field)
+            self._note_lost(await self._repo.fail(job, UNPARSEABLE_REASON, extracted.raw_output), job)
+            return
         done = await self._build_completed(extracted)
         self._note_lost(await self._repo.complete(job, done), job)
 
@@ -90,7 +102,7 @@ class ProcessOcrJob:
         situations = field_situations(extraction, outcome, verification)
         confidence, table_id = field_confidence(self._tables, extracted, situations)
         result: dict[str, object] = {
-            "extraction": _money_as_strings(invoice_to_dict(extraction)),
+            "extraction": _money_as_strings(invoice_to_dict(extraction), extraction),
             "findings": [_finding_to_dict(f) for f in findings],
             "verification": {
                 "status": verification.status.value,
@@ -133,16 +145,51 @@ def _finding_to_dict(finding: Finding) -> dict[str, object]:
     }
 
 
-def _money_as_strings(data: dict[str, object]) -> dict[str, object]:
+_MAX_INTEGER_DIGITS: Final = 17
+_CENT: Final = Decimal("0.01")
+
+
+def _invalid_amount_field(extraction: InvoiceExtraction) -> str | None:
+    """Tên trường tiền đầu tiên không hợp lệ (không hữu hạn, âm, quá 2 số lẻ, quá 17 chữ số nguyên)."""
+    for name in _MONEY_FIELDS:
+        if not _is_valid_money(getattr(extraction, name)):
+            return name
+    for line in extraction.line_items:
+        if line.quantity is not None and not line.quantity.is_finite():
+            return "line_items.quantity"
+        for name in _LINE_MONEY_FIELDS:
+            if not _is_valid_money(getattr(line, name)):
+                return f"line_items.{name}"
+    return None
+
+
+def _is_valid_money(value: Decimal | None) -> bool:
+    if value is None:
+        return True
+    if not value.is_finite() or value < 0 or value >= 10**_MAX_INTEGER_DIGITS:
+        return False
+    return value == value.quantize(_CENT)
+
+
+def _format_money(value: Decimal) -> str:
+    """Chuỗi khớp `^\\d{1,17}(\\.\\d{1,2})?$`; giá trị đã được `_is_valid_money` kiểm trước."""
+    if value == value.to_integral_value():
+        return str(int(value))
+    return format(value.normalize(), "f")
+
+
+def _money_as_strings(data: dict[str, object], extraction: InvoiceExtraction) -> dict[str, object]:
     """Đổi các trường tiền sang chuỗi thập phân; `invoice_to_dict` giữ nguyên (golden không đổi byte)."""
     out = dict(data)
     for name in _MONEY_FIELDS:
-        if out.get(name) is not None:
-            out[name] = str(out[name])
+        value = getattr(extraction, name)
+        if value is not None:
+            out[name] = _format_money(value)
     lines = out.get("line_items")
     if isinstance(lines, list):
-        out["line_items"] = [
-            {k: (str(v) if k in _LINE_MONEY_FIELDS and v is not None else v) for k, v in line.items()}
-            for line in lines
-        ]
+        for rendered, line in zip(lines, extraction.line_items, strict=True):
+            for name in _LINE_MONEY_FIELDS:
+                value = getattr(line, name)
+                if value is not None:
+                    rendered[name] = _format_money(value)
     return out

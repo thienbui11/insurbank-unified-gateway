@@ -1,6 +1,8 @@
 """SubmitOcrJob: kiểm kích thước và magic bytes, không tin content_type."""
 
 import hashlib
+import struct
+import zlib
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -58,3 +60,18 @@ async def test_size_checked_before_magic_bytes() -> None:
     submit = SubmitOcrJob(_Repo(), 10)  # type: ignore[arg-type]
     with pytest.raises(ImageTooLarge):
         await submit(OWNER, InvoiceType.HOSPITAL, b"not-an-image-at-all", "image/png")
+
+
+def _labelled_png(label: bytes) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"tEXt", b"data_class\x00" + label) + chunk(b"IEND", b"")
+
+
+async def test_synthetic_label_in_png_sets_data_class_synthetic() -> None:
+    repo = _Repo()
+    submit = SubmitOcrJob(repo, 5_000_000)  # type: ignore[arg-type]
+    await submit(OWNER, InvoiceType.HOSPITAL, _labelled_png(b"SYNTHETIC"), "image/png")
+    await submit(OWNER, InvoiceType.HOSPITAL, PNG, "image/png")
+    assert [j.data_class for j in repo.submitted] == [DataClass.SYNTHETIC, DataClass.UNMARKED]

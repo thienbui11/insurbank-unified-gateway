@@ -300,3 +300,75 @@ async def test_unexpected_error_and_release_failure_does_not_raise() -> None:
 def test_empty_backoff_rejected() -> None:
     with pytest.raises(ValueError):
         ProcessOcrJob(_Repo(None), None, None, (), timedelta(minutes=1), ())  # type: ignore[arg-type]
+
+
+async def test_claim_error_is_logged_and_returns_false(caplog: pytest.LogCaptureFixture) -> None:
+    class _ClaimFails(_Repo):
+        async def claim(self, lease: timedelta) -> ClaimedJob | None:
+            raise ConnectionError("password=hunter2")
+
+    with caplog.at_level(logging.ERROR):
+        assert await _use_case(_ClaimFails(None), _Extractor(_extraction_result())).run_once() is False
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "ConnectionError" in text
+    assert "hunter2" not in text
+    assert all(r.exc_info is None for r in caplog.records)
+
+
+def _with_line(**kwargs: Decimal) -> InvoiceExtraction:
+    return InvoiceExtraction(
+        invoice_type=InvoiceType.HOSPITAL, line_items=(LineItem(description="x", **kwargs),)
+    )
+
+
+@pytest.mark.parametrize(
+    ("extraction", "field"),
+    [
+        (_with_line(amount=Decimal("-1")), "line_items.amount"),
+        (_with_line(unit_price=Decimal("1.234")), "line_items.unit_price"),
+        (_with_line(amount=Decimal("Infinity")), "line_items.amount"),
+        (_with_line(quantity=Decimal("Infinity")), "line_items.quantity"),
+        (InvoiceExtraction(invoice_type=InvoiceType.HOSPITAL, total_amount=Decimal("NaN")), "total_amount"),
+        (InvoiceExtraction(invoice_type=InvoiceType.HOSPITAL, subtotal=Decimal("-0.01")), "subtotal"),
+        (InvoiceExtraction(invoice_type=InvoiceType.HOSPITAL, vat_amount=Decimal(10**17)), "vat_amount"),
+    ],
+)
+async def test_invalid_amount_fails_without_retry(
+    extraction: InvoiceExtraction, field: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    job = _job()
+    repo = _Repo(job)
+    with caplog.at_level(logging.WARNING):
+        assert await _use_case(repo, _Extractor(_extraction_result(extraction))).run_once() is True
+    assert repo.failed == [("EXTRACTION_UNPARSEABLE", '{"raw": true}')]
+    assert repo.released == [] and repo.completed == []
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert str(job.id) in text and field in text
+    assert "1.234" not in text
+
+
+async def test_seventeen_digits_and_two_decimals_passes_with_conforming_strings() -> None:
+    extraction = InvoiceExtraction(
+        invoice_type=InvoiceType.HOSPITAL,
+        subtotal=Decimal("99999999999999999.99"),
+        vat_amount=Decimal("1.500"),
+        total_amount=Decimal("1E+3"),
+        line_items=(LineItem(unit_price=Decimal("0.10"), amount=Decimal("12345678901234567")),),
+    )
+    repo = _Repo(_job())
+    await _use_case(repo, _Extractor(_extraction_result(extraction))).run_once()
+    body = repo.completed[0].result["extraction"]
+    assert isinstance(body, dict)
+    assert body["subtotal"] == "99999999999999999.99"
+    assert body["vat_amount"] == "1.5"
+    assert body["total_amount"] == "1000"
+    line = body["line_items"][0]
+    assert (line["unit_price"], line["amount"]) == ("0.1", "12345678901234567")
+    for value in (
+        body["subtotal"],
+        body["vat_amount"],
+        body["total_amount"],
+        line["unit_price"],
+        line["amount"],
+    ):
+        assert _MONEY.match(value)
