@@ -27,6 +27,7 @@ from insurbank_ai.application.ports.ocr_jobs import (
     MAX_ATTEMPTS,
     ClaimedJob,
     CompletedJob,
+    ExtractorAudit,
     JobStatus,
     JobView,
     NewJob,
@@ -131,8 +132,22 @@ class InMemoryJobs:
         )
         return True
 
-    async def fail(self, job: ClaimedJob, reason: str, raw_output: str | None = None) -> bool:
+    async def fail(
+        self,
+        job: ClaimedJob,
+        reason: str,
+        raw_output: str | None = None,
+        extractor: ExtractorAudit | None = None,
+    ) -> bool:
         self.rows[job.id].update(status=JobStatus.FAILED, failure_reason=reason, completed_at=_NOW)
+        if extractor is not None:
+            self.rows[job.id]["extractor"] = {
+                "extractor_id": extractor.extractor_id,
+                "model": extractor.model,
+                "model_digest": extractor.model_digest,
+                "prompt_version": extractor.prompt_version,
+                "fallback_reason": extractor.fallback_reason,
+            }
         return True
 
     async def release(self, job: ClaimedJob, retry_after: timedelta) -> bool:

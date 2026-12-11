@@ -14,7 +14,7 @@ from insurbank_ai.application.ocr.codec import invoice_from_dict
 from insurbank_ai.application.ocr.confidence_table import Cell, ConfidenceTable
 from insurbank_ai.application.ocr.data_class import DataClass
 from insurbank_ai.application.ocr.process_job import ProcessOcrJob
-from insurbank_ai.application.ports.ocr_jobs import ClaimedJob, CompletedJob, JobView
+from insurbank_ai.application.ports.ocr_jobs import ClaimedJob, CompletedJob, ExtractorAudit, JobView
 from insurbank_ai.application.ports.vision import (
     ExtractionResult,
     ExtractionUnparseable,
@@ -44,6 +44,7 @@ class _Repo:
         self.written = written
         self.completed: list[CompletedJob] = []
         self.failed: list[tuple[str, str | None]] = []
+        self.failed_audit: list[ExtractorAudit | None] = []
         self.released: list[timedelta] = []
 
     async def claim(self, lease: timedelta) -> ClaimedJob | None:
@@ -54,8 +55,15 @@ class _Repo:
         self.completed.append(done)
         return self.written
 
-    async def fail(self, job: ClaimedJob, reason: str, raw_output: str | None = None) -> bool:
+    async def fail(
+        self,
+        job: ClaimedJob,
+        reason: str,
+        raw_output: str | None = None,
+        extractor: ExtractorAudit | None = None,
+    ) -> bool:
         self.failed.append((reason, raw_output))
+        self.failed_audit.append(extractor)
         return self.written
 
     async def release(self, job: ClaimedJob, retry_after: timedelta) -> bool:
@@ -243,6 +251,31 @@ async def test_unparseable_fails_without_retry() -> None:
     assert repo.completed == []
 
 
+async def test_unparseable_without_extractor_metadata_fails_with_no_audit() -> None:
+    repo = _Repo(_job())
+    await _use_case(repo, _Extractor(ExtractionUnparseable("hỏng", "rác {"))).run_once()
+    assert repo.failed_audit == [None]
+
+
+async def test_unparseable_records_extractor_audit_of_failed_read() -> None:
+    error = ExtractionUnparseable(
+        "hỏng",
+        "rác {",
+        extractor_id="ollama",
+        model_version="qwen3-vl:8b-instruct",
+        prompt_version="v1",
+        model_digest="abc",
+        fallback_reason="GEMINI_RATE_LIMITED",
+    )
+    repo = _Repo(_job())
+    await _use_case(repo, _Extractor(error)).run_once()
+
+    assert repo.failed == [("EXTRACTION_UNPARSEABLE", "rác {")]
+    assert repo.failed_audit == [
+        ExtractorAudit("ollama", "qwen3-vl:8b-instruct", "abc", "v1", "GEMINI_RATE_LIMITED")
+    ]
+
+
 async def test_unavailable_releases_with_backoff_30s_then_120s() -> None:
     err = ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "429")
     for attempts, expected in ((1, 30), (2, 120), (3, 120)):
@@ -341,6 +374,7 @@ async def test_invalid_amount_fails_without_retry(
     with caplog.at_level(logging.WARNING):
         assert await _use_case(repo, _Extractor(_extraction_result(extraction))).run_once() is True
     assert repo.failed == [("EXTRACTION_UNPARSEABLE", '{"raw": true}')]
+    assert repo.failed_audit == [ExtractorAudit("gemini", "gemini-x", None, "invoice.v1", "RATE_LIMITED")]
     assert repo.released == [] and repo.completed == []
     text = " ".join(r.getMessage() for r in caplog.records)
     assert str(job.id) in text and field in text

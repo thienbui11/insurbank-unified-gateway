@@ -52,9 +52,42 @@ class ExtractorUnavailable(Exception):  # noqa: N818 - tên theo thiết kế m�
 
 
 class ExtractionUnparseable(Exception):  # noqa: N818 - tên theo thiết kế mục 5.3
-    """Model trả về nhưng không parse được thành hóa đơn; giữ nguyên văn để kiểm toán."""
+    """Model trả về nhưng không parse được thành hóa đơn; giữ nguyên văn để kiểm toán.
 
-    def __init__(self, detail: str, raw_output: str) -> None:
+    Job thất bại vẫn phải truy được model nào, prompt nào đã đọc (thiết kế 5.7): adapter gắn metadata
+    bằng `attach_extractor`, chuỗi dự phòng gắn `fallback_reason`. Mặc định `None` để parser dùng chung
+    (`parse_extraction`) không cần biết extractor nào gọi nó.
+    """
+
+    def __init__(
+        self,
+        detail: str,
+        raw_output: str,
+        *,
+        extractor_id: str | None = None,
+        model_version: str | None = None,
+        prompt_version: str | None = None,
+        model_digest: str | None = None,
+        fallback_reason: str | None = None,
+    ) -> None:
         super().__init__(f"Không đọc được đầu ra của model: {detail}")
         self.detail = detail
         self.raw_output = raw_output
+        self.extractor_id = extractor_id
+        self.model_version = model_version
+        self.prompt_version = prompt_version
+        self.model_digest = model_digest
+        self.fallback_reason = fallback_reason
+
+    def attach_extractor(
+        self,
+        extractor_id: str,
+        model_version: str | None,
+        prompt_version: str | None,
+        model_digest: str | None = None,
+    ) -> None:
+        """Ghi extractor đã tạo ra đầu ra hỏng; adapter gọi rồi `raise` lại chính lỗi này."""
+        self.extractor_id = extractor_id
+        self.model_version = model_version
+        self.prompt_version = prompt_version
+        self.model_digest = model_digest

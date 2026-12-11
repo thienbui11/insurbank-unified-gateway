@@ -160,7 +160,16 @@ class OllamaVisionExtractor:
             raise ExtractorUnavailable(UnavailableReason.TIMEOUT, type(exc).__name__) from exc
         except httpx.TransportError as exc:
             raise ExtractorUnavailable(UnavailableReason.CONNECTION, type(exc).__name__) from exc
+        try:
+            return self._result(response, invoice_type)
+        except ExtractionUnparseable as unparseable:
+            # Job thất bại vẫn phải truy được model, digest và prompt đã đọc (thiết kế 5.7).
+            unparseable.attach_extractor(
+                self.extractor_id, self._model, self._prompt.version, self._actual_digest
+            )
+            raise
 
+    def _result(self, response: httpx.Response, invoice_type: InvoiceType) -> ExtractionResult:
         status = response.status_code
         if status == httpx.codes.TOO_MANY_REQUESTS:
             raise ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "HTTP 429")

@@ -110,9 +110,14 @@ class GeminiVisionExtractor:
 
         mime_type = _mime_type(image)
         response = await self._post(image, mime_type, invoice_type, self._api_key.get_secret_value())
-        payload = self._checked_payload(response)
-        text = self._candidate_text(payload)
-        extraction = parse_extraction(text, invoice_type)
+        try:
+            payload = self._checked_payload(response)
+            text = self._candidate_text(payload)
+            extraction = parse_extraction(text, invoice_type)
+        except ExtractionUnparseable as unparseable:
+            # Job thất bại vẫn phải truy được model và prompt đã đọc (thiết kế 5.7).
+            unparseable.attach_extractor(self.extractor_id, self._model, self._prompt.version)
+            raise
         return ExtractionResult(
             extraction=extraction,
             extractor_id=self.extractor_id,

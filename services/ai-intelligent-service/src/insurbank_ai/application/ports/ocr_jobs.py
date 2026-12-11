@@ -71,9 +71,21 @@ class JobView:
     failure_reason: str | None
     result: Mapping[str, object] | None
     extractor: Mapping[str, str | None] | None
-    """Khóa `extractor_id`, `model`, `model_digest`, `prompt_version`, `fallback_reason`;
-    `None` khi chưa có extractor nào trả kết quả. Giữ lại kể cả sau khi dọn dữ liệu."""
+    """Khóa `extractor_id`, `model`, `model_digest`, `prompt_version`, `fallback_reason`; có cả khi
+    FAILED vì đầu ra hỏng. `None` khi chưa có model nào trả lời. Giữ lại kể cả sau khi dọn dữ liệu."""
     purged_at: datetime | None
+
+
+@dataclass(frozen=True)
+class ExtractorAudit:
+    """Dấu vết kiểm toán của extractor đã đọc ảnh, ghi cả khi job FAILED (thiết kế 5.7): AI đọc sai thì
+    vẫn phải truy được model, digest, prompt nào đã đọc và vì sao không dùng Gemini."""
+
+    extractor_id: str
+    model: str | None = None
+    model_digest: str | None = None
+    prompt_version: str | None = None
+    fallback_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -104,8 +116,15 @@ class OcrJobRepository(Protocol):
         """SUCCEEDED, ghi kết quả, xóa ảnh. `False` nếu đã mất hạn giữ (lease_token không khớp)."""
         ...
 
-    async def fail(self, job: ClaimedJob, reason: str, raw_output: str | None = None) -> bool:
-        """FAILED với `reason`, xóa ảnh. `False` nếu đã mất hạn giữ."""
+    async def fail(
+        self,
+        job: ClaimedJob,
+        reason: str,
+        raw_output: str | None = None,
+        extractor: ExtractorAudit | None = None,
+    ) -> bool:
+        """FAILED với `reason`, xóa ảnh; có `extractor` thì ghi vào các cột kiểm toán.
+        `False` nếu đã mất hạn giữ."""
         ...
 
     async def release(self, job: ClaimedJob, retry_after: timedelta) -> bool:

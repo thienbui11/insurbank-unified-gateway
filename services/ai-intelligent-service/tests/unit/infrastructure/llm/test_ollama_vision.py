@@ -317,3 +317,23 @@ async def test_check_ready_resets_digest_when_model_no_longer_listed() -> None:
     result = await extractor.extract(b"img", InvoiceType.HOSPITAL)
 
     assert result.model_digest is None
+
+
+@pytest.mark.parametrize(
+    "chat",
+    [
+        lambda request: httpx.Response(200, json={"message": {"content": "{"}, "done_reason": "length"}),
+        lambda request: httpx.Response(200, json={"message": {"content": "xin chào"}, "done_reason": "stop"}),
+        lambda request: httpx.Response(400, text="bad"),
+    ],
+)
+async def test_unparseable_carries_extractor_model_digest_and_prompt(chat: Handler) -> None:
+    extractor = _extractor(_router(chat=chat), digest=DIGEST)
+    await extractor.check_ready()
+
+    with pytest.raises(ExtractionUnparseable) as caught:
+        await extractor.extract(b"img", InvoiceType.HOSPITAL)
+
+    error = caught.value
+    assert (error.extractor_id, error.model_version, error.prompt_version) == ("ollama", MODEL, "v1")
+    assert error.model_digest == DIGEST

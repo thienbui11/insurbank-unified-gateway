@@ -18,7 +18,12 @@ from typing import Final
 from insurbank_ai.application.ocr.codec import invoice_to_dict
 from insurbank_ai.application.ocr.confidence_table import ConfidenceTable, field_confidence
 from insurbank_ai.application.ports.einvoice import EInvoiceVerificationPort
-from insurbank_ai.application.ports.ocr_jobs import ClaimedJob, CompletedJob, OcrJobRepository
+from insurbank_ai.application.ports.ocr_jobs import (
+    ClaimedJob,
+    CompletedJob,
+    ExtractorAudit,
+    OcrJobRepository,
+)
 from insurbank_ai.application.ports.vision import (
     ExtractionResult,
     ExtractionUnparseable,
@@ -76,8 +81,12 @@ class ProcessOcrJob:
         try:
             extracted = await self._extractor.extract(job.image, job.invoice_type)
         except ExtractionUnparseable as exc:
-            # Model đã trả lời nhưng không đọc được: thử lại cũng vô ích, giữ nguyên văn để kiểm toán.
-            self._note_lost(await self._repo.fail(job, UNPARSEABLE_REASON, exc.raw_output), job)
+            # Model đã trả lời nhưng không đọc được: thử lại cũng vô ích, giữ nguyên văn và extractor
+            # đã đọc để kiểm toán.
+            written = await self._repo.fail(
+                job, UNPARSEABLE_REASON, exc.raw_output, _audit_of_unparseable(exc)
+            )
+            self._note_lost(written, job)
             return
         except ExtractorUnavailable:
             # Index theo số lần đã nhận; lần cuối (attempts == MAX) repository tự chuyển FAILED.
@@ -88,7 +97,10 @@ class ProcessOcrJob:
         if bad_field is not None:
             # Số tiền không biểu diễn được theo hợp đồng (5.8): đọc lại cũng ra như cũ, không thử lại.
             logger.warning("Job %s có số tiền không hợp lệ ở trường %s", job.id, bad_field)
-            self._note_lost(await self._repo.fail(job, UNPARSEABLE_REASON, extracted.raw_output), job)
+            written = await self._repo.fail(
+                job, UNPARSEABLE_REASON, extracted.raw_output, _audit_of(extracted)
+            )
+            self._note_lost(written, job)
             return
         done = await self._build_completed(extracted)
         self._note_lost(await self._repo.complete(job, done), job)
@@ -134,6 +146,29 @@ class ProcessOcrJob:
     def _note_lost(written: bool, job: ClaimedJob) -> None:
         if not written:
             logger.warning("Job %s đã mất hạn giữ, bỏ kết quả của lần xử lý này", job.id)
+
+
+def _audit_of(extracted: ExtractionResult) -> ExtractorAudit:
+    return ExtractorAudit(
+        extractor_id=extracted.extractor_id,
+        model=extracted.model_version,
+        model_digest=extracted.model_digest,
+        prompt_version=extracted.prompt_version,
+        fallback_reason=extracted.fallback_reason,
+    )
+
+
+def _audit_of_unparseable(error: ExtractionUnparseable) -> ExtractorAudit | None:
+    """`None` khi lỗi không mang extractor (VD extractor giả): job FAILED với `extractor: null`."""
+    if error.extractor_id is None:
+        return None
+    return ExtractorAudit(
+        extractor_id=error.extractor_id,
+        model=error.model_version,
+        model_digest=error.model_digest,
+        prompt_version=error.prompt_version,
+        fallback_reason=error.fallback_reason,
+    )
 
 
 def _finding_to_dict(finding: Finding) -> dict[str, object]:

@@ -379,7 +379,7 @@ components:
           items: { type: string }
     ExtractorInfo:
       type: object
-      description: Dấu vết kiểm toán của lần đọc; giữ lại kể cả sau khi dọn dữ liệu.
+      description: Dấu vết kiểm toán của lần đọc (thành công hoặc trả đầu ra hỏng); giữ lại kể cả sau khi dọn dữ liệu.
       properties:
         provider: { type: [string, 'null'], examples: [gemini, ollama] }
         model: { type: [string, 'null'], examples: [gemini-2.5-flash, 'qwen3-vl:8b-instruct'] }
@@ -423,7 +423,10 @@ components:
             - $ref: '#/components/schemas/OcrResult'
             - type: 'null'
         extractor:
-          description: '`null` khi chưa có extractor nào trả kết quả.'
+          description: |
+            Model, digest, prompt đã đọc ảnh và lý do dự phòng. Có khi `SUCCEEDED` và cả khi `FAILED` /
+            `EXTRACTION_UNPARSEABLE` (model nào, prompt nào đã trả đầu ra hỏng). `null` khi chưa có model nào trả
+            lời: job chưa kết thúc, hoặc `FAILED` vì mọi model không trả lời / hết lượt.
           oneOf:
             - $ref: '#/components/schemas/ExtractorInfo'
             - type: 'null'

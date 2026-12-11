@@ -286,3 +286,21 @@ async def test_empty_candidate_content_is_unavailable(body: dict[str, Any]) -> N
         await _extractor(_respond(200, body)).extract(SYNTHETIC, InvoiceType.HOSPITAL)
 
     assert caught.value.reason is UnavailableReason.BLOCKED
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        _respond(200, _ok_body('{"invoice_no": "000123', finish="MAX_TOKENS")),
+        _respond(200, _ok_body("không phải JSON")),
+        _respond(400, {"error": {"message": "bad schema"}}),
+    ],
+)
+async def test_unparseable_carries_extractor_model_and_prompt(handler: Handler) -> None:
+    with pytest.raises(ExtractionUnparseable) as caught:
+        await _extractor(handler).extract(SYNTHETIC, InvoiceType.HOSPITAL)
+
+    error = caught.value
+    assert (error.extractor_id, error.model_version, error.prompt_version) == ("gemini", MODEL, "v1")
+    assert error.model_digest is None
+    assert error.fallback_reason is None

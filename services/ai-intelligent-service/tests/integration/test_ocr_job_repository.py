@@ -27,6 +27,7 @@ from insurbank_ai.application.ocr.data_class import DataClass
 from insurbank_ai.application.ports.ocr_jobs import (
     ClaimedJob,
     CompletedJob,
+    ExtractorAudit,
     JobStatus,
     NewJob,
     Owner,
@@ -418,6 +419,38 @@ def test_fail_stores_reason_and_raw_output_and_clears_image(db_url: str, clock: 
             )
             assert row["image"] is None
             assert row["completed_at"] == NOW
+
+    asyncio.run(scenario())
+
+
+def test_fail_with_extractor_audit_keeps_it_visible_after_purge(db_url: str, clock: FakeClock) -> None:
+    audit = ExtractorAudit("ollama", "qwen3-vl:8b-instruct", "abc", "v1", "GEMINI_RATE_LIMITED")
+
+    async def scenario() -> None:
+        async with _repository(db_url, clock) as (repo, _engine):
+            view = await repo.submit(_new_job(b"unparseable"))
+            job = await repo.claim(LEASE)
+            assert job is not None
+
+            assert await repo.fail(job, "EXTRACTION_UNPARSEABLE", "{", audit) is True
+
+            expected = {
+                "extractor_id": "ollama",
+                "model": "qwen3-vl:8b-instruct",
+                "model_digest": "abc",
+                "prompt_version": "v1",
+                "fallback_reason": "GEMINI_RATE_LIMITED",
+            }
+            failed = await repo.get(view.id, OWNER)
+            assert failed is not None
+            assert (failed.status, failed.failure_reason) == (JobStatus.FAILED, "EXTRACTION_UNPARSEABLE")
+            assert failed.extractor == expected
+
+            clock.advance(timedelta(days=8))
+            assert await repo.purge(timedelta(days=7)) == 1
+            purged = await repo.get(view.id, OWNER)
+            assert purged is not None and purged.purged_at is not None
+            assert purged.extractor == expected
 
     asyncio.run(scenario())
 

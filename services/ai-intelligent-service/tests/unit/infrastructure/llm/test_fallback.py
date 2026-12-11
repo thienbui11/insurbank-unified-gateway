@@ -93,6 +93,43 @@ async def test_unparseable_from_primary_does_not_fall_back() -> None:
     assert local.calls == 0
 
 
+async def test_unparseable_from_primary_keeps_no_fallback_reason() -> None:
+    error = ExtractionUnparseable("hỏng", "raw", extractor_id="gemini", model_version="g")
+    primary = StubExtractor("gemini", error)
+
+    with pytest.raises(ExtractionUnparseable) as caught:
+        await FallbackVisionExtractor(primary, StubExtractor("ollama")).extract(
+            SYNTHETIC, InvoiceType.HOSPITAL
+        )
+
+    assert caught.value is error
+    assert caught.value.fallback_reason is None
+
+
+@pytest.mark.parametrize(
+    ("image", "primary_error", "expected"),
+    [
+        (SYNTHETIC, ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "429"), "GEMINI_RATE_LIMITED"),
+        (UNMARKED, None, "NOT_SYNTHETIC"),
+    ],
+)
+async def test_unparseable_from_local_after_fallback_records_fallback_reason(
+    image: bytes, primary_error: Exception | None, expected: str
+) -> None:
+    error = ExtractionUnparseable("hỏng", "raw", extractor_id="ollama", model_version="q", model_digest="d")
+    primary = StubExtractor("gemini", primary_error)
+    local = StubExtractor("ollama", error)
+
+    with pytest.raises(ExtractionUnparseable) as caught:
+        await FallbackVisionExtractor(primary, local).extract(image, InvoiceType.HOSPITAL)
+
+    # Cùng một lỗi (không bọc lại), chỉ thêm lý do dự phòng; metadata của adapter giữ nguyên.
+    assert caught.value is error
+    assert caught.value.fallback_reason == expected
+    assert (error.extractor_id, error.model_version, error.model_digest) == ("ollama", "q", "d")
+    assert local.calls == 1
+
+
 async def test_unmarked_goes_local_only_with_not_synthetic_reason() -> None:
     primary, local = StubExtractor("gemini"), StubExtractor("ollama")
 
