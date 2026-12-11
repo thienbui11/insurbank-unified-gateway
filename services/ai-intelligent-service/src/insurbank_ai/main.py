@@ -1,14 +1,138 @@
-"""FastAPI application factory. Router nghiệp vụ được thêm từ Tuần 5."""
+"""FastAPI application factory và composition root của AI Service.
 
-from fastapi import FastAPI
+Lifespan dựng mọi adapter một lần: engine `ai_db`, `httpx.AsyncClient` (Ollama theo `base_url`, Gemini
+gọi URL tuyệt đối nên dùng chung client), chuỗi extractor + `check_ready()`, bảng độ tin cậy, sổ HĐĐT,
+bộ kiểm JWT; rồi chạy worker OCR và vòng dọn dữ liệu. Khi tắt: dừng worker (chờ job đang chạy), rồi
+đóng client và engine.
+"""
+
+import logging
+import re
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from pathlib import Path
+from typing import Final
+
+import httpx
+import structlog
+from fastapi import FastAPI, Request, Response
 
 from insurbank_ai import __version__
-from insurbank_ai.core.config import get_settings
+from insurbank_ai.api.v1 import ocr
+from insurbank_ai.api.v1.auth import JwksKeySource, JwtVerifier
+from insurbank_ai.api.v1.problems import install_problem_handlers, internal_error_response
+from insurbank_ai.application.ocr.confidence_table import load_tables
+from insurbank_ai.application.ocr.process_job import ProcessOcrJob
+from insurbank_ai.application.ocr.submit_job import SubmitOcrJob
+from insurbank_ai.application.ports.vision import VisionExtractorPort
+from insurbank_ai.core.config import Settings, VisionProvider, get_settings
+from insurbank_ai.core.logging import configure_logging
+from insurbank_ai.infrastructure.einvoice.json_registry import JsonEInvoiceRegistry
+from insurbank_ai.infrastructure.fakes.fake_vision_extractor import FakeVisionExtractor
+from insurbank_ai.infrastructure.llm.factory import build_vision_extractor
+from insurbank_ai.infrastructure.ocr_worker import OcrWorker
+from insurbank_ai.infrastructure.persistence.db import create_db_engine
+from insurbank_ai.infrastructure.persistence.ocr_job_repository import PostgresOcrJobRepository
+from insurbank_ai.infrastructure.system import SystemClock, UuidV7Generator
+
+logger = logging.getLogger(__name__)
+
+OCR_BACKOFF: Final = (timedelta(seconds=30), timedelta(seconds=120))
+"""Chờ trước lần thử lại thứ 2 và thứ 3 khi mọi extractor đều không trả lời (thiết kế 5.7)."""
+LEASE_MARGIN: Final = timedelta(seconds=60)
+"""Phần dư cho parse, kiểm tra, tra cứu HĐĐT và hai lần ghi DB ngoài thời gian gọi model."""
+CONFIDENCE_RESOURCE_DIR: Final = Path(__file__).parent / "resources" / "confidence"
+_JWKS_TIMEOUT_SECONDS: Final = 5.0
+_CORRELATION_HEADER: Final = "X-Correlation-Id"
+_CORRELATION_PATTERN: Final = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
-def create_app() -> FastAPI:
-    settings = get_settings()
-    app = FastAPI(title="InsurBank AI Intelligent Service", version=__version__)
+def ocr_lease(settings: Settings) -> timedelta:
+    """Hạn giữ job phải dài hơn cả chuỗi Gemini rồi Ollama, nếu không job đang chạy sẽ bị nhận lại."""
+    return timedelta(seconds=settings.gemini_timeout_seconds + settings.ollama_timeout_seconds) + LEASE_MARGIN
+
+
+async def _build_extractor(settings: Settings, client: httpx.AsyncClient) -> VisionExtractorPort:
+    if settings.vision_provider is VisionProvider.FAKE:
+        # Chỉ cho test/dev: không có bảng đáp án nên mọi job sẽ hết lượt và FAILED. Không gọi model nào.
+        logger.warning("VISION_PROVIDER=fake: extractor giả không có đáp án, job OCR sẽ không thành công")
+        return FakeVisionExtractor({})
+    extractor = build_vision_extractor(settings, client)
+    # OllamaModelRejected (model có thinking, lệch digest ghim) làm khởi động thất bại: có chủ ý.
+    await extractor.check_ready()
+    return extractor
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    configure_logging()
+    settings: Settings = app.state.settings
+    engine = create_db_engine(settings.database_url)
+    vision_http = httpx.AsyncClient(base_url=settings.ollama_base_url)
+    auth_http = httpx.AsyncClient(timeout=_JWKS_TIMEOUT_SECONDS)
+    try:
+        clock = SystemClock()
+        repo = PostgresOcrJobRepository(engine, clock, UuidV7Generator(clock))
+        process = ProcessOcrJob(
+            repo,
+            await _build_extractor(settings, vision_http),
+            JsonEInvoiceRegistry(settings.einvoice_registry_path),
+            load_tables(settings.confidence_dir or CONFIDENCE_RESOURCE_DIR),
+            lease=ocr_lease(settings),
+            backoff=OCR_BACKOFF,
+        )
+        app.state.ocr_job_repository = repo
+        app.state.submit_ocr_job = SubmitOcrJob(repo, settings.ocr_max_image_bytes)
+        app.state.jwt_verifier = JwtVerifier(
+            settings.jwt_issuer_uri, JwksKeySource(settings.jwt_issuer_uri, auth_http)
+        )
+        worker = OcrWorker(
+            process,
+            repo,
+            settings.ocr_worker_concurrency,
+            retention=timedelta(days=settings.ocr_result_retention_days),
+        )
+        worker.start()
+        try:
+            yield
+        finally:
+            await worker.stop()
+    finally:
+        await vision_http.aclose()
+        await auth_http.aclose()
+        await engine.dispose()
+
+
+async def _correlation_and_errors(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Gắn `correlation_id` (từ `X-Correlation-Id` nếu hợp lệ, không thì sinh mới) vào contextvars
+    của structlog và vào response. Đây cũng là chốt lỗi cuối: lỗi không lường trước thành 500
+    problem, chỉ log loại lỗi (message có thể chứa tham số SQL hoặc nội dung hóa đơn)."""
+    incoming = request.headers.get(_CORRELATION_HEADER)
+    # Giá trị client gửi chỉ được dùng khi đúng dạng an toàn: chặn chèn ký tự lạ vào log.
+    valid = incoming is not None and _CORRELATION_PATTERN.fullmatch(incoming) is not None
+    correlation_id = incoming if valid and incoming is not None else uuid.uuid4().hex
+    structlog.contextvars.clear_contextvars()
+    structlog.contextvars.bind_contextvars(correlation_id=correlation_id)
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.error("Lỗi không lường trước khi xử lý request (%s)", type(exc).__name__)
+        response = internal_error_response()
+    response.headers[_CORRELATION_HEADER] = correlation_id
+    return response
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    app = FastAPI(title="InsurBank AI Intelligent Service", version=__version__, lifespan=_lifespan)
+    app.state.settings = settings
+    install_problem_handlers(app)
+    app.middleware("http")(_correlation_and_errors)
+    app.include_router(ocr.router)
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:

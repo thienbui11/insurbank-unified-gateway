@@ -140,3 +140,22 @@ async def test_local_failure_after_primary_unavailable_propagates() -> None:
         await FallbackVisionExtractor(primary, local).extract(SYNTHETIC, InvoiceType.HOSPITAL)
 
     assert caught.value.reason is UnavailableReason.CONNECTION
+
+
+class _ReadyCheckedExtractor(StubExtractor):
+    def __init__(self) -> None:
+        super().__init__("ollama")
+        self.checked = 0
+
+    async def check_ready(self) -> None:
+        self.checked += 1
+
+
+async def test_check_ready_delegates_to_local_only() -> None:
+    primary, local = _ReadyCheckedExtractor(), _ReadyCheckedExtractor()
+    await FallbackVisionExtractor(primary, local).check_ready()
+    assert (primary.checked, local.checked) == (0, 1)
+
+
+async def test_check_ready_is_noop_when_local_has_no_check() -> None:
+    await FallbackVisionExtractor(None, StubExtractor("ollama")).check_ready()

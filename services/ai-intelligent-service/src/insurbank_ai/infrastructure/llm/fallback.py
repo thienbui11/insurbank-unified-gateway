@@ -8,7 +8,7 @@
 
 import logging
 from dataclasses import replace
-from typing import Final
+from typing import Final, Protocol, runtime_checkable
 
 from insurbank_ai.application.ocr.data_class import DataClass, read_data_class
 from insurbank_ai.application.ports.vision import (
@@ -34,10 +34,21 @@ _FALLBACK_REASONS: Final[dict[UnavailableReason, str]] = {
 }
 
 
+@runtime_checkable
+class ReadinessCheck(Protocol):
+    async def check_ready(self) -> None: ...
+
+
 class FallbackVisionExtractor:
     def __init__(self, primary: VisionExtractorPort | None, local: VisionExtractorPort) -> None:
         self._primary = primary
         self._local = local
+
+    async def check_ready(self) -> None:
+        """Gọi khi khởi động: kiểm extractor local nếu nó có bước kiểm (Ollama chặn model có thinking
+        hoặc lệch digest ghim bằng `OllamaModelRejected`). Gemini không có bước kiểm khởi động."""
+        if isinstance(self._local, ReadinessCheck):
+            await self._local.check_ready()
 
     async def extract(self, image: bytes, invoice_type: InvoiceType) -> ExtractionResult:
         if self._primary is None:

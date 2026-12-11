@@ -32,6 +32,11 @@ class SubmitOcrJob:
         self._repo = repo
         self._max_bytes = max_bytes
 
+    @property
+    def max_bytes(self) -> int:
+        """Giới hạn kích thước ảnh; biên HTTP dùng để từ chối sớm body quá lớn."""
+        return self._max_bytes
+
     async def __call__(
         self, owner: Owner, invoice_type: InvoiceType, image: bytes, content_type: str
     ) -> JobView:
