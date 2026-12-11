@@ -37,7 +37,8 @@ jobs:
       - run: uv sync
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run --group datagen mypy src evals
+      # tests/evals và tests/integration không chạy mặc định nên chỉ có mypy bắt được lệch chữ ký.
+      - run: uv run --group datagen mypy src evals tests/integration tests/evals
       - run: uv run pytest
       # Bộ sinh ảnh hóa đơn tổng hợp (ADR-0015): render thử 2 ảnh bằng Chromium.
       - run: uv run --group datagen playwright install --with-deps chromium

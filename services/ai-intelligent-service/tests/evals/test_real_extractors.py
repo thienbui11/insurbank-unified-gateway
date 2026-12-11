@@ -13,6 +13,7 @@ from evals.datagen.build import DatasetSet, build
 from evals.ocr.__main__ import _run_real
 from evals.ocr.dataset import load_dataset
 from insurbank_ai.core.config import VisionProvider, get_settings
+from insurbank_ai.infrastructure.einvoice.json_registry import JsonEInvoiceRegistry
 
 pytestmark = pytest.mark.evals
 
@@ -24,7 +25,9 @@ async def test_golden_cases_have_no_extractor_errors(tmp_path_factory: pytest.Te
     out = tmp_path_factory.mktemp("golden")
     dataset = load_dataset(build(DatasetSet.GOLDEN, out=out, render=True).directory)
 
-    result = await _run_real(settings.vision_provider.value, dataset, settings)
+    verifier = JsonEInvoiceRegistry(dataset.directory / "einvoice_registry.json")
+
+    result = await _run_real(settings.vision_provider.value, dataset, settings, verifier)
 
     errors = [(o.document.doc_id, o.error) for o in result.outcomes if o.error is not None]
     assert errors == []
