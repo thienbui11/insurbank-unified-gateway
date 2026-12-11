@@ -42,3 +42,16 @@ jobs:
       # Bộ sinh ảnh hóa đơn tổng hợp (ADR-0015): render thử 2 ảnh bằng Chromium.
       - run: uv run --group datagen playwright install --with-deps chromium
       - run: uv run --group datagen pytest -m render
+
+  # Test tích hợp (Testcontainers, cần Docker): migration Alembic trên PostgreSQL + pgvector thật.
+  integration:
+    runs-on: ubuntu-latest
+    env:
+      VISION_PROVIDER: fake
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run pytest -m integration
