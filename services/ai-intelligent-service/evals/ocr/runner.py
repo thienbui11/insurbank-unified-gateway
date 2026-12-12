@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from evals.ocr.dataset import EvalDataset, EvalDocument
+from insurbank_ai.application.ports.einvoice import EInvoiceVerificationPort
 from insurbank_ai.application.ports.vision import (
     ExtractionResult,
     ExtractionUnparseable,
@@ -18,6 +19,7 @@ from insurbank_ai.application.ports.vision import (
 )
 from insurbank_ai.domain.invoice.extraction import InvoiceExtraction
 from insurbank_ai.domain.invoice.validation import Finding, validate
+from insurbank_ai.domain.invoice.verification import verification_findings
 
 RATE_LIMIT_WAIT_SECONDS: Final = 30
 """Chờ 30 giây nhân số lần thử khi gặp 429: free tier tính theo phút, nên chờ lâu dần là đủ."""
@@ -67,7 +69,9 @@ async def run(
     extractor_id: str,
     *,
     rate_limit_retries: int = 0,
+    verifier: EInvoiceVerificationPort | None = None,
 ) -> RunResult:
+    """`verifier=None` giữ hành vi cũ: chỉ có mã của bộ kiểm tra cứng, không có bước tra cứu HĐĐT."""
     outcomes = []
     model_version = prompt_version = model_digest = None
     for doc in dataset.documents:
@@ -80,9 +84,10 @@ async def run(
         model_version = model_version or result.model_version
         prompt_version = prompt_version or result.prompt_version
         model_digest = model_digest or result.model_digest
-        outcomes.append(
-            DocumentOutcome(doc, result.extraction, validate(result.extraction), raw_output=result.raw_output)
-        )
+        findings = validate(result.extraction)
+        if verifier is not None:
+            findings = (*findings, *verification_findings(await verifier.verify(result.extraction)))
+        outcomes.append(DocumentOutcome(doc, result.extraction, findings, raw_output=result.raw_output))
     return RunResult(extractor_id, model_version, prompt_version, model_digest, tuple(outcomes))
 
 
@@ -92,5 +97,8 @@ def run_sync(
     extractor_id: str,
     *,
     rate_limit_retries: int = 0,
+    verifier: EInvoiceVerificationPort | None = None,
 ) -> RunResult:
-    return asyncio.run(run(dataset, extractor, extractor_id, rate_limit_retries=rate_limit_retries))
+    return asyncio.run(
+        run(dataset, extractor, extractor_id, rate_limit_retries=rate_limit_retries, verifier=verifier)
+    )

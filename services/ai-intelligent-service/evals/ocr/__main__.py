@@ -21,8 +21,10 @@ from evals._console import use_utf8_console
 from evals.ocr.dataset import EvalDataset, answers, load_dataset
 from evals.ocr.report import build_report, write_report
 from evals.ocr.runner import RunResult, run
+from insurbank_ai.application.ports.einvoice import EInvoiceVerificationPort
 from insurbank_ai.application.ports.vision import VisionExtractorPort
 from insurbank_ai.core.config import Settings, get_settings
+from insurbank_ai.infrastructure.einvoice.json_registry import JsonEInvoiceRegistry
 from insurbank_ai.infrastructure.fakes.fake_vision_extractor import FakeProfile, FakeVisionExtractor
 from insurbank_ai.infrastructure.llm.gemini_vision import GeminiVisionExtractor
 from insurbank_ai.infrastructure.llm.ollama_vision import OllamaVisionExtractor
@@ -33,7 +35,9 @@ GEMINI_RATE_LIMIT_RETRIES = 5
 EXTRACTOR_CHOICES = ["gemini", "ollama", *(f"fake:{p.value}" for p in FakeProfile)]
 
 
-async def _run_real(name: str, dataset: EvalDataset, settings: Settings) -> RunResult:
+async def _run_real(
+    name: str, dataset: EvalDataset, settings: Settings, verifier: EInvoiceVerificationPort
+) -> RunResult:
     """Dựng extractor thật, chạy, rồi đóng client HTTP (một client dùng chung: Gemini dùng URL tuyệt đối)."""
     prompt = load_prompt(settings.prompts_dir)
     async with httpx.AsyncClient(base_url=settings.ollama_base_url) as client:
@@ -47,7 +51,9 @@ async def _run_real(name: str, dataset: EvalDataset, settings: Settings) -> RunR
                 timeout=settings.gemini_timeout_seconds,
                 thinking=settings.gemini_thinking,
             )
-            return await run(dataset, extractor, name, rate_limit_retries=GEMINI_RATE_LIMIT_RETRIES)
+            return await run(
+                dataset, extractor, name, rate_limit_retries=GEMINI_RATE_LIMIT_RETRIES, verifier=verifier
+            )
         ollama = OllamaVisionExtractor(
             client,
             model=settings.ollama_vision_model,
@@ -59,7 +65,7 @@ async def _run_real(name: str, dataset: EvalDataset, settings: Settings) -> RunR
         await ollama.check_ready()  # ném OllamaModelRejected nếu model có thinking hoặc sai digest
         if not ollama.ready:
             raise SystemExit(f"Ollama chưa sẵn sàng: kiểm tra {settings.ollama_base_url} đã kéo model chưa")
-        return await run(dataset, ollama, name)
+        return await run(dataset, ollama, name, verifier=verifier)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -82,12 +88,14 @@ def main(argv: list[str] | None = None) -> int:
     dataset = load_dataset(args.dataset)
     if args.limit is not None:
         dataset = replace(dataset, documents=dataset.documents[: args.limit])
+    # Sổ đăng ký do bộ sinh ghi cạnh manifest; thiếu file thì mọi tra cứu là UNAVAILABLE.
+    verifier = JsonEInvoiceRegistry(args.dataset / "einvoice_registry.json")
     if args.extractor.startswith("fake:"):
         profile = FakeProfile(args.extractor.removeprefix("fake:"))
         fake = FakeVisionExtractor(answers(dataset), profile, args.seed)
-        result = asyncio.run(run(dataset, fake, fake.extractor_id))
+        result = asyncio.run(run(dataset, fake, fake.extractor_id, verifier=verifier))
     else:
-        result = asyncio.run(_run_real(args.extractor, dataset, get_settings()))
+        result = asyncio.run(_run_real(args.extractor, dataset, get_settings(), verifier))
     report = build_report(dataset, result, datetime.now(UTC))
     # ":" không hợp lệ trong tên thư mục trên Windows.
     out = args.out or args.dataset / "reports" / args.extractor.replace(":", "-")

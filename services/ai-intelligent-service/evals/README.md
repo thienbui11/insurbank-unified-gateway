@@ -52,12 +52,12 @@ All metrics are split by image quality profile (`CLEAN`, `PHONE`, `POOR`) and re
 
 | Metric | Definition |
 | --- | --- |
-| Field accuracy | Exact match after Unicode NFC and whitespace collapsing; diacritics must match; money matches exactly. Critical fields: `invoice_symbol`, `invoice_no`, `issue_date`, `seller_tax_code`, `buyer_name`, `subtotal`, `vat_amount`, `total_amount`, `amount_in_words`, line count, and `quantity`/`unit_price`/`amount` per line. Lines are compared by index; every field of an extra or missing line counts as wrong. `seller_name` is also reported. |
+| Field accuracy | Exact match after Unicode NFC and whitespace collapsing; diacritics must match; money matches exactly, except `amount_in_words`, which is compared by value (both sides must `parse_words` to the same number, so "mốt"/"một" and "nghìn"/"ngàn" are equal; if either side cannot be parsed it is wrong). `amount_in_words_literal` compares the text verbatim and is reported only. Critical fields: `invoice_symbol`, `invoice_no`, `issue_date`, `seller_tax_code`, `buyer_name`, `subtotal`, `vat_amount`, `total_amount`, `amount_in_words`, line count, and `quantity`/`unit_price`/`amount` per line. Lines are compared by index; every field of an extra or missing line counts as wrong. `seller_name` is also reported. |
 | Document accuracy | Share of documents with every critical field correct. |
-| Caught (recall) | A tampered document is caught if the validator reports at least one of its `expected_findings`. Codes outside that list are counted as unexpected codes. |
+| Caught (recall) | A tampered document is caught if the validator or the e-invoice lookup reports at least one of its expected codes (`evals/ocr/expectations.py`: the table label `expected_findings`, plus `EINVOICE_NOT_FOUND` when the registry has no entry for it, plus `EINVOICE_MISMATCH` when the tampering changed `issue_date` or `total_amount`). The codes are derived from how the spec was built, never by running the checks. Other codes are counted as unexpected codes. |
 | False positive | A code reported on a clean document that the extractor read **exactly right**. If the extractor misread the document, the code is the validator catching a read error, counted separately. |
 | Leak rate | Among documents on which the validator is silent: those with a wrong critical field or a tampering kind the week 5 checks should catch. **The most important metric.** |
-| Not yet detectable | `UNKNOWN_TAX_CODE` (week 6, mock e-invoice lookup) and `DUPLICATE_INVOICE_NO` (Fraud Score) are reported apart, not as 0% recall. |
+| Not yet detectable | `DUPLICATE_INVOICE_NO` (Fraud Score, module 2) is reported apart, not as 0% recall. `UNKNOWN_TAX_CODE` is detectable since the e-invoice lookup (`einvoice_registry.json` next to the manifest, read by the CLI). |
 
 An extractor error on one document marks that document as wrong on every field and is listed in the report; the run continues.
 
