@@ -3,10 +3,16 @@
 Gọi `/api/chat` bằng httpx trực tiếp để phân loại chính xác lỗi và giữ nguyên văn đầu ra.
 Khi khởi động (`check_ready`) từ chối model có khả năng `thinking` (làm chậm và tốn token vô ích,
 có thể cắt cụt JSON) và model sai digest đã ghim (kết quả không tái lập được).
+
+Ollama chưa chạy hoặc chưa kéo model lúc khởi động không phải lỗi vĩnh viễn: `extract` tự kiểm lại
+(tối đa mỗi `READINESS_RECHECK_SECONDS` một lần, theo đồng hồ đơn điệu inject được) trước khi báo
+`NOT_CONFIGURED`, nên không phải khởi động lại service sau khi `ollama pull`.
 """
 
 import base64
 import logging
+import time
+from collections.abc import Callable
 from typing import Any, Final
 
 import httpx
@@ -25,6 +31,8 @@ _logger = logging.getLogger(__name__)
 
 _NUM_CTX: Final = 16384
 _DIGEST_PREFIX: Final = "sha256:"
+READINESS_RECHECK_SECONDS: Final = 30.0
+"""Khoảng cách tối thiểu giữa hai lần kiểm lại model khi chưa sẵn sàng: không dội `/api/show` mỗi job."""
 
 
 class OllamaModelRejected(RuntimeError):  # noqa: N818 - tên theo thiết kế Task 4
@@ -47,6 +55,7 @@ class OllamaVisionExtractor:
         prompt: Prompt,
         timeout: float,
         num_predict: int,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._client = client
         self._model = model
@@ -54,8 +63,10 @@ class OllamaVisionExtractor:
         self._prompt = prompt
         self._timeout = timeout
         self._num_predict = num_predict
+        self._monotonic = monotonic
         self._ready = False
         self._actual_digest: str | None = None
+        self._last_check: float | None = None
 
     @property
     def ready(self) -> bool:
@@ -72,7 +83,10 @@ class OllamaVisionExtractor:
             OllamaModelRejected: model có `thinking` trong `capabilities`, hoặc digest khác giá trị ghim.
         Model chưa kéo về hoặc Ollama không trả lời: không ném, chỉ đặt `ready = False`.
         """
+        # Ghi mốc trước lệnh await đầu tiên: job chạy song song thấy mốc mới và không kiểm trùng.
+        self._last_check = self._monotonic()
         self._ready = False
+        self._actual_digest = None
         try:
             shown = await self._client.post("/api/show", json={"model": self._model}, timeout=self._timeout)
         except httpx.HTTPError as exc:
@@ -112,7 +126,16 @@ class OllamaVisionExtractor:
                 return _normalize_digest(str(entry["digest"]))
         return None
 
+    async def _recheck_if_due(self) -> None:
+        """Kiểm lại model nếu chưa sẵn sàng và đã quá khoảng chờ; `OllamaModelRejected` vẫn ném ra."""
+        if self._ready:
+            return
+        if self._last_check is not None and self._monotonic() - self._last_check < READINESS_RECHECK_SECONDS:
+            return
+        await self.check_ready()
+
     async def extract(self, image: bytes, invoice_type: InvoiceType) -> ExtractionResult:
+        await self._recheck_if_due()
         if not self._ready:
             raise ExtractorUnavailable(
                 UnavailableReason.NOT_CONFIGURED, f"Model Ollama {self._model} chưa sẵn sàng"
@@ -137,7 +160,16 @@ class OllamaVisionExtractor:
             raise ExtractorUnavailable(UnavailableReason.TIMEOUT, type(exc).__name__) from exc
         except httpx.TransportError as exc:
             raise ExtractorUnavailable(UnavailableReason.CONNECTION, type(exc).__name__) from exc
+        try:
+            return self._result(response, invoice_type)
+        except ExtractionUnparseable as unparseable:
+            # Job thất bại vẫn phải truy được model, digest và prompt đã đọc (thiết kế 5.7).
+            unparseable.attach_extractor(
+                self.extractor_id, self._model, self._prompt.version, self._actual_digest
+            )
+            raise
 
+    def _result(self, response: httpx.Response, invoice_type: InvoiceType) -> ExtractionResult:
         status = response.status_code
         if status == httpx.codes.TOO_MANY_REQUESTS:
             raise ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "HTTP 429")

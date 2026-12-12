@@ -133,13 +133,14 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
       KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
 
-  # ---------- Vision LLM dự phòng (ADR-0009). Bật bằng --profile llm ----------
+  # ---------- Vision LLM dự phòng (ADR-0016). Bật bằng --profile llm ----------
   ollama:
-    image: ollama/ollama:0.7.0           # Qwen2.5-VL cần Ollama >= 0.7
+    # Cùng phiên bản đã chạy spike Colab 2026-12-10 (log: "version 0.40.21"); Qwen3-VL cần Ollama >= 0.12.7.
+    image: ollama/ollama:0.40.21
     profiles: ["llm"]
     ports: ["11434:11434"]
     volumes: [ollama-models:/root/.ollama]
-    # Sau khi chạy: docker compose exec ollama ollama pull qwen2.5vl:7b
+    # Sau khi chạy: docker compose exec ollama ollama pull qwen3-vl:8b-instruct
 
 volumes:
   policy-db-data:

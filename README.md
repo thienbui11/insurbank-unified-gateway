@@ -2,7 +2,7 @@
 
 An insurance premium payment gateway and an AI-assisted claim assessment assistant that simulate the **Bancassurance** business: a bank sells insurance and collects premiums from the customer's current account, and the insurer assesses claims with AI support.
 
-> **Status: Week 5 of 12.** Both sides of premium collection are implemented and talk only through Kafka events. An end-to-end suite runs the real jars of both services (two processes each) against Kafka, Schema Registry, PostgreSQL and Redis, covering a normal collection, a retry after insufficient funds, and a lost bank response settled by reconciliation ([tests/e2e](tests/e2e/README.md)). Payment Service handles auto-debit, the manual re-collection API, idempotency, Redis lock, reconciliation of stuck payments and retention jobs. Policy Service publishes due installments, applies payment results, schedules retries and runs the grace period and lapse rules. Both use a transactional outbox/inbox with Avro and are covered by unit tests, ArchUnit rules and Testcontainers integration tests. AI Service has started with deterministic invoice checks and an [OCR evaluation harness](services/ai-intelligent-service/evals/README.md) on synthetic invoices; Vision LLM adapters come in week 6. API Gateway is scaffolded (architecture, contracts) and comes later.
+> **Status: Week 6 of 12.** Both sides of premium collection are implemented and talk only through Kafka events. An end-to-end suite runs the real jars of both services (two processes each) against Kafka, Schema Registry, PostgreSQL and Redis, covering a normal collection, a retry after insufficient funds, and a lost bank response settled by reconciliation ([tests/e2e](tests/e2e/README.md)). Payment Service handles auto-debit, the manual re-collection API, idempotency, Redis lock, reconciliation of stuck payments and retention jobs. Policy Service publishes due installments, applies payment results, schedules retries and runs the grace period and lapse rules. Both use a transactional outbox/inbox with Avro and are covered by unit tests, ArchUnit rules and Testcontainers integration tests. AI Service reads invoices asynchronously: `POST /v1/ocr/invoices` returns `202` with a job, a worker reads the image with Gemini (synthetic images only) or a local Qwen3-VL on Ollama, checks it deterministically in code and against a synthetic e-invoice registry, and the client polls `GET /v1/ocr/jobs/{jobId}` (JWT-owned jobs, RFC 9457 errors, money as decimal strings). An [OCR evaluation harness](services/ai-intelligent-service/evals/README.md) scores the extractors on synthetic invoices. API Gateway is scaffolded (architecture, contracts) and comes later.
 
 ## Architecture overview
 
@@ -26,7 +26,7 @@ flowchart LR
     PAY --- PADB[(payment_db<br/>+ mock_core_bank)]
     PAY --- R[(Redis lock)]
     AI --- VDB[(ai_db + pgvector)]
-    AI -. Gemini Flash / Ollama Qwen2.5-VL .- LLM[Vision LLM]
+    AI -. Gemini Flash / Ollama Qwen3-VL 8b-instruct .- LLM[Vision LLM]
 ```
 
 | Component | Technology | Responsibility |
@@ -34,7 +34,7 @@ flowchart LR
 | `services/api-gateway` | Spring Cloud Gateway | Routing, JWT validation, rate limiting, correlation id |
 | `services/policy-service` | Java 21, Spring Boot 3, Maven | Policies, premium schedules, claim limits; publishes `PremiumDue` and `ClaimApproved`; updates status from payment results |
 | `services/payment-service` | Java 21, Spring Boot 3, Maven | Auto-debit with idempotency, Redis lock, outbox + Kafka, reconciliation, 3-month transaction history |
-| `services/ai-intelligent-service` | Python 3.12, FastAPI, LangChain, pgvector | Invoice OCR (Vision LLM), Claim RAG + Fraud Score, cross-sell pitch |
+| `services/ai-intelligent-service` | Python 3.12, FastAPI, httpx Vision adapters (Gemini primary, Qwen3-VL 8b-instruct on Ollama as fallback), SQLAlchemy + Alembic, pgvector | Async invoice OCR jobs (Vision LLM), Claim RAG + Fraud Score (planned, LangChain), cross-sell pitch |
 | `contracts/` | Avro, OpenAPI 3.1 | Single source of truth for inter-service communication |
 | `infra/` | Docker Compose, Kubernetes (Kustomize), Prometheus, Grafana | Local infrastructure and deployment |
 
@@ -93,7 +93,7 @@ Requirements: Docker 24+, Java 21, Maven 3.9+, Python 3.12, [uv](https://docs.as
 ```bash
 cp .env.example .env                 # set GEMINI_API_KEY if you use Gemini (Windows: copy .env.example .env)
 make infra-up                        # PostgreSQL x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI
-make infra-up-llm                    # adds Ollama (fallback Vision LLM, ~6 GB model download)
+make infra-up-llm                    # adds Ollama (fallback Vision LLM); then `ollama pull qwen3-vl:8b-instruct` (~6 GB)
 make infra-ps
 make infra-down
 ```
@@ -121,6 +121,8 @@ make e2e               # package Payment + Policy, then run tests/e2e (needs Doc
 
 On Windows without `make`, run the Maven commands listed in [tests/e2e/README.md](tests/e2e/README.md).
 
+To run invoice OCR locally (Ollama, `uv run alembic upgrade head`, `VISION_PROVIDER=ollama`), see [services/ai-intelligent-service/README.md](services/ai-intelligent-service/README.md#run-ocr-locally).
+
 ## Key decisions
 
 | Area | Decision | ADR |
@@ -133,7 +135,8 @@ On Windows without `make`, run the Maven commands listed in [tests/e2e/README.md
 | Preventing double charges | Idempotency-Key + partial unique index; the Redis lock is only an optimization layer | [0006](docs/adr/0006-idempotency-and-locking.md) |
 | Collection flow | Two short transactions around the bank call; a timeout becomes `UNKNOWN` | [0007](docs/adr/0007-auto-debit-two-short-transactions.md) |
 | Data conventions | PostgreSQL 16, UUIDv7, `NUMERIC(19,2)`, `VARCHAR + CHECK`, no raw PII | [0008](docs/adr/0008-data-conventions.md) |
-| Vision LLM | Gemini Flash free tier with Ollama + Qwen2.5-VL as fallback; only mock data is sent | [0009](docs/adr/0009-vision-llm-gemini-ollama.md) |
+| Vision LLM | Gemini Flash free tier with Ollama + Qwen2.5-VL as fallback; only mock data is sent (superseded by 0016) | [0009](docs/adr/0009-vision-llm-gemini-ollama.md) |
+| Vision OCR | Gemini primary, Qwen3-VL on Ollama as fallback on availability only; only PNGs labelled `SYNTHETIC` reach Gemini; OCR runs as asynchronous jobs (`202` + poll) | [0016](docs/adr/0016-vision-ocr-fallback-and-async.md) |
 | Fraud Score | Deterministic rules in code; the LLM contributes at most 10 points | [0010](docs/adr/0010-deterministic-fraud-score.md) |
 | Kafka errors | Inbox in TX1, infinite retry + DLT for consumers, relay keeps events `NEW` on Kafka errors, Redis down means fail-closed | [0011](docs/adr/0011-kafka-error-handling-and-relay.md) |
 | Reconciliation | Stuck payments are resolved by inquiring the bank; debit instructions expire | [0012](docs/adr/0012-payment-reconciliation.md) |

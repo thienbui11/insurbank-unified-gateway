@@ -1,20 +1,43 @@
 openapi: 3.1.0
 info:
   title: InsurBank AI Intelligent Service API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     OCR hóa đơn (Module 1), thẩm định bồi thường RAG + Fraud Score (Module 2), cross-sell (Module 3).
     AI chỉ ĐỀ XUẤT; số tiền chi trả cuối cùng do Java quyết định (ADR-0010).
+
+    - **OCR bất đồng bộ** (ADR-0016): `POST /v1/ocr/invoices` trả `202` kèm job, đọc kết quả bằng
+      `GET /v1/ocr/jobs/{jobId}`. Model có thể mất từ vài giây (Gemini) tới vài phút (Ollama chạy CPU).
+    - **Xác thực**: JWT bearer, kiểm chữ ký bằng JWKS của issuer, `iss` và `exp`. Chủ sở hữu job là cặp
+      (`azp`, `sub`) của token; job của chủ khác trả `404` như job không tồn tại.
+    - **Tiền** trong JSON là chuỗi thập phân (`DecimalAmount`), không phải number, để không client nào phải
+      parse tiền thành số thực. Không cố định số chữ số lẻ: `"16300000"`, `"1000.5"`, `"0.25"`.
+    - **Lỗi** theo RFC 9457 (`application/problem+json`), `type` = `https://insurbank.dev/problems/<code>`.
+    - Header tùy chọn `X-Correlation-Id` được ghi vào log và trả lại trong response (sinh mới nếu thiếu
+      hoặc sai dạng).
 servers:
   - url: http://localhost:8080/ai
-    description: Qua API Gateway (local)
+    description: Qua API Gateway (local, StripPrefix=1)
+  - url: http://localhost:8083
+    description: Gọi thẳng AI Service (local)
 security:
   - bearerAuth: []
 paths:
   /v1/ocr/invoices:
     post:
-      operationId: extractInvoice
-      summary: Trích xuất ảnh hóa đơn viện phí / sửa xe thành JSON có cấu trúc
+      operationId: submitInvoiceOcr
+      summary: Nộp ảnh hóa đơn viện phí / sửa xe để trích xuất bất đồng bộ
+      description: |
+        Tạo job `PENDING` và trả ngay `202`. Worker trong service đọc ảnh bằng Vision LLM, kiểm tra cứng bằng
+        code, tra cứu hóa đơn điện tử rồi ghi kết quả vào job.
+
+        - **Gửi trùng** cùng ảnh (SHA-256), cùng `invoiceType`, cùng chủ sở hữu khi job cũ chưa `FAILED` và
+          chưa bị dọn: trả `202` với job đang có (có thể đã `SUCCEEDED`). Ảnh từng `FAILED` thì tạo job mới.
+        - **Cổng dữ liệu giả lập** (ADR-0016): chỉ PNG có chunk tEXt `data_class=SYNTHETIC` mới có thể được gửi
+          lên Gemini; ảnh khác (kể cả mọi JPEG) chỉ đọc bằng model local (Ollama).
+        - Định dạng ảnh xác định bằng magic bytes, không tin `Content-Type` của phần `image`.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
       requestBody:
         required: true
         content:
@@ -23,22 +46,95 @@ paths:
               type: object
               required: [image, invoiceType]
               properties:
-                image: { type: string, contentMediaType: image/png }
-                invoiceType: { type: string, enum: [HOSPITAL, GARAGE] }
+                image:
+                  type: string
+                  contentMediaType: application/octet-stream
+                  description: Ảnh PNG hoặc JPEG, tối đa 5 MB (`OCR_MAX_IMAGE_BYTES`).
+                invoiceType: { $ref: '#/components/schemas/InvoiceType' }
+            encoding:
+              image: { contentType: 'image/png, image/jpeg' }
+      responses:
+        '202':
+          description: Đã nhận (hoặc trùng với job đang có)
+          headers:
+            Location:
+              description: |
+                Đường dẫn **tương đối theo service** tới job, VD `/v1/ocr/jobs/0193a9e2-...`. Gọi qua Gateway thì
+                client tự thêm tiền tố `/ai`.
+              schema: { type: string }
+            Retry-After:
+              description: Số giây nên chờ trước lần GET đầu tiên.
+              schema: { type: integer, examples: [5] }
+            X-Correlation-Id: { $ref: '#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OcrJobAccepted' }
+        '400':
+          description: Body multipart hỏng, VD thiếu `boundary` (`bad-request`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '411':
+          description: |
+            Thiếu `Content-Length` (upload chunked) (`ocr-length-required`). Service kiểm kích thước trước khi đọc
+            body nên cần độ dài khai trước.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '413':
+          description: |
+            Ảnh vượt giới hạn kích thước (`ocr-image-too-large`); `Content-Length` vượt xa giới hạn thì bị từ chối
+            trước khi đọc body.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '415':
+          description: Không phải PNG hoặc JPEG (`ocr-unsupported-media-type`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: |
+            `invoiceType` thiếu hoặc sai (`ocr-invalid-invoice-type`), hoặc thiếu phần `image` (`invalid-request`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/ocr/jobs/{jobId}:
+    get:
+      operationId: getOcrJob
+      summary: Trạng thái và kết quả của một job OCR
+      description: |
+        Hỏi lại theo `Retry-After` tới khi `status` là `SUCCEEDED` hoặc `FAILED`.
+
+        - Job của chủ sở hữu khác, job không tồn tại và `jobId` sai định dạng đều trả **`404`** cùng một body:
+          không lộ việc job có tồn tại (chống IDOR).
+        - Sau `OCR_RESULT_RETENTION_DAYS` ngày (mặc định 7) kể từ khi kết thúc, job bị dọn: vẫn `200` với
+          `status` cũ, `result: null` và `purgedAt`; `extractor` (metadata kiểm toán) được giữ.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
           description: OK
+          headers:
+            X-Correlation-Id: { $ref: '#/components/headers/CorrelationId' }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/InvoiceExtraction' }
-        '422':
-          description: Không trích xuất được (ảnh mờ, sai định dạng)
+              schema: { $ref: '#/components/schemas/OcrJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: Không có job này cho chủ sở hữu hiện tại (`ocr-job-not-found`)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
   /v1/claims/assess:
     post:
       operationId: assessClaim
+      summary: Thẩm định bồi thường (chưa hiện thực, tuần 7)
       requestBody:
         required: true
         content:
@@ -50,8 +146,11 @@ paths:
                 claimId: { type: string }
                 policyNumber: { type: string }
                 productVersion: { type: string, examples: ['SK-2026.1'] }
-                invoice: { $ref: '#/components/schemas/InvoiceExtraction' }
-                remainingLimit: { type: integer, description: VND, số nguyên }
+                invoice:
+                  $ref: '#/components/schemas/InvoiceExtraction'
+                remainingLimit:
+                  $ref: '#/components/schemas/DecimalAmount'
+                  description: Hạn mức bồi thường còn lại (VND) do Policy Service cung cấp.
                 transactionSummary:
                   type: object
                   description: Tổng hợp giao dịch 3 tháng từ Payment Service (tùy chọn)
@@ -61,9 +160,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ClaimAssessment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /v1/cross-sell/pitch:
     post:
       operationId: generatePitch
+      summary: Sinh thông điệp chào bán chéo (chưa hiện thực)
       requestBody:
         required: true
         content:
@@ -95,6 +196,7 @@ paths:
                   promptVersion: { type: string }
   /health:
     get:
+      summary: Kiểm tra service còn sống (không cần xác thực)
       operationId: health
       security: []
       responses:
@@ -105,27 +207,85 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: |
+        Token do issuer `JWT_ISSUER_URI` cấp; khóa lấy từ `{JWT_ISSUER_URI}/.well-known/openid-configuration`.
+        Kiểm chữ ký (chỉ thuật toán bất đối xứng), `iss`, `exp`; bắt buộc có `sub`. Không kiểm `aud`.
+  parameters:
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Mã tương quan cho log, 1-64 ký tự `[A-Za-z0-9._-]`; sai dạng thì bị thay bằng mã mới.
+      schema: { type: string, maxLength: 64 }
+  headers:
+    CorrelationId:
+      description: Mã tương quan của request (của client nếu hợp lệ, không thì do service sinh).
+      schema: { type: string }
+  responses:
+    Unauthorized:
+      description: Thiếu token, token sai chữ ký, sai issuer hoặc hết hạn (`unauthorized`)
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, examples: [Bearer] }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    DecimalAmount:
+      type: string
+      pattern: '^\d{1,17}(\.\d{1,2})?$'
+      description: |
+        Số tiền VND dạng chuỗi thập phân, **không cố định số chữ số lẻ**: phần lẻ chỉ có khi khác 0 và không có
+        số 0 thừa ở cuối (`"16300000"`, `"1000.5"`, `"0.25"`). Phía Java đọc thẳng thành `BigDecimal`, so sánh bằng
+        `compareTo`. Không âm, tối đa 17 chữ số phần nguyên và 2 chữ số lẻ (`NUMERIC(19,2)`).
+      examples: ['16300000', '1000.5']
+    InvoiceType:
+      type: string
+      enum: [HOSPITAL, GARAGE, REPAIR_SLIP_HANDWRITTEN]
+      description: '`REPAIR_SLIP_HANDWRITTEN`: phiếu sửa chữa viết tay, không phải hóa đơn điện tử.'
     LineItem:
       type: object
-      required: [description, quantity, unit_price, amount]
+      description: Dòng hàng như in trên chứng từ; mọi trường có thể `null` khi model không đọc được.
       properties:
-        description: { type: string }
+        description: { type: [string, 'null'] }
         item_code: { type: [string, 'null'] }
-        quantity: { type: integer, exclusiveMinimum: 0 }
-        unit_price: { type: integer, minimum: 0 }
-        amount: { type: integer, minimum: 0 }
+        unit: { type: [string, 'null'] }
+        quantity:
+          type: [integer, string, 'null']
+          description: Số nguyên khi số lượng nguyên; chuỗi thập phân khi có phần lẻ (VD `"1.5"`).
+        unit_price:
+          oneOf:
+            - $ref: '#/components/schemas/DecimalAmount'
+            - type: 'null'
+        amount:
+          oneOf:
+            - $ref: '#/components/schemas/DecimalAmount'
+            - type: 'null'
+        vat_rate:
+          type: [string, 'null']
+          enum: [KCT, '0', '5', '8', '10', null]
+          description: Thuế suất in trên dòng (%); `KCT` = không chịu thuế.
     InvoiceExtraction:
       type: object
-      required: [invoice_type, invoice_no, seller_name, seller_tax_code, buyer_name, issue_date, line_items, total_amount]
+      description: |
+        Kết quả trích xuất (schema 2). Chép đúng chữ in, không tính, không sửa: trường không in trên ảnh là `null`.
+        Mọi trường trừ `invoice_type` có thể `null`; trường bắt buộc theo loại chứng từ do bộ kiểm tra báo
+        (finding `MISSING_REQUIRED_FIELD`), không do schema.
+      required: [invoice_type]
       properties:
-        invoice_type: { type: string, enum: [HOSPITAL, GARAGE] }
-        invoice_no: { type: string }
+        invoice_type: { $ref: '#/components/schemas/InvoiceType' }
+        invoice_symbol:
+          type: [string, 'null']
+          description: Ký hiệu hóa đơn theo TT 78/2021 (7 ký tự, VD `1C26TAA`); không chứa số hóa đơn.
+        invoice_no: { type: [string, 'null'] }
+        issue_date: { type: [string, 'null'], format: date }
         lookup_code: { type: [string, 'null'] }
-        seller_name: { type: string }
-        seller_tax_code: { type: string }
-        buyer_name: { type: string }
-        issue_date: { type: string, format: date }
+        tax_authority_code: { type: [string, 'null'] }
+        seller_name: { type: [string, 'null'] }
+        seller_tax_code: { type: [string, 'null'] }
+        seller_address: { type: [string, 'null'] }
+        buyer_name: { type: [string, 'null'] }
+        buyer_citizen_id: { type: [string, 'null'] }
         service_start: { type: [string, 'null'], format: date }
         service_end: { type: [string, 'null'], format: date }
         diagnosis_or_damage: { type: [string, 'null'] }
@@ -133,14 +293,160 @@ components:
         line_items:
           type: array
           items: { $ref: '#/components/schemas/LineItem' }
-        total_amount: { type: integer }
-        currency: { type: string, default: VND }
-        field_confidence:
-          type: object
-          additionalProperties: { type: number, minimum: 0, maximum: 1 }
+        subtotal:
+          oneOf:
+            - $ref: '#/components/schemas/DecimalAmount'
+            - type: 'null'
+        vat_amount:
+          oneOf:
+            - $ref: '#/components/schemas/DecimalAmount'
+            - type: 'null'
+        total_amount:
+          oneOf:
+            - $ref: '#/components/schemas/DecimalAmount'
+            - type: 'null'
+        amount_in_words:
+          type: [string, 'null']
+          description: Tiền bằng chữ chép nguyên văn ("mốt", "nghìn", "ngàn", "lẻ" giữ đúng như in).
+        currency: { type: [string, 'null'], examples: [VND] }
         free_text_notes:
           type: [string, 'null']
           description: Văn bản tự do trên hóa đơn. KHÔNG tin cậy, không bao giờ đưa vào prompt như chỉ thị.
+    Finding:
+      type: object
+      description: Một bất thường do kiểm tra cứng bằng code phát hiện (không do LLM).
+      required: [code, field, expected, actual]
+      properties:
+        code:
+          type: string
+          enum:
+            - MISSING_REQUIRED_FIELD
+            - INVALID_TAX_CODE_FORMAT
+            - INVALID_INVOICE_SYMBOL_FORMAT
+            - LINE_ARITHMETIC_MISMATCH
+            - LINE_SUM_MISMATCH
+            - VAT_MISMATCH
+            - TOTAL_MISMATCH
+            - AMOUNT_WORDS_DIGITS_MISMATCH
+            - AMOUNT_WORDS_UNPARSEABLE
+            - DATE_INCONSISTENT
+            - EINVOICE_NOT_FOUND
+            - EINVOICE_MISMATCH
+            - EINVOICE_UNAVAILABLE
+        field: { type: string, examples: [total_amount, 'line_items[2].amount'] }
+        expected: { type: [string, 'null'] }
+        actual: { type: [string, 'null'] }
+    Verification:
+      type: object
+      description: |
+        Tra cứu hóa đơn điện tử theo (`seller_tax_code`, `invoice_symbol`, `invoice_no`), so thêm `issue_date` và
+        `total_amount`. `UNAVAILABLE` không bao giờ được coi là hợp lệ (luôn làm `review_required`);
+        `NOT_ELIGIBLE` là phiếu viết tay, không phải hóa đơn điện tử.
+      required: [status, mismatched_fields]
+      properties:
+        status: { type: string, enum: [VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE, NOT_ELIGIBLE] }
+        mismatched_fields:
+          type: array
+          items: { type: string, examples: [total_amount, issue_date] }
+    OcrResult:
+      type: object
+      required:
+        [extraction, findings, verification, field_confidence, confidence_table, review_required, review_reasons]
+      properties:
+        extraction: { $ref: '#/components/schemas/InvoiceExtraction' }
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/Finding' }
+        verification: { $ref: '#/components/schemas/Verification' }
+        field_confidence:
+          type: object
+          description: |
+            **Tỷ lệ đúng đã đo**, không phải điểm LLM tự khai: với mỗi trường trọng yếu, là tỷ lệ đọc đúng mà bộ
+            chấm điểm đo được trên tập hiệu chỉnh, cùng model, cùng digest, cùng phiên bản prompt, trong cùng
+            tình huống kiểm tra của lần đọc này (`MISSING`, `FLAGGED`, `CROSS_CHECKED`, `FORMAT_ONLY`,
+            `UNCHECKED`), làm trơn Laplace `(hits + 1) / (n + 2)`.
+            Không có bảng độ tin cậy khớp model + digest + prompt thì **mọi giá trị là `null`** và
+            `confidence_table` là `null` (VD Gemini trước khi đo, Ollama 4b chạy CPU).
+          propertyNames:
+            enum:
+              - invoice_symbol
+              - invoice_no
+              - issue_date
+              - seller_tax_code
+              - buyer_name
+              - subtotal
+              - vat_amount
+              - total_amount
+              - amount_in_words
+          additionalProperties:
+            type: [number, 'null']
+            minimum: 0
+            maximum: 1
+        confidence_table:
+          type: [string, 'null']
+          description: Định danh bảng độ tin cậy đã dùng; `null` khi không có bảng khớp.
+        review_required:
+          type: boolean
+          description: '`true` khi có ít nhất một finding (kể cả tra cứu HĐĐT khác `VERIFIED` / `NOT_ELIGIBLE`).'
+        review_reasons:
+          type: array
+          description: Các mã finding duy nhất, theo thứ tự xuất hiện.
+          items: { type: string }
+    ExtractorInfo:
+      type: object
+      description: Dấu vết kiểm toán của lần đọc (thành công hoặc trả đầu ra hỏng); giữ lại kể cả sau khi dọn dữ liệu.
+      properties:
+        provider: { type: [string, 'null'], examples: [gemini, ollama] }
+        model: { type: [string, 'null'], examples: [gemini-2.5-flash, 'qwen3-vl:8b-instruct'] }
+        modelDigest: { type: [string, 'null'], description: 'Digest model Ollama; `null` với Gemini.' }
+        promptVersion: { type: [string, 'null'], examples: [v1] }
+        fallbackReason:
+          type: [string, 'null']
+          description: Vì sao không dùng Gemini cho lần đọc này; `null` khi không dự phòng.
+          examples: [GEMINI_RATE_LIMITED, GEMINI_UNAVAILABLE, GEMINI_AUTH, GEMINI_BLOCKED, NOT_SYNTHETIC]
+    OcrJobStatus:
+      type: string
+      enum: [PENDING, PROCESSING, SUCCEEDED, FAILED]
+    OcrJobAccepted:
+      type: object
+      required: [jobId, status]
+      properties:
+        jobId: { type: string, format: uuid, description: UUIDv7 }
+        status: { $ref: '#/components/schemas/OcrJobStatus' }
+    OcrJob:
+      type: object
+      required: [jobId, status, createdAt, completedAt, failureReason, purgedAt, result, extractor]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/OcrJobStatus' }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: [string, 'null'], format: date-time }
+        failureReason:
+          type: [string, 'null']
+          description: |
+            Có khi `FAILED`. `EXTRACTION_UNPARSEABLE`: model trả lời nhưng không đọc được (hoặc số tiền ngoài
+            `DecimalAmount`), không thử lại; `EXTRACTORS_UNAVAILABLE`: mọi model không trả lời sau 3 lần nhận
+            (chờ 30 s rồi 2 phút); `ATTEMPTS_EXHAUSTED`: hết hạn giữ ở lần nhận thứ 3; `PROCESSING_ERROR`: lỗi
+            nội bộ của service (không phải của model) ở lần nhận thứ 3, các lần trước được thử lại như khi model
+            không trả lời. Cả bốn đều chuyển duyệt tay.
+          examples: [EXTRACTION_UNPARSEABLE, EXTRACTORS_UNAVAILABLE, ATTEMPTS_EXHAUSTED, PROCESSING_ERROR]
+        purgedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Thời điểm nội dung job bị dọn (ảnh, `result`); khi có giá trị thì `result` là `null`.
+        result:
+          description: Có khi `SUCCEEDED` và chưa bị dọn.
+          oneOf:
+            - $ref: '#/components/schemas/OcrResult'
+            - type: 'null'
+        extractor:
+          description: |
+            Model, digest, prompt đã đọc ảnh và lý do dự phòng. Có khi `SUCCEEDED` và cả khi `FAILED` /
+            `EXTRACTION_UNPARSEABLE` (model nào, prompt nào đã trả đầu ra hỏng). `null` khi chưa có model nào trả
+            lời: job chưa kết thúc, hoặc `FAILED` vì mọi model không trả lời / hết lượt.
+          oneOf:
+            - $ref: '#/components/schemas/ExtractorInfo'
+            - type: 'null'
     FraudSignal:
       type: object
       required: [code, weight, evidence]
@@ -154,8 +460,10 @@ components:
       properties:
         claim_id: { type: string }
         decision: { type: string, enum: [APPROVE, PARTIAL, REJECT, MANUAL_REVIEW, SIU_REFERRAL] }
-        claimed_amount: { type: integer }
-        approved_amount: { type: integer }
+        claimed_amount: { $ref: '#/components/schemas/DecimalAmount' }
+        approved_amount:
+          $ref: '#/components/schemas/DecimalAmount'
+          description: Đề xuất của AI; Policy Service quyết định số chi trả cuối cùng (trừ hạn mức).
         cited_clauses:
           type: array
           items: { type: string }
@@ -167,10 +475,23 @@ components:
         customer_letter: { type: string }
     Problem:
       type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status, code]
       properties:
-        type: { type: string, format: uri }
+        type:
+          type: string
+          format: uri
+          description: '`https://insurbank.dev/problems/<code dạng kebab-case>`'
+          examples:
+            - https://insurbank.dev/problems/ocr-image-too-large
+            - https://insurbank.dev/problems/ocr-length-required
+            - https://insurbank.dev/problems/ocr-unsupported-media-type
+            - https://insurbank.dev/problems/ocr-invalid-invoice-type
+            - https://insurbank.dev/problems/ocr-job-not-found
+            - https://insurbank.dev/problems/unauthorized
+            - https://insurbank.dev/problems/bad-request
         title: { type: string }
         status: { type: integer }
-        detail: { type: string }
-        code: { type: string }
+        detail: { type: string, description: 'Không bao giờ chứa stack trace, SQL hay giá trị client gửi lên.' }
+        code: { type: string, description: 'Mã lỗi ổn định dạng UPPER_SNAKE, VD OCR_JOB_NOT_FOUND' }
         correlationId: { type: string }

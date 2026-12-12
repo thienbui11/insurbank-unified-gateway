@@ -18,6 +18,8 @@ dependencies = [
     "httpx>=0.27",
     "structlog>=24.4",
     "prometheus-client>=0.21",
+    "pyjwt[crypto]>=2.10",
+    "python-multipart>=0.0.20",
 ]
 
 [dependency-groups]
@@ -64,6 +66,10 @@ src = ["src", "."]          # "." để gói `evals` (công cụ đo, ngoài whe
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF"]
 ignore = ["RUF001", "RUF002", "RUF003"]   # cho phép ký tự tiếng Việt trong chuỗi/comment
+
+[tool.ruff.lint.isort]
+# Thư mục `alembic/` ở gốc service không phải thư viện alembic.
+known-third-party = ["alembic"]
 
 [tool.ruff.lint.per-file-ignores]
 # S311: test cố ý dùng random có seed để tái lập, không dùng cho mật mã.
