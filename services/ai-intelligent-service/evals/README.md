@@ -22,13 +22,21 @@ uv run --group datagen playwright install chromium     # once, for PNG rendering
 uv run --group datagen python -m evals.datagen build --set calibration
 uv run python -m evals.datagen build --set calibration --no-render     # HTML only, no browser
 
-# 2. Score an extractor on it (week 5: fake extractors only; Gemini and Ollama arrive in week 6)
+# 2. Score an extractor on it
 uv run python -m evals.ocr run \
     --dataset ../../mock-data/claims/generated/gen1-seed20261115/calibration \
     --extractor fake:PERFECT
+
+# 3. Score a real model (configured through .env; --limit N runs only the first N documents)
+uv run python -m evals.ocr run --dataset ../../mock-data/claims/generated/gen1-seed20261115/golden --extractor ollama
+uv run python -m evals.ocr run --dataset ../../mock-data/claims/generated/gen1-seed20261115/golden --extractor gemini --limit 3
 ```
 
-Reports are written to `<dataset>/reports/<extractor>/report.{json,md}`, inside the git-ignored `generated/` folder. Week 5 commits no reports: fake extractors have nothing to compare.
+`--extractor` takes `gemini`, `ollama` or `fake:<PROFILE>`. Real extractors are called directly, **not** through the fallback chain: the goal is to measure one specific model. On HTTP 429 the Gemini run waits 30 s x attempt number and retries (up to 5 times per document); Ollama is checked before the run (thinking models and a wrong pinned digest are rejected).
+
+Reports are written to `<dataset>/reports/<extractor>/`, inside the git-ignored `generated/` folder: `report.json`, `report.md` and `extractions.jsonl` (one line per document: parsed extraction or `null`, error, the model's raw output, model, digest, prompt version). Fake extractors have nothing to compare, so no reports are committed.
+
+The `evals`-marked test `tests/evals/test_real_extractors.py` runs the 12 golden documents through the provider in `VISION_PROVIDER` and only asserts that no extractor error occurs: `uv run pytest -m evals tests/evals`.
 
 | Fake profile | Behaviour | What it proves |
 | --- | --- | --- |
