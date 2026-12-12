@@ -196,6 +196,7 @@ paths:
                   promptVersion: { type: string }
   /health:
     get:
+      summary: Kiểm tra service còn sống (không cần xác thực)
       operationId: health
       security: []
       responses:
@@ -491,6 +492,6 @@ components:
             - https://insurbank.dev/problems/bad-request
         title: { type: string }
         status: { type: integer }
-        detail: { type: string, description: Không bao giờ chứa stack trace, SQL hay giá trị client gửi lên. }
+        detail: { type: string, description: 'Không bao giờ chứa stack trace, SQL hay giá trị client gửi lên.' }
         code: { type: string, description: 'Mã lỗi ổn định dạng UPPER_SNAKE, VD OCR_JOB_NOT_FOUND' }
         correlationId: { type: string }
