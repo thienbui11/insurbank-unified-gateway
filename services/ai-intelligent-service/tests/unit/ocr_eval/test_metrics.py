@@ -9,7 +9,16 @@ from dataclasses import replace
 from decimal import Decimal
 
 from evals.datagen.spec import QualityProfile, TamperKind
-from evals.ocr.metrics import ALL, Ratio, is_leaked, same, summarize, summarize_by_profile
+from evals.ocr.metrics import (
+    ALL,
+    EXTRA_FIELDS,
+    Ratio,
+    is_leaked,
+    same,
+    summarize,
+    summarize_by_profile,
+    words_same_value,
+)
 from evals.ocr.runner import DocumentOutcome
 from insurbank_ai.domain.invoice.validation import Finding, FindingCode
 
@@ -115,3 +124,43 @@ def test_summary_is_split_by_quality_profile(outcome: Outcome) -> None:
     assert list(groups) == [ALL, "CLEAN", "POOR"]
     assert groups[ALL].documents == 2
     assert groups["POOR"].kinds[TamperKind.TOTAL_OVERWRITE].caught == 1
+
+
+def test_amount_in_words_synonym_counts_as_correct(outcome: Outcome) -> None:
+    truth = outcome("H1").document.truth
+    assert truth.amount_in_words is not None
+    synonym = truth.amount_in_words.replace("mốt", "một").replace("nghìn", "ngàn")
+    swapped = truth.amount_in_words.replace("nghìn", "ngàn").replace("một", "mốt")
+    assert synonym != truth.amount_in_words or swapped != truth.amount_in_words
+    for words in (synonym, swapped):
+        s = summarize([outcome("H1", read=replace(truth, amount_in_words=words))])
+        assert s.field_accuracy["amount_in_words"] == Ratio(1, 1)
+        assert s.document_accuracy == Ratio(1, 1)
+
+
+def test_literal_mismatch_reported_in_extra_field(outcome: Outcome) -> None:
+    truth = outcome("H1").document.truth
+    assert truth.amount_in_words is not None
+    words = truth.amount_in_words.replace("nghìn", "ngàn")
+    assert words != truth.amount_in_words
+    s = summarize([outcome("H1", read=replace(truth, amount_in_words=words))])
+    assert s.field_accuracy["amount_in_words_literal"] == Ratio(0, 1)
+    assert s.field_accuracy["amount_in_words"] == Ratio(1, 1)
+    assert "amount_in_words_literal" in EXTRA_FIELDS
+
+
+def test_unparseable_words_on_either_side_is_wrong() -> None:
+    assert not words_same_value("không phải số tiền", "hai mươi triệu đồng")
+    assert not words_same_value("hai mươi triệu đồng", "không phải số tiền")
+    assert not words_same_value("xyz", "xyz")
+    assert not words_same_value("", "")
+    assert not words_same_value("hai mươi triệu đồng", None)
+    assert words_same_value(None, None)
+
+
+def test_confidence_fields_equal_eval_critical_fields() -> None:
+    """Hai danh sách phải giống hệt về giá trị lẫn thứ tự: độ tin cậy đo đúng các trường eval chấm."""
+    from evals.ocr.metrics import CRITICAL_FIELDS
+    from insurbank_ai.domain.invoice.confidence import CONFIDENCE_FIELDS
+
+    assert CONFIDENCE_FIELDS == CRITICAL_FIELDS
