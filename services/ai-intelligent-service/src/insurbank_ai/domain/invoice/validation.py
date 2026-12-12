@@ -81,18 +81,52 @@ TT 32/2025/TT-BTC thay thế TT 78 từ giữa năm 2025; chưa xác minh đư�
 """
 
 
+class CheckKind(StrEnum):
+    """Các kiểm tra cứng có thể chạy; dùng để biết trường nào thực sự được đối chiếu."""
+
+    FORMAT_TAX_CODE = "FORMAT_TAX_CODE"
+    FORMAT_SYMBOL = "FORMAT_SYMBOL"
+    LINE_ARITHMETIC = "LINE_ARITHMETIC"
+    LINE_SUM = "LINE_SUM"
+    VAT = "VAT"
+    TOTAL = "TOTAL"
+    AMOUNT_WORDS = "AMOUNT_WORDS"
+    DATES = "DATES"
+
+
+@dataclass(frozen=True)
+class ValidationOutcome:
+    findings: tuple[Finding, ...]
+    checks_run: frozenset[CheckKind]
+    """Kiểm tra đủ dữ liệu đầu vào để chạy, kể cả khi không phát hiện gì. Kiểm tra thiếu đầu vào
+    không có mặt ở đây: im lặng vì không chạy khác với im lặng vì đã đối chiếu và khớp."""
+
+
 def validate(extraction: InvoiceExtraction) -> tuple[Finding, ...]:
     """Chạy mọi kiểm tra cứng; tuple rỗng nghĩa là không phát hiện gì."""
-    return (
-        *_check_required(extraction),
-        *_check_formats(extraction),
-        *_check_line_arithmetic(extraction),
-        *_check_line_sum(extraction),
-        *_check_vat(extraction),
-        *_check_total(extraction),
-        *_check_amount_words(extraction),
-        *_check_dates(extraction),
+    return validate_detailed(extraction).findings
+
+
+def validate_detailed(extraction: InvoiceExtraction) -> ValidationOutcome:
+    """Như `validate` nhưng ghi lại kiểm tra nào đã chạy (thứ tự findings giữ nguyên)."""
+    findings: list[Finding] = list(_check_required(extraction))
+    run: set[CheckKind] = set()
+    checks = (
+        (CheckKind.FORMAT_TAX_CODE, _check_tax_code_format),
+        (CheckKind.FORMAT_SYMBOL, _check_symbol_format),
+        (CheckKind.LINE_ARITHMETIC, _check_line_arithmetic),
+        (CheckKind.LINE_SUM, _check_line_sum),
+        (CheckKind.VAT, _check_vat),
+        (CheckKind.TOTAL, _check_total),
+        (CheckKind.AMOUNT_WORDS, _check_amount_words),
+        (CheckKind.DATES, _check_dates),
     )
+    for kind, check in checks:
+        result = check(extraction)
+        if result is not None:  # None = thiếu đầu vào, kiểm tra không chạy
+            run.add(kind)
+            findings.extend(result)
+    return ValidationOutcome(tuple(findings), frozenset(run))
 
 
 def required_fields(invoice_type: InvoiceType) -> tuple[str, ...]:
@@ -115,60 +149,83 @@ def _is_missing(value: object) -> bool:
     return value is None or value == ()
 
 
-def _check_formats(x: InvoiceExtraction) -> Iterator[Finding]:
-    if x.seller_tax_code and not _TAX_CODE.fullmatch(x.seller_tax_code.strip()):
-        yield Finding(
+def _check_tax_code_format(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
+    if not x.seller_tax_code:
+        return None
+    if _TAX_CODE.fullmatch(x.seller_tax_code.strip()):
+        return ()
+    return (
+        Finding(
             FindingCode.INVALID_TAX_CODE_FORMAT,
             "seller_tax_code",
             "10 chữ số hoặc 10-3 chữ số",
             x.seller_tax_code,
             "MST người bán sai định dạng",
-        )
+        ),
+    )
+
+
+def _check_symbol_format(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
     e_invoice = x.invoice_type in (InvoiceType.HOSPITAL, InvoiceType.GARAGE)
-    if e_invoice and x.invoice_symbol and not _INVOICE_SYMBOL.fullmatch(x.invoice_symbol.strip()):
-        yield Finding(
+    if not (e_invoice and x.invoice_symbol):
+        return None
+    if _INVOICE_SYMBOL.fullmatch(x.invoice_symbol.strip()):
+        return ()
+    return (
+        Finding(
             FindingCode.INVALID_INVOICE_SYMBOL_FORMAT,
             "invoice_symbol",
             "mẫu số + ký hiệu theo TT 78/2021, VD 1C26TAA",
             x.invoice_symbol,
             "Ký hiệu hóa đơn sai định dạng",
-        )
+        ),
+    )
 
 
-def _check_line_arithmetic(x: InvoiceExtraction) -> Iterator[Finding]:
+def _check_line_arithmetic(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
+    # Mỗi dòng kiểm riêng; chạy khi có ít nhất một dòng đủ số lượng, đơn giá, thành tiền.
+    findings: list[Finding] = []
+    ran = False
     for index, line in enumerate(x.line_items):
         if line.quantity is None or line.unit_price is None or line.amount is None:
             continue
+        ran = True
         expected = line.quantity * line.unit_price
         if expected != line.amount:
-            yield Finding(
-                FindingCode.LINE_ARITHMETIC_MISMATCH,
-                f"line_items[{index}].amount",
-                _money(expected),
-                _money(line.amount),
-                f"Dòng {index + 1}: số lượng × đơn giá khác thành tiền",
+            findings.append(
+                Finding(
+                    FindingCode.LINE_ARITHMETIC_MISMATCH,
+                    f"line_items[{index}].amount",
+                    _money(expected),
+                    _money(line.amount),
+                    f"Dòng {index + 1}: số lượng × đơn giá khác thành tiền",
+                )
             )
+    return tuple(findings) if ran else None
 
 
-def _check_line_sum(x: InvoiceExtraction) -> Iterator[Finding]:
+def _check_line_sum(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
     amounts = _line_amounts(x)
     if amounts is None or x.subtotal is None:
-        return
+        return None
     expected = sum(amounts, Decimal(0))
-    if expected != x.subtotal:
-        yield Finding(
+    if expected == x.subtotal:
+        return ()
+    return (
+        Finding(
             FindingCode.LINE_SUM_MISMATCH,
             "subtotal",
             _money(expected),
             _money(x.subtotal),
             "Tổng thành tiền các dòng khác cộng tiền hàng",
-        )
+        ),
+    )
 
 
-def _check_vat(x: InvoiceExtraction) -> Iterator[Finding]:
+def _check_vat(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
     rates = _line_rates(x)
     if x.vat_amount is None or rates is None:
-        return
+        return None
     distinct = set(rates)
     if len(distinct) == 1 and x.subtotal is not None:
         # Một thuế suất: tính trên cộng tiền hàng đã in, để lỗi cộng dòng chỉ báo một mã (LINE_SUM).
@@ -176,7 +233,7 @@ def _check_vat(x: InvoiceExtraction) -> Iterator[Finding]:
     else:
         amounts = _line_amounts(x)
         if amounts is None:
-            return
+            return None
         expected = sum(
             (
                 vat_amount(
@@ -186,87 +243,107 @@ def _check_vat(x: InvoiceExtraction) -> Iterator[Finding]:
             ),
             Decimal(0),
         )
-    if expected != x.vat_amount:
-        yield Finding(
+    if expected == x.vat_amount:
+        return ()
+    return (
+        Finding(
             FindingCode.VAT_MISMATCH,
             "vat_amount",
             _money(expected),
             _money(x.vat_amount),
             "Tiền thuế khác thuế suất × tiền hàng",
-        )
+        ),
+    )
 
 
-def _check_total(x: InvoiceExtraction) -> Iterator[Finding]:
+def _check_total(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
     if x.subtotal is None or x.total_amount is None:
-        return
+        return None
     vat = x.vat_amount
     if vat is None:
         rates = _line_rates(x)
         if rates is None or any(rate.is_taxable for rate in rates):
-            return  # Có thuế nhưng không đọc được tiền thuế: không đủ dữ liệu để kết luận.
+            return None  # Có thuế nhưng không đọc được tiền thuế: không đủ dữ liệu để kết luận.
         vat = Decimal(0)
     expected = x.subtotal + vat
-    if expected != x.total_amount:
-        yield Finding(
+    if expected == x.total_amount:
+        return ()
+    return (
+        Finding(
             FindingCode.TOTAL_MISMATCH,
             "total_amount",
             _money(expected),
             _money(x.total_amount),
             "Cộng tiền hàng + thuế khác tổng thanh toán",
-        )
+        ),
+    )
 
 
-def _check_amount_words(x: InvoiceExtraction) -> Iterator[Finding]:
+def _check_amount_words(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
     if x.amount_in_words is None or not x.amount_in_words.strip() or x.total_amount is None:
-        return
+        return None
     try:
         in_words = parse_words(x.amount_in_words)
     except AmountWordsParseError:
-        yield Finding(
-            FindingCode.AMOUNT_WORDS_UNPARSEABLE,
-            "amount_in_words",
-            None,
-            None,
-            "Không đọc được số tiền bằng chữ",
+        return (
+            Finding(
+                FindingCode.AMOUNT_WORDS_UNPARSEABLE,
+                "amount_in_words",
+                None,
+                None,
+                "Không đọc được số tiền bằng chữ",
+            ),
         )
-        return
-    if Decimal(in_words) != x.total_amount:
-        yield Finding(
+    if Decimal(in_words) == x.total_amount:
+        return ()
+    return (
+        Finding(
             FindingCode.AMOUNT_WORDS_DIGITS_MISMATCH,
             "amount_in_words",
             _money(x.total_amount),
             _money(Decimal(in_words)),
             "Số tiền bằng chữ khác tổng bằng số",
-        )
+        ),
+    )
 
 
-def _check_dates(x: InvoiceExtraction) -> Iterator[Finding]:
+def _check_dates(x: InvoiceExtraction) -> tuple[Finding, ...] | None:
     start, end, issued = x.service_start, x.service_end, x.issue_date
+    if not ((start and end) or (issued and start) or (issued and end)):
+        return None  # Không có cặp ngày nào để so sánh.
+    findings: list[Finding] = []
     if start is not None and end is not None and start > end:
-        yield Finding(
-            FindingCode.DATE_INCONSISTENT,
-            "service_end",
-            f">= {start.isoformat()}",
-            end.isoformat(),
-            "Ngày kết thúc trước ngày bắt đầu",
+        findings.append(
+            Finding(
+                FindingCode.DATE_INCONSISTENT,
+                "service_end",
+                f">= {start.isoformat()}",
+                end.isoformat(),
+                "Ngày kết thúc trước ngày bắt đầu",
+            )
         )
     if issued is not None and start is not None and issued < start:
-        yield Finding(
-            FindingCode.DATE_INCONSISTENT,
-            "issue_date",
-            f">= {start.isoformat()}",
-            issued.isoformat(),
-            "Hóa đơn lập trước ngày bắt đầu điều trị/sửa chữa",
+        findings.append(
+            Finding(
+                FindingCode.DATE_INCONSISTENT,
+                "issue_date",
+                f">= {start.isoformat()}",
+                issued.isoformat(),
+                "Hóa đơn lập trước ngày bắt đầu điều trị/sửa chữa",
+            )
         )
     if issued is not None and end is not None and issued > end + timedelta(days=ISSUE_DATE_GRACE_DAYS):
         latest = end + timedelta(days=ISSUE_DATE_GRACE_DAYS)
-        yield Finding(
-            FindingCode.DATE_INCONSISTENT,
-            "issue_date",
-            f"<= {latest.isoformat()}",
-            issued.isoformat(),
-            f"Hóa đơn lập quá {ISSUE_DATE_GRACE_DAYS} ngày sau ngày kết thúc",
+        findings.append(
+            Finding(
+                FindingCode.DATE_INCONSISTENT,
+                "issue_date",
+                f"<= {latest.isoformat()}",
+                issued.isoformat(),
+                f"Hóa đơn lập quá {ISSUE_DATE_GRACE_DAYS} ngày sau ngày kết thúc",
+            )
         )
+    return tuple(findings)
 
 
 def _line_amounts(x: InvoiceExtraction) -> list[Decimal] | None:
