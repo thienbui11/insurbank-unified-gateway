@@ -23,6 +23,7 @@ from evals.ocr.metrics import (
     summarize_by_profile,
 )
 from evals.ocr.runner import RunResult
+from insurbank_ai.application.ocr.codec import invoice_to_dict
 
 REPORT_SCHEMA_VERSION: Final = "1"
 SYNTHETIC_WARNING: Final = (
@@ -194,7 +195,26 @@ def render_markdown(report: Report) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_report(directory: Path, report: Report) -> tuple[Path, Path]:
+def _extraction_rows(result: RunResult) -> str:
+    rows = (
+        {
+            "doc_id": o.document.doc_id,
+            "extraction": None if o.extraction is None else invoice_to_dict(o.extraction),
+            "error": o.error,
+            "raw_output": o.raw_output,
+            "model": result.model_version,
+            "model_digest": result.model_digest,
+            "prompt_version": result.prompt_version,
+        }
+        for o in result.outcomes
+    )
+    return "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+
+
+def write_report(directory: Path, report: Report, result: RunResult | None = None) -> tuple[Path, Path]:
+    """Ghi `report.json` và `report.md`; có `result` thì ghi thêm `extractions.jsonl` (mỗi dòng một tài liệu)
+    để kiểm toán model đọc gì, kể cả khi lỗi.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     json_path, md_path = directory / "report.json", directory / "report.md"
     json_path.write_text(
@@ -203,4 +223,6 @@ def write_report(directory: Path, report: Report) -> tuple[Path, Path]:
         newline="\n",
     )
     md_path.write_text(render_markdown(report), encoding="utf-8", newline="\n")
+    if result is not None:
+        (directory / "extractions.jsonl").write_text(_extraction_rows(result), encoding="utf-8", newline="\n")
     return json_path, md_path
