@@ -156,3 +156,11 @@ def test_unparseable_words_on_either_side_is_wrong() -> None:
     assert not words_same_value("", "")
     assert not words_same_value("hai mươi triệu đồng", None)
     assert words_same_value(None, None)
+
+
+def test_confidence_fields_equal_eval_critical_fields() -> None:
+    """Hai danh sách phải giống hệt về giá trị lẫn thứ tự: độ tin cậy đo đúng các trường eval chấm."""
+    from evals.ocr.metrics import CRITICAL_FIELDS
+    from insurbank_ai.domain.invoice.confidence import CONFIDENCE_FIELDS
+
+    assert CONFIDENCE_FIELDS == CRITICAL_FIELDS
