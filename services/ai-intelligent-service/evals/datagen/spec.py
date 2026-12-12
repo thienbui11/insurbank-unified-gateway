@@ -10,14 +10,14 @@ byte, điều kiện để bộ sinh tái lập được.
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 
-from insurbank_ai.application.ocr.codec import invoice_from_dict, invoice_to_dict
-from insurbank_ai.domain.invoice.extraction import InvoiceExtraction
+from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, InvoiceType, LineItem, VatRate
 from insurbank_ai.domain.invoice.tax import vat_amount
 from insurbank_ai.domain.invoice.validation import FindingCode
 from insurbank_ai.domain.invoice.vi_money_words import AmountWordsParseError, parse_words
@@ -116,6 +116,73 @@ def labels_for(
 
 
 # ----- JSON -----
+
+_MONEY = frozenset({"subtotal", "vat_amount", "total_amount"})
+_DATES = frozenset({"issue_date", "service_start", "service_end"})
+_LINE_DECIMALS = frozenset({"quantity", "unit_price", "amount"})
+
+
+def _json_value(value: object) -> object:
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else str(value)
+    if isinstance(value, StrEnum):
+        return value.value
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def invoice_to_dict(invoice: InvoiceExtraction) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for f in fields(invoice):
+        value = getattr(invoice, f.name)
+        if f.name == "line_items":
+            result[f.name] = [
+                {lf.name: _json_value(getattr(line, lf.name)) for lf in fields(LineItem)} for line in value
+            ]
+        else:
+            result[f.name] = _json_value(value)
+    return result
+
+
+def invoice_from_dict(data: Mapping[str, Any]) -> InvoiceExtraction:
+    known = {f.name for f in fields(InvoiceExtraction)}
+    unknown = set(data) - known
+    if unknown:
+        raise ValueError(f"Trường lạ trong hóa đơn: {sorted(unknown)}")
+    values: dict[str, Any] = {}
+    for name, raw in data.items():
+        if raw is None:
+            values[name] = None
+        elif name == "invoice_type":
+            values[name] = InvoiceType(raw)
+        elif name in _MONEY:
+            values[name] = Decimal(str(raw))
+        elif name in _DATES:
+            values[name] = date.fromisoformat(raw)
+        elif name == "line_items":
+            values[name] = tuple(_line_from_dict(line) for line in raw)
+        else:
+            values[name] = raw
+    return InvoiceExtraction(**values)
+
+
+def _line_from_dict(data: Mapping[str, Any]) -> LineItem:
+    known = {f.name for f in fields(LineItem)}
+    unknown = set(data) - known
+    if unknown:
+        raise ValueError(f"Trường lạ trong dòng hàng: {sorted(unknown)}")
+    values: dict[str, Any] = {}
+    for name, raw in data.items():
+        if raw is None:
+            values[name] = None
+        elif name in _LINE_DECIMALS:
+            values[name] = Decimal(str(raw))
+        elif name == "vat_rate":
+            values[name] = VatRate(raw)
+        else:
+            values[name] = raw
+    return LineItem(**values)
 
 
 def spec_to_dict(spec: InvoiceSpec) -> dict[str, object]:

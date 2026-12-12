@@ -2,7 +2,6 @@
 
 from enum import StrEnum
 from functools import lru_cache
-from pathlib import Path
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,25 +24,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
     ollama_base_url: str = "http://localhost:11434"
-    gemini_timeout_seconds: float = 60
-    gemini_thinking: bool = False
-    """Mặc định tắt; đổi sau khi đo ở Task 12."""
-    ollama_vision_model: str = "qwen3-vl:8b-instruct"
-    ollama_vision_digest: str | None = None
-    ollama_timeout_seconds: float = 120
-    ollama_num_predict: int = 2048
-
-    # OCR hóa đơn
-    prompts_dir: Path = Path("prompts")
-    einvoice_registry_path: Path | None = None
-    confidence_dir: Path | None = None
-    """None = dùng thư mục resource đóng gói cùng ứng dụng."""
-    ocr_worker_concurrency: int = 1
-    ocr_max_image_bytes: int = 5_242_880
-    ocr_result_retention_days: int = 7
-
-    # Bảo mật
-    jwt_issuer_uri: str = "http://localhost:9000/realms/insurbank"
+    ollama_vision_model: str = "qwen2.5vl:7b"
 
     # Hạ tầng
     database_url: str = "postgresql+asyncpg://ai_app:change-me-ai@localhost:5435/ai_db"

@@ -13,8 +13,7 @@ from decimal import Decimal
 
 from evals.datagen.fixtures import unknown_tax_code
 from evals.datagen.invoices import vat_for, with_totals
-from evals.datagen.spec import Tampering, TamperKind
-from insurbank_ai.application.ocr.codec import invoice_to_dict
+from evals.datagen.spec import Tampering, TamperKind, invoice_to_dict
 from insurbank_ai.domain.invoice.extraction import InvoiceExtraction
 from insurbank_ai.domain.invoice.vi_money_words import to_words
 
