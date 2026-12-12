@@ -87,6 +87,7 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
   /v1/payments/{paymentId}:
     get:
+      summary: Xem một payment theo id
       operationId: getPayment
       parameters:
         - name: paymentId

@@ -2,17 +2,19 @@
 
 - Chỉ chuyển sang extractor local khi extractor chính **không khả dụng** (`ExtractorUnavailable`).
   Không bao giờ chuyển vì chất lượng: `ExtractionUnparseable` được ném lại nguyên vẹn, vì đổi model
-  để "thử lại cho đến khi ra kết quả ưng ý" làm mất khả năng kiểm toán.
+  để "thử lại cho đến khi ra kết quả ưng ý" làm mất khả năng kiểm toán. Nếu chính extractor dự phòng
+  trả đầu ra hỏng, lỗi được gắn thêm `fallback_reason` để job FAILED vẫn ghi vì sao không dùng Gemini.
 - Ảnh không có nhãn `SYNTHETIC` (ADR-0009) chỉ đi Ollama, kể cả khi Ollama lỗi: không bao giờ lên Gemini.
 """
 
 import logging
 from dataclasses import replace
-from typing import Final
+from typing import Final, Protocol, runtime_checkable
 
 from insurbank_ai.application.ocr.data_class import DataClass, read_data_class
 from insurbank_ai.application.ports.vision import (
     ExtractionResult,
+    ExtractionUnparseable,
     ExtractorUnavailable,
     UnavailableReason,
     VisionExtractorPort,
@@ -34,22 +36,39 @@ _FALLBACK_REASONS: Final[dict[UnavailableReason, str]] = {
 }
 
 
+@runtime_checkable
+class ReadinessCheck(Protocol):
+    async def check_ready(self) -> None: ...
+
+
 class FallbackVisionExtractor:
     def __init__(self, primary: VisionExtractorPort | None, local: VisionExtractorPort) -> None:
         self._primary = primary
         self._local = local
 
+    async def check_ready(self) -> None:
+        """Gọi khi khởi động: kiểm extractor local nếu nó có bước kiểm (Ollama chặn model có thinking
+        hoặc lệch digest ghim bằng `OllamaModelRejected`). Gemini không có bước kiểm khởi động."""
+        if isinstance(self._local, ReadinessCheck):
+            await self._local.check_ready()
+
     async def extract(self, image: bytes, invoice_type: InvoiceType) -> ExtractionResult:
         if self._primary is None:
             return await self._local.extract(image, invoice_type)
         if read_data_class(image) is not DataClass.SYNTHETIC:
-            result = await self._local.extract(image, invoice_type)
-            logger.warning("Vision fallback: reason=%s", NOT_SYNTHETIC)
-            return replace(result, fallback_reason=NOT_SYNTHETIC)
+            reason = NOT_SYNTHETIC
+        else:
+            try:
+                return await self._primary.extract(image, invoice_type)
+            except ExtractorUnavailable as unavailable:
+                reason = _FALLBACK_REASONS[unavailable.reason]
+        return await self._extract_local(image, invoice_type, reason)
+
+    async def _extract_local(self, image: bytes, invoice_type: InvoiceType, reason: str) -> ExtractionResult:
         try:
-            return await self._primary.extract(image, invoice_type)
-        except ExtractorUnavailable as unavailable:
-            reason = _FALLBACK_REASONS[unavailable.reason]
-        result = await self._local.extract(image, invoice_type)
+            result = await self._local.extract(image, invoice_type)
+        except ExtractionUnparseable as unparseable:
+            unparseable.fallback_reason = reason
+            raise
         logger.warning("Vision fallback: reason=%s", reason)
         return replace(result, fallback_reason=reason)

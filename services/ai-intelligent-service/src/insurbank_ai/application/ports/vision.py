@@ -1,7 +1,12 @@
-"""Port đọc hóa đơn bằng Vision model (thiết kế OCR, mục 5.6; ADR-0009).
+"""Port đọc hóa đơn bằng Vision model (thiết kế OCR, mục 5.2-5.3 và 5.6; ADR-0009, ADR-0016).
 
-Adapter thật (Gemini Flash, Ollama Qwen2.5-VL) viết ở tuần 6; tuần 5 chỉ có extractor giả. Kết quả
-chưa có độ tin cậy theo trường: ý nghĩa `field_confidence` là quyết định còn mở của Thien.
+Hiện thực: Gemini (chính, chỉ ảnh mang nhãn `SYNTHETIC`), Ollama Qwen3-VL chạy local (dự phòng) đi qua
+`FallbackVisionExtractor`, và extractor giả cho test/eval. Port chỉ trả **chữ đọc được trên ảnh** kèm
+dấu vết kiểm toán (extractor, model, digest, prompt, lý do dự phòng, nguyên văn đầu ra); model không tự
+chấm độ tin cậy. `field_confidence` do application tính sau, từ bảng tỷ lệ đúng đã đo (thiết kế 5.6).
+
+Hai loại lỗi tách bạch: `ExtractorUnavailable` (model không trả lời: được dự phòng và thử lại) và
+`ExtractionUnparseable` (model trả lời nhưng không đọc được: không dự phòng, không thử lại).
 """
 
 from dataclasses import dataclass
@@ -52,9 +57,42 @@ class ExtractorUnavailable(Exception):  # noqa: N818 - tên theo thiết kế m�
 
 
 class ExtractionUnparseable(Exception):  # noqa: N818 - tên theo thiết kế mục 5.3
-    """Model trả về nhưng không parse được thành hóa đơn; giữ nguyên văn để kiểm toán."""
+    """Model trả về nhưng không parse được thành hóa đơn; giữ nguyên văn để kiểm toán.
 
-    def __init__(self, detail: str, raw_output: str) -> None:
+    Job thất bại vẫn phải truy được model nào, prompt nào đã đọc (thiết kế 5.7): adapter gắn metadata
+    bằng `attach_extractor`, chuỗi dự phòng gắn `fallback_reason`. Mặc định `None` để parser dùng chung
+    (`parse_extraction`) không cần biết extractor nào gọi nó.
+    """
+
+    def __init__(
+        self,
+        detail: str,
+        raw_output: str,
+        *,
+        extractor_id: str | None = None,
+        model_version: str | None = None,
+        prompt_version: str | None = None,
+        model_digest: str | None = None,
+        fallback_reason: str | None = None,
+    ) -> None:
         super().__init__(f"Không đọc được đầu ra của model: {detail}")
         self.detail = detail
         self.raw_output = raw_output
+        self.extractor_id = extractor_id
+        self.model_version = model_version
+        self.prompt_version = prompt_version
+        self.model_digest = model_digest
+        self.fallback_reason = fallback_reason
+
+    def attach_extractor(
+        self,
+        extractor_id: str,
+        model_version: str | None,
+        prompt_version: str | None,
+        model_digest: str | None = None,
+    ) -> None:
+        """Ghi extractor đã tạo ra đầu ra hỏng; adapter gọi rồi `raise` lại chính lỗi này."""
+        self.extractor_id = extractor_id
+        self.model_version = model_version
+        self.prompt_version = prompt_version
+        self.model_digest = model_digest

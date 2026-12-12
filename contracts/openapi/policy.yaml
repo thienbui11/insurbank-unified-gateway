@@ -11,6 +11,7 @@ security:
 paths:
   /v1/policies/{policyId}:
     get:
+      summary: Xem một hợp đồng bảo hiểm theo id
       operationId: getPolicy
       parameters:
         - name: policyId
@@ -30,6 +31,7 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
   /v1/policies/{policyId}/premium-schedules:
     get:
+      summary: Liệt kê lịch kỳ phí của một hợp đồng
       operationId: listPremiumSchedules
       parameters:
         - name: policyId

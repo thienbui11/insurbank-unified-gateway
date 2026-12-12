@@ -84,8 +84,9 @@ uv run python -m evals.ocr calibrate --dataset <calibration dir> \
 
 Checked on every push by `tests/unit/ocr_eval/test_week5_targets.py` (no browser, about 3 seconds):
 
-- `fake:PERFECT` on the golden and calibration sets: 100% field and document accuracy, 100% recall for the 6 detectable kinds, no unexpected codes, no false positives, zero leak.
-- `fake:WORDS_COPY_DIGITS`: invoices labelled `AMOUNT_WORDS_DIGITS` leak. If the scorer did not see this, the scorer would be wrong.
+- `fake:PERFECT` on the golden and calibration sets (e-invoice lookup on): 100% field and document accuracy, 100% recall for the 7 detectable kinds (the 6 caught by the hard checks plus `UNKNOWN_TAX_CODE`, caught by the e-invoice lookup), no unexpected codes, no false positives, zero leak. The calibration set covers all 7 kinds.
+- `fake:WORDS_COPY_DIGITS` with the lookup **off** (hard checks alone): invoices labelled `AMOUNT_WORDS_DIGITS` leak. If the scorer did not see this, the scorer would be wrong.
+- `fake:WORDS_COPY_DIGITS` with the lookup **on**: every `AMOUNT_WORDS_DIGITS` invoice is caught (the registry keeps the original total, so it reports a mismatch) and nothing leaks.
 - `fake:DROP_DIACRITICS`: lower `buyer_name`/`seller_name` accuracy, money fields unchanged.
 
 ## Layout
