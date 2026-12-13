@@ -34,6 +34,10 @@ uv run python -m evals.ocr run --dataset ../../mock-data/claims/generated/gen1-s
 
 `--extractor` takes `gemini`, `ollama` or `fake:<PROFILE>`. Real extractors are called directly, **not** through the fallback chain: the goal is to measure one specific model. On HTTP 429 the Gemini run waits 30 s x attempt number and retries (up to 5 times per document); Ollama is checked before the run (thinking models and a wrong pinned digest are rejected).
 
+Long runs can be resumed. Every document is appended to `<out>/extractions.partial.jsonl` as soon as it is read (same row format as `extractions.jsonl`, flushed to disk). If the run dies, run the same command with `--resume`: documents already in the checkpoint are not sent to the model again, and their findings are recomputed from the stored reading (the checks are deterministic code). A checkpoint written by another model, digest, prompt version or dataset is refused, so two runs are never mixed. Without `--resume` an existing checkpoint is refused too. With a checkpoint, three documents in a row without an answer from the extractor (`ExtractorUnavailable`: Ollama down, daily Gemini quota spent) stop the run with exit code 1 instead of marking every remaining document as an error; a single isolated failure still counts as an extractor error. The checkpoint is deleted once the report is written.
+
+To measure Qwen3-VL 8B on a GPU, use `evals/colab/ocr_ollama_t4.ipynb` (Colab T4, Ollama pinned to the compose version, reports and checkpoint on Google Drive). Upload a zip of the built `golden/` and `calibration/` folders first; the images are synthetic and labelled `data_class=SYNTHETIC`.
+
 Reports are written to `<dataset>/reports/<extractor>/`, inside the git-ignored `generated/` folder: `report.json`, `report.md` and `extractions.jsonl` (one line per document: parsed extraction or `null`, error, the model's raw output, model, digest, prompt version). Fake extractors have nothing to compare, so no reports are committed.
 
 The `evals`-marked test `tests/evals/test_real_extractors.py` runs the 12 golden documents through the provider in `VISION_PROVIDER` and only asserts that no extractor error occurs: `uv run pytest -m evals tests/evals`.
@@ -93,8 +97,9 @@ Checked on every push by `tests/unit/ocr_eval/test_week5_targets.py` (no browser
 
 ```text
 evals/
+├── colab/       # notebook to measure Qwen3-VL 8B on a Colab T4 GPU
 ├── datagen/     # spec → HTML → PNG → simulated photo; manifest, mock e-invoice registry
-└── ocr/         # dataset loader, runner (through VisionExtractorPort), metrics, report, CLI
+└── ocr/         # dataset loader, runner (through VisionExtractorPort, checkpointed), metrics, report, CLI
 ```
 
 Import rule: only `datagen/render_png.py` imports Playwright and only `datagen/degrade.py` imports Pillow/numpy, so the default test run needs no browser and no image libraries.

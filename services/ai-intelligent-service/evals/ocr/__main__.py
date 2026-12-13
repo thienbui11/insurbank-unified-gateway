@@ -6,6 +6,9 @@
 `--extractor` nhận `fake:<HỒ SƠ>`, `gemini` hoặc `ollama` (model thật, cấu hình qua `.env`). Bộ chấm gọi
 thẳng một extractor, không qua chuỗi dự phòng: mục tiêu là đo đúng một model. Báo cáo mặc định ghi vào
 `<dataset>/reports/<extractor>/`, nằm trong thư mục `generated/` đã gitignore.
+
+Mỗi tài liệu được ghi ngay vào `<out>/extractions.partial.jsonl`; bị ngắt thì chạy lại cùng lệnh với
+`--resume` để đọc tiếp. Báo cáo ghi xong thì file checkpoint bị xóa (`extractions.jsonl` thay thế nó).
 """
 
 import argparse
@@ -21,7 +24,7 @@ from evals._console import use_utf8_console
 from evals.ocr.calibrate import calibrate, load_stored_extractions, write_calibration
 from evals.ocr.dataset import EvalDataset, answers, load_dataset
 from evals.ocr.report import build_report, write_report
-from evals.ocr.runner import RunResult, run
+from evals.ocr.runner import CheckpointError, RunInterruptedError, RunResult, run
 from insurbank_ai.application.ports.einvoice import EInvoiceVerificationPort
 from insurbank_ai.application.ports.vision import VisionExtractorPort
 from insurbank_ai.core.config import Settings, get_settings
@@ -37,7 +40,12 @@ EXTRACTOR_CHOICES = ["gemini", "ollama", *(f"fake:{p.value}" for p in FakeProfil
 
 
 async def _run_real(
-    name: str, dataset: EvalDataset, settings: Settings, verifier: EInvoiceVerificationPort
+    name: str,
+    dataset: EvalDataset,
+    settings: Settings,
+    verifier: EInvoiceVerificationPort,
+    checkpoint: Path | None = None,
+    resume: bool = False,
 ) -> RunResult:
     """Dựng extractor thật, chạy, rồi đóng client HTTP (một client dùng chung: Gemini dùng URL tuyệt đối)."""
     prompt = load_prompt(settings.prompts_dir)
@@ -53,7 +61,13 @@ async def _run_real(
                 thinking=settings.gemini_thinking,
             )
             return await run(
-                dataset, extractor, name, rate_limit_retries=GEMINI_RATE_LIMIT_RETRIES, verifier=verifier
+                dataset,
+                extractor,
+                name,
+                rate_limit_retries=GEMINI_RATE_LIMIT_RETRIES,
+                verifier=verifier,
+                checkpoint=checkpoint,
+                resume=resume,
             )
         ollama = OllamaVisionExtractor(
             client,
@@ -66,7 +80,7 @@ async def _run_real(
         await ollama.check_ready()  # ném OllamaModelRejected nếu model có thinking hoặc sai digest
         if not ollama.ready:
             raise SystemExit(f"Ollama chưa sẵn sàng: kiểm tra {settings.ollama_base_url} đã kéo model chưa")
-        return await run(dataset, ollama, name, verifier=verifier)
+        return await run(dataset, ollama, name, verifier=verifier, checkpoint=checkpoint, resume=resume)
 
 
 def _calibrate(args: argparse.Namespace) -> int:
@@ -103,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     run_cmd.add_argument("--limit", type=int, default=None, help="Chỉ chạy N tài liệu đầu (kiểm tra khói)")
     run_cmd.add_argument("--seed", type=int, default=0, help="Seed lỗi đọc của extractor giả")
     run_cmd.add_argument("--out", type=Path, default=None)
+    run_cmd.add_argument(
+        "--resume", action="store_true", help="Đọc tiếp từ extractions.partial.jsonl của lần chạy bị ngắt"
+    )
     cal_cmd = commands.add_parser("calibrate", help="Dựng bảng độ tin cậy từ một lần chạy đã lưu")
     cal_cmd.add_argument("--dataset", type=Path, required=True, help="Bộ dữ liệu (calibration) đã build")
     cal_cmd.add_argument("--run", type=Path, required=True, help="Thư mục báo cáo có extractions.jsonl")
@@ -132,16 +149,39 @@ def main(argv: list[str] | None = None) -> int:
         dataset = replace(dataset, documents=dataset.documents[: args.limit])
     # Sổ đăng ký do bộ sinh ghi cạnh manifest; thiếu file thì mọi tra cứu là UNAVAILABLE.
     verifier = JsonEInvoiceRegistry(args.dataset / "einvoice_registry.json")
-    if args.extractor.startswith("fake:"):
-        profile = FakeProfile(args.extractor.removeprefix("fake:"))
-        fake = FakeVisionExtractor(answers(dataset), profile, args.seed)
-        result = asyncio.run(run(dataset, fake, fake.extractor_id, verifier=verifier))
-    else:
-        result = asyncio.run(_run_real(args.extractor, dataset, get_settings(), verifier))
-    report = build_report(dataset, result, datetime.now(UTC))
     # ":" không hợp lệ trong tên thư mục trên Windows.
     out = args.out or args.dataset / "reports" / args.extractor.replace(":", "-")
+    checkpoint = out / "extractions.partial.jsonl"
+    try:
+        if args.extractor.startswith("fake:"):
+            profile = FakeProfile(args.extractor.removeprefix("fake:"))
+            fake = FakeVisionExtractor(answers(dataset), profile, args.seed)
+            result = asyncio.run(
+                run(
+                    dataset,
+                    fake,
+                    fake.extractor_id,
+                    verifier=verifier,
+                    checkpoint=checkpoint,
+                    resume=args.resume,
+                )
+            )
+        else:
+            result = asyncio.run(
+                _run_real(args.extractor, dataset, get_settings(), verifier, checkpoint, args.resume)
+            )
+    except FileExistsError as exc:
+        sys.stderr.write(f"{exc}\nThêm --resume để đọc tiếp, hoặc xóa {checkpoint} để đo lại.\n")
+        return 1
+    except RunInterruptedError as exc:
+        sys.stderr.write(f"{exc}\nKiểm tra extractor rồi chạy lại cùng lệnh với --resume.\n")
+        return 1
+    except CheckpointError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    report = build_report(dataset, result, datetime.now(UTC))
     _, md_path = write_report(out, report, result)
+    checkpoint.unlink(missing_ok=True)
     sys.stdout.write(f"{len(result.outcomes)} tài liệu, báo cáo: {md_path}\n")
     return 0
 
