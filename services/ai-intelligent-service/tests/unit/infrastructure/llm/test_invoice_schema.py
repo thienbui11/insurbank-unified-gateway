@@ -136,9 +136,30 @@ def test_invalid_date_is_unparseable() -> None:
         parse_extraction('{"issue_date": "2026-13-01"}', InvoiceType.HOSPITAL)
 
 
-def test_vietnamese_format_date_is_unparseable() -> None:
-    with pytest.raises(ExtractionUnparseable):
-        parse_extraction('{"issue_date": "05/10/2026"}', InvoiceType.HOSPITAL)
+@pytest.mark.parametrize("field", ["issue_date", "service_start", "service_end"])
+def test_vietnamese_printed_date_is_normalized_to_iso_without_changing_digits(field: str) -> None:
+    # Golden v2: 4/12 tài liệu lỗi chỉ vì model chép nguyên `02/10/2026` vào `service_start`.
+    result = parse_extraction(json.dumps({field: "02/10/2026"}), InvoiceType.HOSPITAL)
+
+    assert getattr(result, field) == date(2026, 10, 2)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2/10/2026",
+        "02/10/26",
+        "02-10-2026",
+        "02.10.2026",
+        "31/02/2026",
+        "02/13/2026",
+        "10/2026",
+        " 02/10/2026",
+    ],
+)
+def test_other_date_shapes_and_impossible_dates_are_still_unparseable(value: str) -> None:
+    with pytest.raises(ExtractionUnparseable, match="service_start"):
+        parse_extraction(json.dumps({"service_start": value}), InvoiceType.HOSPITAL)
 
 
 def test_wrong_type_is_unparseable() -> None:
@@ -206,6 +227,15 @@ def test_free_text_notes_is_capped_so_a_repetition_loop_still_ends_as_valid_json
 
     assert {"type": "string", "maxLength": FREE_TEXT_NOTES_MAX_CHARS} in branches
     assert FREE_TEXT_NOTES_MAX_CHARS == 500
+
+
+@pytest.mark.parametrize("field", ["issue_date", "service_start", "service_end"])
+def test_date_fields_have_no_format_constraint_in_the_schema(field: str) -> None:
+    # Thử trên Ollama 0.40.21: model muốn chép `02/10/2026` thì grammar `format: date` ép ra `0210-02-06`,
+    # một ngày ISO hợp lệ nhưng sai. Thà để parser chuẩn hóa dạng in còn hơn biến lỗi ồn thành lỗi im lặng.
+    branches = response_json_schema()["properties"][field]["anyOf"]
+
+    assert branches == [{"type": "string"}, {"type": "null"}]
 
 
 def test_parse_keeps_notes_longer_than_the_cap_because_gemini_ignores_max_length() -> None:

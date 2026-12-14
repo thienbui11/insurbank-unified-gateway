@@ -26,6 +26,7 @@ from insurbank_ai.domain.invoice.amounts import AmountFormatError, parse_vnd
 from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, InvoiceType, LineItem, VatRate
 
 _ISO_DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
+_VN_DATE: Final = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
 _MONEY_FIELDS: Final = ("subtotal", "vat_amount", "total_amount")
 _DATE_FIELDS: Final = ("issue_date", "service_start", "service_end")
 FREE_TEXT_NOTES_MAX_CHARS: Final = 500
@@ -91,17 +92,23 @@ def response_json_schema() -> dict[str, Any]:
     - **`free_text_notes` có `maxLength`.** Model lặp tiêu đề hóa đơn tới hết `num_predict` thì JSON bị
       cắt. Grammar Ollama đóng chuỗi ở trần nên JSON vẫn hợp lệ. Gemini bỏ qua `maxLength`.
 
+    Trường ngày **không** có `format: date`: thử trên Ollama 0.40.21, model muốn chép `02/10/2026` thì
+    grammar ép ra `0210-02-06`, ngày ISO hợp lệ nhưng sai. Dạng in `DD/MM/YYYY` do `parse_extraction` đổi.
+
     Model parse (`InvoiceModel`) vẫn để mọi trường tùy chọn và không giới hạn độ dài: đầu ra thiếu khóa
     hay ghi chú dài hơn trần vẫn đọc được, không đổi thành lỗi.
     """
     schema = InvoiceModel.model_json_schema()
     for obj in (schema, schema["$defs"]["_LineItemModel"]):
         obj["required"] = list(obj["properties"])
-    notes = schema["properties"]["free_text_notes"]["anyOf"]
-    for branch in notes:
-        if branch.get("type") == "string":
-            branch["maxLength"] = FREE_TEXT_NOTES_MAX_CHARS
+    _string_branch(schema, "free_text_notes")["maxLength"] = FREE_TEXT_NOTES_MAX_CHARS
     return schema
+
+
+def _string_branch(schema: dict[str, Any], name: str) -> dict[str, Any]:
+    """Nhánh `{"type": "string"}` trong `anyOf` của một trường `StrictStr | None`."""
+    branch: dict[str, Any] = next(b for b in schema["properties"][name]["anyOf"] if b.get("type") == "string")
+    return branch
 
 
 def parse_extraction(raw: str, invoice_type: InvoiceType) -> InvoiceExtraction:
@@ -173,8 +180,21 @@ def _quantity(value: int | float | str | None) -> Decimal | None:
 
 
 def _iso_date(name: str, value: str | None) -> date | None:
+    """Nhận `YYYY-MM-DD` hoặc dạng in trên chứng từ Việt Nam `DD/MM/YYYY`, đổi sang `date`.
+
+    Dạng in chỉ đổi chỗ các nhóm chữ số, không đổi chữ số nào (như `parse_vnd` với tiền): thứ tự
+    ngày/tháng là quy ước của chứng từ Việt Nam, không phải đoán. Dạng khác hoặc ngày không có thật
+    thì từ chối.
+    """
     if value is None:
         return None
+    printed = _VN_DATE.fullmatch(value)
+    if printed is not None:
+        day, month, year = printed.groups()
+        value = f"{year}-{month}-{day}"
     if not _ISO_DATE.fullmatch(value):
-        raise ValueError(f"{name}: ngày phải có dạng YYYY-MM-DD, nhận {value!r}")
-    return date.fromisoformat(value)
+        raise ValueError(f"{name}: ngày phải có dạng YYYY-MM-DD hoặc DD/MM/YYYY, nhận {value!r}")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{name}: ngày không có thật: {value!r}") from exc

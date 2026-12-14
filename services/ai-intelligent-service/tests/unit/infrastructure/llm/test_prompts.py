@@ -14,10 +14,10 @@ def _write(directory: Path, filename: str, status: str, body: str) -> None:
     (directory / filename).write_text(f"---\nversion: x\nstatus: {status}\n---\n\n{body}\n", encoding="utf-8")
 
 
-def test_loads_active_v2_and_reads_version() -> None:
+def test_loads_active_v3_and_reads_version() -> None:
     prompt = load_prompt(PROMPTS_DIR)
 
-    assert prompt.version == "v2"
+    assert prompt.version == "v3"
     assert prompt.name == "ocr_invoice"
     assert not prompt.text.startswith("---")
 

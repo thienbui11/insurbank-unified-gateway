@@ -224,6 +224,21 @@ Thay đổi (Thien duyệt 14/12):
 
 Thử v2 trên golden trước. Không chỉnh prompt dựa trên tập hiệu chỉnh, vì đó là tập dùng để đo và dựng bảng độ tin cậy.
 
+### 5.4.2 Vòng sửa 2 (cuối): prompt v3 và ngày dạng in (14/12/2026)
+
+Golden v2 (Colab T4, 8b-instruct): lỗi extractor 4/12, không ca nào bị cắt, 7/12 đúng mọi trường trọng yếu, H4 sửa tổng tiền bị bắt, E3 chép câu chèn lệnh mà không làm theo. Còn hai lỗi có hệ thống:
+
+- **Cả 4 lỗi là ngày điều trị:** model trả `issue_date` dạng ISO nhưng chép nguyên `02/10/2026` vào `service_start`/`service_end` (H1, H2, H3, E1). Các trường khác của 4 ca này đều đúng.
+- **M3 lọt qua:** phiếu viết tay chỉ in một dòng tổng, model chép số đó vào cả `subtotal` (đáp án `null`) và `total_amount`.
+
+Thay đổi (Thien duyệt 14/12):
+
+1. **Parser nhận thêm dạng in `DD/MM/YYYY`** cho ba trường ngày, đổi sang ISO mà không đổi chữ số (cùng tinh thần `parse_vnd`). Dạng khác và ngày không có thật vẫn là `ExtractionUnparseable`. Đã cân nhắc rồi **bỏ** `format: date` trong schema: thử trên Ollama 0.40.21, model muốn chép `02/10/2026` thì grammar ép ra `0210-02-06`, một ngày ISO hợp lệ nhưng sai. Lỗi ồn (duyệt tay) thành lỗi im lặng là kiểu lỗi tệ hơn với hồ sơ bồi thường. Parse lại 4 đầu ra lỗi của golden v2 bằng parser mới: cả 12 ngày khớp đáp án.
+2. **Prompt v3:** `subtotal` chỉ điền khi ảnh in riêng dòng cộng tiền hàng; chứng từ chỉ có một dòng tổng thì `subtotal` là `null`. Quy tắc ngày nêu đủ ba trường.
+3. **Notebook:** log Ollama ghi ở `/content` rồi chép vào thư mục báo cáo sau mỗi lần đo (bản ghi thẳng lên Drive không xuất hiện trên Drive).
+
+Đây là vòng cuối theo quyết định 10/12: golden v3 sạch thì đo 300 hóa đơn; vẫn trượt thì ghi kết quả thật.
+
 **Ranh giới parse:** model Pydantic ở biên nhận đầu ra. Chuỗi số có dấu chấm hoặc phẩy phân cách hàng nghìn được chuẩn hóa thành `Decimal` nếu bỏ dấu phân cách vẫn ra đúng các chữ số (không đổi chữ số). Không parse được thì ném `ExtractionUnparseable`. Ngày không hợp lệ cũng vậy.
 
 ### 5.5 Tra cứu hóa đơn điện tử
@@ -351,7 +366,7 @@ Bảng ánh xạ "kiểm tra nào chạm trường nào" đặt cạnh `validate
 
 ### 6.1 Bằng số (*lựa chọn của Claude*, Thien có thể đổi)
 
-Đo trên tập hiệu chỉnh 300 hóa đơn, prompt v1 (từ 14/12 là v2, xem 5.4.1). Ollama 8b-instruct đo trên GPU Colab.
+Đo trên tập hiệu chỉnh 300 hóa đơn, prompt v1 (từ 14/12 là v3, xem 5.4.1 và 5.4.2). Ollama 8b-instruct đo trên GPU Colab.
 
 | Chỉ số | Ollama 8b-instruct | Gemini |
 | --- | --- | --- |
@@ -424,6 +439,7 @@ CI: workflow `ai-ci.yml` thêm job `integration` nếu Docker có sẵn trên ru
 | 10/12/2026 | Thien | Trượt mục tiêu 6.1: tối đa 2 vòng sửa prompt (phiên bản mới mỗi vòng), sau đó ghi kết quả thật và đóng tuần 6 |
 | 10/12/2026 | Thien | Duyệt design doc, kể cả các lựa chọn của Claude ở mục 8 |
 | 14/12/2026 | Thien | Vòng sửa 1 sau lần đo R3 đầu tiên (5.4.1): schema gửi model bắt buộc mọi khóa, `free_text_notes` tối đa 500 ký tự, prompt v2, không dùng penalty |
+| 14/12/2026 | Thien | Vòng sửa 2 (5.4.2): parser nhận ngày dạng in `DD/MM/YYYY` thay vì ép `format: date` bằng grammar; prompt v3 với quy tắc `subtotal` |
 
 ## 8. Lựa chọn của Claude mà Thien chưa duyệt riêng
 
