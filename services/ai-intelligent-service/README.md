@@ -29,7 +29,7 @@ src/insurbank_ai/
 ├── api/v1/            # routers + Pydantic schemas (HTTP boundary only)
 ├── core/              # config, container, logging, metrics
 └── main.py
-prompts/               # versioned prompts: ocr_invoice.v1.md, claim_audit.v1.md, cross_sell.v1.md
+prompts/               # versioned prompts (highest active wins): ocr_invoice.v2.md, claim_audit.v1.md, ...
 alembic/               # ai_db migrations (0001: ocr_job), run with `uv run alembic upgrade head`
 evals/                  # OCR evaluation harness (dev tool, not shipped; ADR-0015), see evals/README.md
 tests/{unit,integration,evals}/

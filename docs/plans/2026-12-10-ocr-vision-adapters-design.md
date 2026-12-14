@@ -166,7 +166,7 @@ LangChain che mất những thứ này. Spike đã gọi Ollama bằng HTTP thu�
 
 - Cấu hình bằng `OLLAMA_VISION_MODEL` (mặc định `qwen3-vl:8b-instruct`) và `OLLAMA_VISION_DIGEST`.
 - Khi khởi động gọi `/api/show`. **Từ chối khởi động** nếu `capabilities` có `thinking`, hoặc digest khác giá trị đã ghim. Model không tồn tại thì ghi cảnh báo và đánh dấu adapter "không sẵn sàng": service vẫn chạy được với Gemini, còn job chỉ dùng được Ollama sẽ chờ thử lại.
-- Tham số: `temperature 0`, `num_ctx 16384`, `num_predict` có trần (*lựa chọn của Claude*: 2048, vì đầu ra đúng trong spike chỉ khoảng 550-650 token), `format` là JSON Schema của model biên, `think: false`.
+- Tham số: `temperature 0`, `num_ctx 16384`, `num_predict` có trần (*lựa chọn của Claude*: 2048, vì đầu ra đúng trong spike chỉ khoảng 550-650 token), `format` là JSON Schema của model biên (từ 14/12: mọi khóa `required`, `free_text_notes` có `maxLength`, xem 5.4.1), `think: false`.
 - Timeout cấu hình được (`OLLAMA_TIMEOUT_SECONDS`): GPU khoảng 120 s, CPU khoảng 900 s.
 
 **Adapter Gemini:**
@@ -205,6 +205,24 @@ Yêu cầu nội dung, rút từ spike:
 - **Số tiền** trả dạng số nguyên VND, không dấu phân cách.
 
 Front matter của prompt ghi `version`; adapter đọc version từ file và ghi vào `ExtractionResult.prompt_version`.
+
+### 5.4.1 Vòng sửa 1: prompt v2 và schema gửi model (14/12/2026)
+
+Lần đo R3 đầu tiên (Colab T4, `qwen3-vl:8b-instruct`, prompt v1) không dùng được: golden lỗi 12/12, tập hiệu chỉnh lỗi 271/300. Trong đó 264 ca bị cắt vì chạm `num_predict`, 7 ca HTTP 500 (không còn log Ollama để xem nguyên nhân). Đọc `raw_output` cho thấy:
+
+- Schema không có `required`, nên grammar của Ollama cho model bỏ khóa. `line_items`, `subtotal`, `vat_amount` chỉ có ở 24/293 đầu ra; `lookup_code`, `tax_authority_code`, `service_*` không lần nào. Ollama dùng schema để chặn token, không đưa schema vào ngữ cảnh, nên model chỉ biết trường qua prompt.
+- Model chép cả hóa đơn vào `free_text_notes` (trường cuối) rồi lặp tiêu đề "HÓA ĐƠN GIÁ TRỊ GIA TĂNG (Bản thể hiện của hóa đơn điện tử)" tới hết 2048 token. Cả 275 ca bị cắt đều dừng trong trường này.
+- 29 ca không lặp đọc tốt: `invoice_symbol` 29/29, `total_amount` 27/29. Mẫu quá nhỏ để kết luận.
+
+Thay đổi (Thien duyệt 14/12):
+
+1. **Schema gửi model** (`response_json_schema`): mọi khóa của hóa đơn và dòng hàng là `required`, giá trị vẫn được `null`. Grammar llama.cpp của Ollama và Gemini đều ép khóa bắt buộc theo thứ tự schema.
+2. **`free_text_notes` có `maxLength` 500.** Grammar Ollama đóng chuỗi ở trần nên JSON vẫn hợp lệ dù model lặp. Gemini bỏ qua `maxLength`. Model parse không giới hạn độ dài và vẫn nhận đầu ra thiếu khóa.
+3. **Prompt v2** liệt kê đủ 21 khóa và 7 khóa dòng hàng theo thứ tự, và thu hẹp `free_text_notes`: chỉ ghi chú không thuộc khóa nào, không chép tiêu đề, watermark hay thông tin đã có khóa riêng, không có thì `null`.
+4. **Không dùng `repeat_penalty`, `presence_penalty`:** chúng phạt cả chữ số lặp lại, mà số hóa đơn và số tiền hay lặp chữ số.
+5. **Bộ đo:** ca `ExtractionUnparseable` giữ model, digest và prompt (trước đây báo cáo golden ghi "Model: -"). Notebook Colab đặt tên thư mục báo cáo theo version prompt, ghi log Ollama lên Drive, và không chạy tập hiệu chỉnh khi golden còn lỗi extractor.
+
+Thử v2 trên golden trước. Không chỉnh prompt dựa trên tập hiệu chỉnh, vì đó là tập dùng để đo và dựng bảng độ tin cậy.
 
 **Ranh giới parse:** model Pydantic ở biên nhận đầu ra. Chuỗi số có dấu chấm hoặc phẩy phân cách hàng nghìn được chuẩn hóa thành `Decimal` nếu bỏ dấu phân cách vẫn ra đúng các chữ số (không đổi chữ số). Không parse được thì ném `ExtractionUnparseable`. Ngày không hợp lệ cũng vậy.
 
@@ -333,7 +351,7 @@ Bảng ánh xạ "kiểm tra nào chạm trường nào" đặt cạnh `validate
 
 ### 6.1 Bằng số (*lựa chọn của Claude*, Thien có thể đổi)
 
-Đo trên tập hiệu chỉnh 300 hóa đơn, prompt v1. Ollama 8b-instruct đo trên GPU Colab.
+Đo trên tập hiệu chỉnh 300 hóa đơn, prompt v1 (từ 14/12 là v2, xem 5.4.1). Ollama 8b-instruct đo trên GPU Colab.
 
 | Chỉ số | Ollama 8b-instruct | Gemini |
 | --- | --- | --- |
@@ -405,6 +423,7 @@ CI: workflow `ai-ci.yml` thêm job `integration` nếu Docker có sẵn trên ru
 | 10/12/2026 | Thien | Theo mọi đề xuất còn lại của Claude trong buổi trao đổi: ảnh không nhãn chỉ đi Ollama và không bao giờ quay sang Gemini; model dự phòng là `qwen3-vl:8b-instruct`; ngưỡng tự duyệt để tuần 7; đọc chéo hai model có thể làm ở tuần 7 |
 | 10/12/2026 | Thien | Trượt mục tiêu 6.1: tối đa 2 vòng sửa prompt (phiên bản mới mỗi vòng), sau đó ghi kết quả thật và đóng tuần 6 |
 | 10/12/2026 | Thien | Duyệt design doc, kể cả các lựa chọn của Claude ở mục 8 |
+| 14/12/2026 | Thien | Vòng sửa 1 sau lần đo R3 đầu tiên (5.4.1): schema gửi model bắt buộc mọi khóa, `free_text_notes` tối đa 500 ký tự, prompt v2, không dùng penalty |
 
 ## 8. Lựa chọn của Claude mà Thien chưa duyệt riêng
 

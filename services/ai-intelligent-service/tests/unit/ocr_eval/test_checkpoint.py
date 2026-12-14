@@ -52,7 +52,9 @@ class _Scripted:
         if i in self._unavailable:
             raise ExtractorUnavailable(UnavailableReason.TIMEOUT, "hết giờ")
         if i in self._unparseable:
-            raise ExtractionUnparseable("không phải JSON", "lặp lặp lặp")
+            error = ExtractionUnparseable("không phải JSON", "lặp lặp lặp")
+            error.attach_extractor("ollama", self._model, self._prompt_version, "sha")
+            raise error
         result = await self._inner.extract(image, invoice_type)
         return replace(
             result, model_version=self._model, prompt_version=self._prompt_version, model_digest="sha"
@@ -80,6 +82,22 @@ async def test_checkpoint_gets_one_row_per_document_as_it_runs(
     assert rows[4]["raw_output"] == "lặp lặp lặp"
     assert str(rows[4]["error"]).startswith("ExtractionUnparseable")
     assert len(result.outcomes) == 12
+
+
+async def test_unparseable_documents_keep_model_and_prompt_even_when_every_document_fails(
+    golden_dataset: EvalDataset, tmp_path: Path
+) -> None:
+    # R3 lần 1: golden lỗi 12/12 và báo cáo ghi "Model: -", không biết prompt nào đã hỏng.
+    checkpoint = tmp_path / "extractions.partial.jsonl"
+    every = frozenset(range(len(golden_dataset.documents)))
+
+    result = await run(
+        golden_dataset, _Scripted(golden_dataset, unparseable=every), "ollama", checkpoint=checkpoint
+    )
+
+    expected = ("qwen3-vl:8b-instruct", "v1", "sha")
+    assert (result.model_version, result.prompt_version, result.model_digest) == expected
+    assert {(r["model"], r["prompt_version"], r["model_digest"]) for r in _rows(checkpoint)} == {expected}
 
 
 async def test_resume_skips_checkpointed_documents_and_matches_uninterrupted_run(

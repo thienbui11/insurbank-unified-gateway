@@ -28,6 +28,8 @@ from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, InvoiceTyp
 _ISO_DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MONEY_FIELDS: Final = ("subtotal", "vat_amount", "total_amount")
 _DATE_FIELDS: Final = ("issue_date", "service_start", "service_end")
+FREE_TEXT_NOTES_MAX_CHARS: Final = 500
+"""Trần độ dài `free_text_notes` gửi trong schema. Ghi chú dài nhất trong đáp án là 92 ký tự (golden E3)."""
 
 
 def _vat_rate_as_text(value: object) -> object:
@@ -78,9 +80,28 @@ class InvoiceModel(BaseModel):
     free_text_notes: StrictStr | None = None
 
 
-def response_json_schema() -> dict[str, object]:
-    """JSON Schema gửi cho Gemini (`responseJsonSchema`) và Ollama (`format`)."""
-    return InvoiceModel.model_json_schema()
+def response_json_schema() -> dict[str, Any]:
+    """JSON Schema gửi cho Gemini (`responseJsonSchema`) và Ollama (`format`).
+
+    Khác model parse ở hai điểm, đều để chặn lỗi đo được ở R3 lần 1 (prompt v1, 271/300 tài liệu lỗi):
+
+    - **Mọi khóa đều `required`** (giá trị vẫn được `null`). Grammar của Ollama cho bỏ khóa tùy chọn,
+      và model đã bỏ `line_items` ở 269/293 đầu ra rồi dồn chữ vào `free_text_notes`. Khóa bắt buộc
+      buộc model đi qua từng trường theo thứ tự schema; Gemini cũng giữ thứ tự này.
+    - **`free_text_notes` có `maxLength`.** Model lặp tiêu đề hóa đơn tới hết `num_predict` thì JSON bị
+      cắt. Grammar Ollama đóng chuỗi ở trần nên JSON vẫn hợp lệ. Gemini bỏ qua `maxLength`.
+
+    Model parse (`InvoiceModel`) vẫn để mọi trường tùy chọn và không giới hạn độ dài: đầu ra thiếu khóa
+    hay ghi chú dài hơn trần vẫn đọc được, không đổi thành lỗi.
+    """
+    schema = InvoiceModel.model_json_schema()
+    for obj in (schema, schema["$defs"]["_LineItemModel"]):
+        obj["required"] = list(obj["properties"])
+    notes = schema["properties"]["free_text_notes"]["anyOf"]
+    for branch in notes:
+        if branch.get("type") == "string":
+            branch["maxLength"] = FREE_TEXT_NOTES_MAX_CHARS
+    return schema
 
 
 def parse_extraction(raw: str, invoice_type: InvoiceType) -> InvoiceExtraction:

@@ -3,12 +3,17 @@
 import json
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
 from insurbank_ai.application.ports.vision import ExtractionUnparseable
 from insurbank_ai.domain.invoice.extraction import InvoiceType, VatRate
-from insurbank_ai.infrastructure.llm.invoice_schema import parse_extraction, response_json_schema
+from insurbank_ai.infrastructure.llm.invoice_schema import (
+    FREE_TEXT_NOTES_MAX_CHARS,
+    parse_extraction,
+    response_json_schema,
+)
 
 # Đầu ra thật của Qwen3-VL 8b-instruct cho ảnh golden-H1 trong spike (dữ liệu giả lập), giữ nguyên
 # cả lỗi của model: `plate_number` chứa mã cơ quan thuế bị cụt, ký hiệu `1C26TAP` đúng.
@@ -177,3 +182,42 @@ def test_schema_has_no_field_confidence_and_lists_schema2_fields() -> None:
     expected = {f.name for f in fields(InvoiceExtraction)} - {"invoice_type"}
     assert set(properties) == expected
     assert "field_confidence" not in properties
+
+
+def _objects(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """Hóa đơn và dòng hàng: hai object mà grammar của model phải đi qua."""
+    return [schema, schema["$defs"]["_LineItemModel"]]
+
+
+def test_schema_requires_every_key_so_constrained_decoding_cannot_skip_fields() -> None:
+    # R3 lần 1 (prompt v1): khóa tùy chọn bị bỏ, line_items chỉ có ở 24/293 đầu ra.
+    for obj in _objects(response_json_schema()):
+        assert obj["required"] == list(obj["properties"])
+
+
+def test_required_keys_still_accept_null_when_the_image_does_not_print_the_field() -> None:
+    for obj in _objects(response_json_schema()):
+        for name, prop in obj["properties"].items():
+            assert {"type": "null"} in prop["anyOf"], name
+
+
+def test_free_text_notes_is_capped_so_a_repetition_loop_still_ends_as_valid_json() -> None:
+    branches = response_json_schema()["properties"]["free_text_notes"]["anyOf"]
+
+    assert {"type": "string", "maxLength": FREE_TEXT_NOTES_MAX_CHARS} in branches
+    assert FREE_TEXT_NOTES_MAX_CHARS == 500
+
+
+def test_parse_keeps_notes_longer_than_the_cap_because_gemini_ignores_max_length() -> None:
+    notes = "x" * (FREE_TEXT_NOTES_MAX_CHARS + 1)
+
+    result = parse_extraction(json.dumps({"free_text_notes": notes}), InvoiceType.HOSPITAL)
+
+    assert result.free_text_notes == notes
+
+
+def test_parse_still_accepts_output_that_omits_keys() -> None:
+    result = parse_extraction('{"total_amount": 1000}', InvoiceType.HOSPITAL)
+
+    assert result.total_amount == Decimal("1000")
+    assert result.line_items == ()
