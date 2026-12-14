@@ -1,0 +1,175 @@
+{
+  "table_id": "qwen3-vl-8b-instruct-v3",
+  "model": "qwen3-vl:8b-instruct",
+  "model_digest": "70e58e37beb15464e19aa903dedb2cba828b89c0fb186f75ff2738c7347b96eb",
+  "prompt_version": "v3",
+  "dataset_version": "gen1-seed20261115",
+  "built_on": "2026-12-14",
+  "ece": 0.010365785734962569,
+  "cells": [
+    {
+      "field": "amount_in_words",
+      "situation": "CROSS_CHECKED",
+      "n": 121,
+      "hits": 121
+    },
+    {
+      "field": "amount_in_words",
+      "situation": "FLAGGED",
+      "n": 29,
+      "hits": 21
+    },
+    {
+      "field": "buyer_name",
+      "situation": "UNCHECKED",
+      "n": 150,
+      "hits": 148
+    },
+    {
+      "field": "invoice_no",
+      "situation": "CROSS_CHECKED",
+      "n": 63,
+      "hits": 63
+    },
+    {
+      "field": "invoice_no",
+      "situation": "FLAGGED",
+      "n": 10,
+      "hits": 10
+    },
+    {
+      "field": "invoice_no",
+      "situation": "UNCHECKED",
+      "n": 77,
+      "hits": 77
+    },
+    {
+      "field": "invoice_symbol",
+      "situation": "CROSS_CHECKED",
+      "n": 63,
+      "hits": 63
+    },
+    {
+      "field": "invoice_symbol",
+      "situation": "FLAGGED",
+      "n": 10,
+      "hits": 10
+    },
+    {
+      "field": "invoice_symbol",
+      "situation": "FORMAT_ONLY",
+      "n": 77,
+      "hits": 77
+    },
+    {
+      "field": "issue_date",
+      "situation": "CROSS_CHECKED",
+      "n": 138,
+      "hits": 138
+    },
+    {
+      "field": "issue_date",
+      "situation": "FLAGGED",
+      "n": 12,
+      "hits": 12
+    },
+    {
+      "field": "seller_tax_code",
+      "situation": "CROSS_CHECKED",
+      "n": 63,
+      "hits": 63
+    },
+    {
+      "field": "seller_tax_code",
+      "situation": "FLAGGED",
+      "n": 10,
+      "hits": 10
+    },
+    {
+      "field": "seller_tax_code",
+      "situation": "FORMAT_ONLY",
+      "n": 77,
+      "hits": 77
+    },
+    {
+      "field": "subtotal",
+      "situation": "CROSS_CHECKED",
+      "n": 108,
+      "hits": 108
+    },
+    {
+      "field": "subtotal",
+      "situation": "FLAGGED",
+      "n": 40,
+      "hits": 40
+    },
+    {
+      "field": "subtotal",
+      "situation": "MISSING",
+      "n": 2,
+      "hits": 0
+    },
+    {
+      "field": "total_amount",
+      "situation": "CROSS_CHECKED",
+      "n": 80,
+      "hits": 80
+    },
+    {
+      "field": "total_amount",
+      "situation": "FLAGGED",
+      "n": 70,
+      "hits": 70
+    },
+    {
+      "field": "vat_amount",
+      "situation": "CROSS_CHECKED",
+      "n": 126,
+      "hits": 126
+    },
+    {
+      "field": "vat_amount",
+      "situation": "FLAGGED",
+      "n": 24,
+      "hits": 23
+    }
+  ],
+  "field_totals": {
+    "amount_in_words": {
+      "n": 150,
+      "hits": 142
+    },
+    "buyer_name": {
+      "n": 150,
+      "hits": 148
+    },
+    "invoice_no": {
+      "n": 150,
+      "hits": 150
+    },
+    "invoice_symbol": {
+      "n": 150,
+      "hits": 150
+    },
+    "issue_date": {
+      "n": 150,
+      "hits": 150
+    },
+    "seller_tax_code": {
+      "n": 150,
+      "hits": 150
+    },
+    "subtotal": {
+      "n": 150,
+      "hits": 148
+    },
+    "total_amount": {
+      "n": 150,
+      "hits": 150
+    },
+    "vat_amount": {
+      "n": 150,
+      "hits": 149
+    }
+  }
+}

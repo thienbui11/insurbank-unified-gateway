@@ -121,9 +121,12 @@ async def run(
             raw = exc.raw_output if isinstance(exc, ExtractionUnparseable) else None
             outcome = DocumentOutcome(doc, None, error=f"{type(exc).__name__}: {exc}", raw_output=raw)
             outcomes.append(outcome)
+            # Model đã trả lời nhưng không parse được: vẫn biết model, prompt nào đọc (adapter gắn sẵn).
+            failed_by = _unparseable_model_fields(exc)
+            _carry(carried, failed_by)
             if checkpoint is None:
                 continue
-            row = _row(outcome, dict.fromkeys(_MODEL_FIELDS))
+            row = _row(outcome, failed_by)
             if isinstance(exc, ExtractorUnavailable):
                 unavailable.append(row)
                 if len(unavailable) >= MAX_CONSECUTIVE_UNAVAILABLE:
@@ -161,6 +164,16 @@ async def _findings(
     if verifier is not None:
         findings = (*findings, *verification_findings(await verifier.verify(extraction)))
     return findings
+
+
+def _unparseable_model_fields(exc: Exception) -> dict[str, str | None]:
+    if not isinstance(exc, ExtractionUnparseable):
+        return dict.fromkeys(_MODEL_FIELDS)
+    return {
+        "model": exc.model_version,
+        "model_digest": exc.model_digest,
+        "prompt_version": exc.prompt_version,
+    }
 
 
 def _carry(carried: dict[str, str | None], seen: Mapping[str, str | None]) -> None:
