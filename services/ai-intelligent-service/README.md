@@ -61,6 +61,31 @@ design: [ADR-0016](../../docs/adr/0016-vision-ocr-fallback-and-async.md). The
 - `field_confidence` is the measured accuracy for that field from calibration (same model, digest, prompt and
   check situation), not a score the LLM reports about itself; without a matching table it is `null`.
 
+### Measured results (week 6)
+
+> Scores are measured on synthetic images, including simulated perspective, paper texture and shadows, and
+> **may be higher than on real photos**. There are no real photos in the dataset.
+
+Qwen3-VL 8b-instruct on Ollama (Colab T4, prompt v3, temperature 0, 14 Dec 2026), synthetic dataset
+`gen1-seed20261115`. Full write-up (Vietnamese): [`docs/evals/2026-12-ocr-week6.md`](../../docs/evals/2026-12-ocr-week6.md).
+
+| Metric | Target | Golden (12) | Calibration (300) |
+| --- | --- | --- | --- |
+| Extractor errors | ≤ 1% | 0 | 0 |
+| `total_amount` correct | ≥ 99% | 12/12 | 300/300 |
+| Wrong value missed by the checks (leak) | 0 | 0 | **4 (missed)** |
+| False positives on clean invoices | 0 | 0/10 | 0/150 |
+| `invoice_symbol` correct | ≥ 95% | 12/12 | 300/300 |
+| ECE on the held-out half | ≤ 0.05 | | 0.0104 |
+
+- The 4 leaks are hospital invoices with 0% VAT, where the subtotal and the total are the same number: the
+  model left `subtotal` empty because prompt v3 tells it not to copy one number into both fields. Totals and
+  line items were right. Prompt work stopped after the two agreed rounds (v2, v3), so the result is recorded as is.
+- Recall is 100% for all 7 detectable tampering kinds; misread amounts in words are caught by the checks and
+  sent to manual review (9 of 150 clean invoices).
+- Gemini has not been measured with prompt v3 yet.
+- The confidence table for this model, digest and prompt ships in `src/insurbank_ai/resources/confidence/`.
+
 ### Run OCR locally
 
 ```bash
@@ -92,6 +117,7 @@ The build needs Chromium once (`uv run --group datagen playwright install chromi
 `VISION_PROVIDER=gemini` adds Gemini in front of Ollama (needs `GEMINI_API_KEY`); `fake` is for tests only.
 Requests need a token from the issuer in `JWT_ISSUER_URI` (default `http://localhost:9000/realms/insurbank`).
 On a CPU the 4b model takes minutes per invoice and has no calibrated confidence table, so `field_confidence`
-is `null`. All invoices in this repository are synthetic.
+is `null`; only `qwen3-vl:8b-instruct` with digest `70e58e37beb1…` and prompt v3 has one (pin it with
+`OLLAMA_VISION_DIGEST`). All invoices in this repository are synthetic.
 
 Rules: only synthetic data may be sent to the Gemini free tier: text goes through PII masking, images must carry the `SYNTHETIC` PNG label (ADR-0016). The Fraud Score is computed in code; the LLM contributes at most 10 points (ADR-0010).

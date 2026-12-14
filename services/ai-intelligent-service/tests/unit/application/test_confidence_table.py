@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import insurbank_ai
 from insurbank_ai.application.ocr.confidence_table import (
     Cell,
     ConfidenceTable,
@@ -144,3 +145,22 @@ def test_load_tables(tmp_path: Path) -> None:
     (tmp_path / "bad.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError):
         load_tables(tmp_path)
+
+
+def test_packaged_tables_load_and_cover_the_calibrated_fallback_model() -> None:
+    """Bảng đóng gói hỏng làm dịch vụ chết lúc khởi động, nên bắt ở đây trước khi build image.
+
+    Bảng 8b-instruct + prompt v3 đo trên Colab T4 ngày 14/12/2026 (thiết kế OCR 6.1). Digest phải khớp
+    digest Ollama trả về, không thì `field_confidence` âm thầm thành `null`.
+    """
+    packaged = Path(insurbank_ai.__file__).parent / "resources" / "confidence"
+    tables = {t.table_id: t for t in load_tables(packaged)}
+
+    table = tables["qwen3-vl-8b-instruct-v3"]
+    assert table.matches(
+        "qwen3-vl:8b-instruct",
+        "70e58e37beb15464e19aa903dedb2cba828b89c0fb186f75ff2738c7347b96eb",
+        "v3",
+    )
+    assert table.ece <= 0.05
+    assert set(table.field_totals) == set(CONFIDENCE_FIELDS)
