@@ -21,7 +21,7 @@ Năm phần này không làm xong trong một tuần. Thứ tự đi từ trong 
 | Tuần | Nội dung | Demo chạy được sau tuần |
 | --- | --- | --- |
 | 7 (15–21/12) | **Fraud Score** theo ADR-0010, khớp 11 ca golden có điểm. **Kho điều khoản + tra cứu từ vựng** (mã điều khoản, full-text) có lọc phiên bản, bộ câu hỏi đo truy xuất làm mốc | Tính điểm H3, H4, H5, M2, M3, E3 kèm bằng chứng từng tín hiệu; tra điều khoản theo câu hỏi |
-| 8 | Embedding local (`bge-m3` qua Ollama, cần Thien đồng ý tải model) + tìm kiếm lai RRF, so với mốc tuần 7. `ChatLLMPort`, prompt `claim_audit`, `POST /v1/claims/assess`, tính tiền bằng code, hậu kiểm, bảng `claim_assessments`, đo trên 12 ca golden | Báo cáo thẩm định H1, H2, M4, E3 có trích điều khoản |
+| 8 | Embedding local (`bge-m3` qua Ollama, cần Thien đồng ý tải model) + tìm kiếm lai RRF, so với mốc tuần 7. `ChatLLMPort`, prompt `claim_audit`, `POST /v1/claims/assess`, phân loại dòng vào mã danh mục (nguồn `classified_item_codes`), tính tiền bằng code, hậu kiểm, bảng `claim_assessments`, đo trên 12 ca golden | Báo cáo thẩm định H1, H2, M4, E3 có trích điều khoản |
 | 9 | Java: Policy (claim, hạn mức, duyệt claim có khóa, outbox `ClaimApproved`, test đồng thời E2); Payment (consume `ClaimApproved`, chi tiền idempotent) | E2: hai claim đồng thời, chỉ một được trừ hạn mức |
 | 10 | Java Claim API gọi OCR + thẩm định; đặc trưng giao dịch tổng hợp cho H5; e2e H1/H5; cross-sell bản gọn | Kịch bản demo 6 phút chạy từ đầu đến cuối |
 | 11–12 | DevOps + portfolio (rút từ 4 tuần xuống 2; cần thì thêm tuần 13) | |
@@ -73,10 +73,12 @@ Ngày nghiệp vụ là `date`, thời điểm hiệu lực là `datetime` có m
 | `PHOTO_META_MISMATCH` | 20 | Ngày EXIF trước ngày sự cố khai báo | `photo_exif_date`, `declared_incident_date` |
 | `BEHAVIOR_ANOMALY` | 0–20 | Tài khoản mở dưới 90 ngày: 5; không có lương 3 tháng: 5; phí được nộp bằng tiền cá nhân khác chuyển vào trong 7 ngày trước khi trừ phí: 10. Cộng lại, tối đa 20, 0 thì không sinh tín hiệu (*Claude chọn* cách chia điểm; xem D2) | `BehaviorFeatures` (tổng hợp, không có giao dịch thô) |
 | `EARLY_CLAIM` | 15 | Ngày sự cố khai báo (xe) hoặc ngày bắt đầu điều trị (sức khỏe) cách ngày hiệu lực từ 0 đến dưới 45 ngày | ngày sự kiện, `policy_effective_at` |
-| `PRICE_INFLATION` | 15/dòng, tối đa 30 | Đơn giá > 2 × giá tham chiếu cùng `item_code`; dòng không có `item_code` hoặc không có giá tham chiếu thì bỏ qua | `invoice.line_items`, `price_reference` |
+| `PRICE_INFLATION` | 15/dòng, tối đa 30 | Đơn giá > 2 × giá tham chiếu cùng mã danh mục. Mã in trên chứng từ (`item_code`) luôn được dùng trước; dòng không in mã thì dùng mã phân loại bên gọi đưa vào (`classified_item_codes`: chỉ số dòng → mã). Không có mã nào hoặc mã không có giá tham chiếu thì bỏ qua dòng. Bằng chứng ghi rõ mã là in sẵn hay phân loại | `invoice.line_items`, `classified_item_codes`, `price_reference` |
 | `NEAR_LIMIT` | 10 | Một hạng mục quyền lợi yêu cầu ≥ 90% trần của hạng mục đó (một tín hiệu dù nhiều hạng mục) | `benefit_usage` (hạng mục, số yêu cầu, trần) |
 | `NON_PARTNER_NO_SURVEY` | 10 | Xe; garage không có trong danh sách liên kết và không có giám định trước khi sửa | `garage_is_partner`, `pre_repair_survey` |
 | `LLM_NARRATIVE` | 0–10 | Điểm LLM do bên gọi đưa vào, chặn trong [0, 10]; 0 thì không sinh tín hiệu | `llm_points` |
+
+**Vì sao có `classified_item_codes`:** phiếu sửa chữa viết tay (M3) không in mã danh mục, nên chỉ dựa vào `item_code` thì không bao giờ so được giá cho loại chứng từ dễ gian lận nhất. Nguồn mã phân loại là bước phân loại dòng của tuần 8: LLM chọn một mã trong danh sách đóng của `price_reference` (cùng nghiệp vụ), còn so giá và cộng điểm vẫn là code. Tuần 7, bảng dữ kiện ca trong test golden đưa vào mã cho dòng "Đèn pha" của M3 (`AUTO-HEAD-VIOS`), đúng như mô tả ca trong `claim-mock-data.md`.
 
 ### 4.4 Test
 
