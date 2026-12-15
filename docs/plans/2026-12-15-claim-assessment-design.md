@@ -96,7 +96,7 @@ Ngày nghiệp vụ là `date`, thời điểm hiệu lực là `datetime` có m
   - lưu vào bảng `policy_chunks` (Alembic `0002`);
   - tra cứu theo mã điều khoản và full-text, có lọc phiên bản;
   - bộ câu hỏi đo truy xuất làm mốc.
-- Không làm: embedding, vector, RRF, reranker, LLM (tuần 8). Corpus chỉ có 19 điều khoản (SK 11, XE 8), nên tra từ vựng là mốc so sánh trung thực cho tuần 8.
+- Không làm: embedding, vector, RRF, reranker, LLM (tuần 8). Corpus chỉ có 18 điều khoản (SK 10, XE 8), nên tra từ vựng là mốc so sánh trung thực cho tuần 8.
 
 ### 5.2 Điều khoản
 
@@ -170,5 +170,5 @@ Ngày nghiệp vụ là `date`, thời điểm hiệu lực là `datetime` có m
 ## 7. Câu hỏi phỏng vấn dự kiến
 
 - *Vì sao Fraud Score không để LLM chấm?* Cùng hồ sơ phải ra cùng điểm và mỗi điểm truy được về một tín hiệu có bằng chứng; LLM chỉ góp tối đa 10.
-- *Vì sao tra cứu từ vựng trước vector?* 19 điều khoản có mã rõ; khớp mã và từ khóa giải thích được, và là mốc để chứng minh vector có đáng thêm hay không.
+- *Vì sao tra cứu từ vựng trước vector?* 18 điều khoản có mã rõ; khớp mã và từ khóa giải thích được, và là mốc để chứng minh vector có đáng thêm hay không.
 - *Hệ thống tra cứu HĐĐT lỗi thì sao?* Không cộng điểm gian lận (lỗi của mình không phải bằng chứng của khách) nhưng hồ sơ vẫn chuyển người duyệt (`review_required` từ tuần 6).
