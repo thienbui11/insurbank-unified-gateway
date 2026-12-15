@@ -34,7 +34,7 @@ flowchart LR
 | `services/api-gateway` | Spring Cloud Gateway | Routing, JWT validation, rate limiting, correlation id |
 | `services/policy-service` | Java 21, Spring Boot 3, Maven | Policies, premium schedules, claim limits; publishes `PremiumDue` and `ClaimApproved`; updates status from payment results |
 | `services/payment-service` | Java 21, Spring Boot 3, Maven | Auto-debit with idempotency, Redis lock, outbox + Kafka, reconciliation, 3-month transaction history |
-| `services/ai-intelligent-service` | Python 3.12, FastAPI, httpx Vision adapters (Gemini primary, Qwen3-VL 8b-instruct on Ollama as fallback), SQLAlchemy + Alembic, pgvector | Async invoice OCR jobs (Vision LLM), Claim RAG + Fraud Score (planned, LangChain), cross-sell pitch |
+| `services/ai-intelligent-service` | Python 3.12, FastAPI, httpx Vision adapters (Gemini primary, Qwen3-VL 8b-instruct on Ollama as fallback), SQLAlchemy + Alembic, pgvector | Async invoice OCR jobs (Vision LLM), Claim RAG (hybrid full-text + bge-m3 vector retrieval) + Fraud Score, cross-sell pitch |
 | `contracts/` | Avro, OpenAPI 3.1 | Single source of truth for inter-service communication |
 | `infra/` | Docker Compose, Kubernetes (Kustomize), Prometheus, Grafana | Local infrastructure and deployment |
 

@@ -1,6 +1,6 @@
 # AI Intelligent Service
 
-Python 3.12 + FastAPI + SQLAlchemy/Alembic + pgvector. Three modules: **invoice OCR** (asynchronous jobs; Vision LLM through plain httpx adapters: Gemini first, Qwen3-VL 8b-instruct on Ollama as availability fallback), **Claim RAG + Fraud Score** (synchronous assessment API; hybrid retrieval next), and **cross-sell pitch**. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
+Python 3.12 + FastAPI + SQLAlchemy/Alembic + pgvector. Three modules: **invoice OCR** (asynchronous jobs; Vision LLM through plain httpx adapters: Gemini first, Qwen3-VL 8b-instruct on Ollama as availability fallback), **Claim RAG + Fraud Score** (synchronous assessment API; hybrid lexical + vector clause retrieval), and **cross-sell pitch**. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
 
 ```bash
 uv sync                       # install dependencies (creates .venv)
@@ -21,7 +21,7 @@ src/insurbank_ai/
 │   └── crosssell/     # Module 3
 ├── infrastructure/
 │   ├── llm/           # gemini_vision, ollama_vision, fallback, chat_llm
-│   ├── vectorstore/   # pgvector_retriever
+│   ├── vectorstore/   # clause store, lexical / vector retrievers, embedding store
 │   ├── persistence/   # SQLAlchemy 2.0 async
 │   ├── messaging/     # confluent-kafka + AvroDeserializer
 │   ├── pii/           # masking before anything is sent to an LLM
@@ -30,7 +30,7 @@ src/insurbank_ai/
 ├── core/              # config, container, logging, metrics
 └── main.py
 prompts/               # versioned prompts (highest active wins): ocr_invoice.v3.md, claim_audit.v1.md, ...
-alembic/               # ai_db migrations (0001: ocr_job), run with `uv run alembic upgrade head`
+alembic/               # ai_db migrations (0001 ocr_job ... 0004 clause_embeddings), `uv run alembic upgrade head`
 evals/                  # OCR evaluation harness (dev tool, not shipped; ADR-0015), see evals/README.md
 tests/{unit,integration,evals}/
 ```
@@ -133,6 +133,33 @@ uv run python -m evals.rag run                                             # hit
 ```
 
 Both commands use `DATABASE_URL`. Published clauses are immutable: changing a clause means a new rule version.
+
+### Hybrid clause retrieval (week 8)
+
+Clauses also get a `bge-m3` embedding (1024 dimensions, local Ollama only) stored in `clause_embeddings` (Alembic `0004`, keyed by clause and model). With `CLAUSE_RETRIEVAL=hybrid`:
+
+- an exact clause code in the question (`SK-4.2`) still comes first;
+- the rest is the full-text ranking and the vector (cosine) ranking merged with Reciprocal Rank Fusion (k = 60), so the two score scales never have to be normalised;
+- both sides filter on `product_version` in SQL, so a clause from another rule version is never returned;
+- if Ollama cannot embed the question (down, model missing, 5 s timeout), that question falls back to lexical retrieval with a warning.
+
+There is no ANN index: a rule version has at most 10 clauses, so an exact scan is both correct and fast. The code default is `lexical` (no model needed, so tests and CI stay offline); `.env.example` turns `hybrid` on.
+
+```bash
+ollama pull bge-m3
+uv run python -m insurbank_ai.embed_clauses                # embeds clauses that have no vector for the model yet
+uv run python -m evals.rag run --retriever hybrid          # lexical | vector | hybrid
+```
+
+Measured on the 40-question set written in week 7 ([report](../../docs/evals/2026-12-clause-retrieval-week8.md)):
+
+| Retriever | hit@1 | recall@3 | MRR@10 |
+| --- | --- | --- | --- |
+| lexical (week 7 baseline) | 0.629 | 0.805 | 0.740 |
+| vector only (bge-m3) | 0.771 | 0.871 | 0.828 |
+| hybrid (RRF) | 0.771 | 0.862 | 0.852 |
+
+Vectors fix paraphrased questions; lexical search keeps clause codes and questions typed without diacritics, where bge-m3 is weak. The 12 golden claims keep the same decision, amount and citations with hybrid retrieval.
 
 ### Claim assessment: code decides the money (week 8)
 

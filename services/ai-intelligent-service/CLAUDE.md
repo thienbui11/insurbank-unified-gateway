@@ -39,6 +39,13 @@
 - `claim_assessments.result` là cây JSON của `application/claim/record.py` (tiền là chuỗi); đổi hình dạng thì sửa `ClaimAssessmentOut` và OpenAPI cùng PR.
 - `CHAT_PROVIDER=fake` dùng `UnavailableClaimAuditor`: không có nhánh nào tự chấp nhận đề xuất giả.
 
+## Tra cứu điều khoản (thiết kế tuần 8, mục 13)
+
+- `CLAUSE_RETRIEVAL=lexical|hybrid`; mặc định trong code là `lexical` để test/CI không cần model. `hybrid` = mã điều khoản khớp nguyên văn đứng đầu, rồi full-text và vector trộn RRF (`application/policy/hybrid_retrieval.py`).
+- Embedding chỉ qua Ollama local (`bge-m3`, 1024 chiều), không bao giờ Gemini. Vector lưu ở `clause_embeddings` theo `(chunk_id, model)`; tính bằng `python -m insurbank_ai.embed_clauses`. Đổi model khác số chiều cần migration mới.
+- Mọi truy vấn lọc cứng `product_version` (và `model` với vector) trong `WHERE`. Embedding lỗi khi tra thì câu hỏi đó về từ vựng, không làm hỏng thẩm định.
+- Không thêm chỉ mục ANN khi corpus còn nhỏ: quét tuần tự là chính xác. Đổi k của RRF, số ứng viên hay văn bản embedding thì đo lại bằng `evals.rag` và cập nhật `docs/evals/2026-12-clause-retrieval-week8.md`; không sửa `questions.json` theo kết quả.
+
 ## Alembic (`ai_db`)
 
 - Schema do Alembic quản lý (`alembic/versions/`), migration viết tay, không autogenerate: CHECK và partial unique index phải hiện rõ.

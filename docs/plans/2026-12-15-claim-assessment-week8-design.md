@@ -286,3 +286,24 @@ Thien chọn **đồng bộ** (16/12/2026): `POST` chạy thẩm định ngay v�
   - `CHAT_PROVIDER=fake` dựng bộ thẩm định luôn báo LLM không dùng được, nên mọi hồ sơ có số tiền đi sang người duyệt; không có nhánh nào tự chấp nhận đề xuất giả.
   - Model khác thì `build_claim_auditor` + `check_ready()`: model Ollama bị từ chối thì service không khởi động, như vision.
   - Bảng giá đọc từ `PRICE_REFERENCE_PATH` (mặc định `../../mock-data/price_reference.csv`, tương đối với thư mục service như `PROMPTS_DIR`); thiếu file thì không khởi động.
+
+## 13. Embedding và tìm kiếm lai (8c)
+
+D5 xong: Thien đã tải `bge-m3` về Ollama. Các lựa chọn dưới đây là *Claude chọn*.
+
+- **Port `EmbeddingPort`** (`application/ports/embeddings.py`): `model` (tên model, ghi cùng vector) và `async embed(texts) -> list[tuple[float, ...]]`; lỗi mạng, hết giờ, model thiếu là `EmbeddingUnavailableError`.
+- **Adapter `OllamaEmbedder`**: `POST /api/embed` với mảng văn bản, `truncate: true`. Kiểm số vector bằng số văn bản và đúng 1024 chiều; sai là lỗi, không lưu vector hỏng. Chỉ Ollama local, không Gemini: câu hỏi lúc chạy là mô tả dòng hóa đơn, không cần gửi ra ngoài để có embedding.
+- **Bảng `clause_embeddings`** (Alembic `0004`, kèm `CREATE EXTENSION IF NOT EXISTS vector`):
+  - khóa `(chunk_id, model)`, `chunk_id` FK `policy_chunks`; `embedding vector(1024)` (chiều của `bge-m3`; model khác chiều cần migration mới);
+  - **không có chỉ mục ANN**: 18 điều khoản thì quét tuần tự là chính xác và nhanh hơn HNSW; HNSW chỉ đáng khi corpus lên hàng chục nghìn đoạn, và nó đổi độ chính xác lấy tốc độ.
+- **Nạp embedding**: CLI `python -m insurbank_ai.embed_clauses` tính vector cho điều khoản chưa có vector của model đang cấu hình. Gọi model ngoài transaction, chèn `ON CONFLICT DO NOTHING`; điều khoản bất biến nên vector không bao giờ cũ.
+- **Văn bản đem đi embedding**: `tiêu đề + nội dung` của điều khoản; câu hỏi giữ nguyên văn (bge-m3 không cần tiền tố chỉ dẫn).
+- **Tra cứu vector**: lọc cứng `product_version` và `model` trong `WHERE`, xếp theo khoảng cách cosine (`<=>`).
+- **Tìm kiếm lai** (`application/policy/hybrid_retrieval.py`):
+  - mã điều khoản khớp nguyên văn (`EXACT`) luôn đứng đầu, như tuần 7;
+  - phần còn lại trộn hai danh sách (full-text, vector), mỗi danh sách lấy tối đa 20 ứng viên, bằng **RRF** `score = Σ 1/(60 + hạng)`. RRF chỉ dùng hạng nên không phải chuẩn hóa hai loại điểm khác thang (`ts_rank_cd` và cosine);
+  - embedding lỗi lúc tra thì trả kết quả từ vựng và log cảnh báo: mất Ollama không làm hỏng thẩm định.
+- **Chọn bộ tra cứu**: `CLAUSE_RETRIEVAL=lexical|hybrid`. Mặc định giữ `lexical` cho tới khi đo; chỉ đổi mặc định nếu tìm kiếm lai hơn mốc tuần 7 trên 40 câu hỏi, và ghi số đo vào báo cáo.
+- **Đo**: `uv run python -m evals.rag run --retriever lexical|vector|hybrid`, cùng 40 câu hỏi, không sửa câu hỏi theo kết quả. Báo cáo `docs/evals/2026-12-clause-retrieval-week8.md`. Bẫy phiên bản: vector luôn trả gần nhất nên "trả về gì đó" sẽ tăng; lọc phiên bản vẫn cứng, nên không bao giờ ra điều khoản của phiên bản khác.
+- **Kết quả (16/12/2026)**: mốc từ vựng đo lại hit@1 0,629, recall@3 0,805, MRR@10 0,740; tìm kiếm lai 0,771 / 0,862 / 0,852. Lai thua từ vựng ở câu không dấu (bge-m3 yếu khi bỏ dấu). 12 ca golden không đổi kết quả. Mặc định trong code giữ `lexical` (không phụ thuộc model khi test/CI); `.env.example` bật `hybrid`.
+- **Timeout**: lần gọi đầu phải nạp model (3,4 s trên CPU), nên câu hỏi lúc chạy có trần `OLLAMA_EMBED_TIMEOUT_SECONDS` = 5 s, còn chạy lô (CLI, bộ đo) dùng 120 s. Bộ đo khởi động model trước và dừng nếu lỗi, để số của `hybrid` không âm thầm là số của `lexical`.
