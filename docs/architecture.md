@@ -135,10 +135,12 @@ sequenceDiagram
     AI->>AI: Ghi kết quả nếu lease_token còn khớp → SUCCEEDED
     PAY->>AI: GET /v1/ocr/jobs/{jobId} (lặp theo Retry-After)
     AI-->>PAY: 200 {status, result: extraction + findings + review_required}
-    PAY->>AI: POST /v1/claims/assess (invoice + policy + lịch sử 3 tháng)
+    PAY->>AI: POST /v1/claims/assess (ocrJobId + dữ kiện hợp đồng, sự cố, lịch sử; Idempotency-Key)
+    AI->>AI: Đọc kết quả OCR của cùng chủ sở hữu (hóa đơn, độ tin cậy, nhãn SYNTHETIC)
     AI->>PG: Retrieve điều khoản (metadata product, clause_id, version)
     AI->>AI: Fraud rules deterministic (+ LLM ≤ 10 điểm)
-    AI-->>PAY: ClaimAssessment (decision, approved_amount, cited_clauses, fraud_score)
+    AI->>AI: Lưu claim_assessments (unique theo Idempotency-Key)
+    AI-->>PAY: 201 ClaimAssessment (decision, approvedAmount, citedClauses, fraud)
     PAY->>POL: Duyệt claim: trừ hạn mức còn lại (khóa theo policyId)
     POL->>POL: TX: claim APPROVED + hạn mức + outbox ClaimApproved
     POL-->>K: ClaimApproved (key = policyId)
@@ -146,6 +148,8 @@ sequenceDiagram
 ```
 
 OCR chạy **bất đồng bộ** (ADR-0016): model có thể mất vài giây (Gemini) tới vài phút (Ollama trên CPU), quá dài cho một request HTTP đồng bộ. Job nằm trong bảng `ocr_job` của `ai_db`; worker nhận job bằng `FOR UPDATE SKIP LOCKED` (TX1), gọi model ngoài transaction, rồi ghi kết quả có điều kiện theo `lease_token` (TX2), cùng khuôn với auto-debit của Payment. Chủ sở hữu job là cặp (`azp`, `sub`) của JWT; job của người khác trả 404. Tiền trong JSON là chuỗi thập phân.
+
+Thẩm định thì **đồng bộ** (thiết kế tuần 8, mục 12): phần chậm không có trần (đọc ảnh) đã nằm ở job OCR, còn bước LLM có trần `CLAIM_AUDIT_TIMEOUT_SECONDS`; quá trần thì hồ sơ là `MANUAL_REVIEW` không có số tiền, nên request luôn kết thúc. Hóa đơn, độ tin cậy và nhãn `SYNTHETIC` lấy từ job OCR, không nhận từ client. Kết quả lưu ở `claim_assessments`, retry cùng `Idempotency-Key` nhận lại đúng bản đã lưu.
 
 Phân vai: **AI đề xuất, Java quyết định tiền**. AI không bao giờ tự chi trả. Policy Service trừ hạn mức và ghi outbox `ClaimApproved` trong cùng một transaction, nên `approvedAmount` trong sự kiện là con số cuối cùng; Payment Service chi tiền với idempotency key `claim:{claimId}`, mỗi claim chỉ chi một lần dù sự kiện bị giao lặp.
 

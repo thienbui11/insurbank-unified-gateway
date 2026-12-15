@@ -31,6 +31,14 @@
 - **API** (`api/v1`): chủ sở hữu là cặp (`azp` hoặc `sub`, `sub`) lấy từ JWT đã kiểm (JWKS của `JWT_ISSUER_URI`, `iss`, `exp`), không đọc danh tính từ header client. Job của chủ khác trả 404 như job không tồn tại. Mọi lỗi là RFC 9457 `application/problem+json`, `type` = `https://insurbank.dev/problems/<code>`. Sửa endpoint thì sửa `contracts/openapi/ai-service.yaml` cùng PR.
 - **Log:** `logging` chuẩn, định dạng JSON bằng structlog (`core/logging.py`), `correlation_id` từ `X-Correlation-Id` nằm trong contextvars. Không log ảnh, nội dung hóa đơn, `raw_output`, token hay message của exception (có thể chứa tham số SQL): chỉ log loại lỗi và id job.
 
+## Thẩm định bồi thường (thiết kế tuần 8, mục 12)
+
+- `POST /v1/claims/assess` **đồng bộ** (Thien chọn 16/12/2026): LLM có trần `CLAIM_AUDIT_TIMEOUT_SECONDS`, quá trần thì `MANUAL_REVIEW`. `Idempotency-Key` bắt buộc; `request_hash` tính trên body đã chuẩn hóa (`claim_schemas.py`).
+- Hóa đơn, findings, độ tin cậy và `data_class` lấy từ job OCR của cùng chủ sở hữu, **không bao giờ** nhận từ client.
+- Không gọi LLM trong transaction: đọc job → tra điều khoản → LLM → `INSERT`, mỗi bước một transaction ngắn. Chống trùng bằng unique `uq_claim_assessments_idempotency`.
+- `claim_assessments.result` là cây JSON của `application/claim/record.py` (tiền là chuỗi); đổi hình dạng thì sửa `ClaimAssessmentOut` và OpenAPI cùng PR.
+- `CHAT_PROVIDER=fake` dùng `UnavailableClaimAuditor`: không có nhánh nào tự chấp nhận đề xuất giả.
+
 ## Alembic (`ai_db`)
 
 - Schema do Alembic quản lý (`alembic/versions/`), migration viết tay, không autogenerate: CHECK và partial unique index phải hiện rõ.

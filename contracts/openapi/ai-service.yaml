@@ -1,13 +1,15 @@
 openapi: 3.1.0
 info:
   title: InsurBank AI Intelligent Service API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     OCR hóa đơn (Module 1), thẩm định bồi thường RAG + Fraud Score (Module 2), cross-sell (Module 3).
     AI chỉ ĐỀ XUẤT; số tiền chi trả cuối cùng do Java quyết định (ADR-0010).
 
     - **OCR bất đồng bộ** (ADR-0016): `POST /v1/ocr/invoices` trả `202` kèm job, đọc kết quả bằng
       `GET /v1/ocr/jobs/{jobId}`. Model có thể mất từ vài giây (Gemini) tới vài phút (Ollama chạy CPU).
+    - **Thẩm định đồng bộ** (thiết kế tuần 8, mục 12): `POST /v1/claims/assess` nhận `ocrJobId` của job OCR đã xong
+      cùng dữ kiện hợp đồng, trả `201` kèm kết quả; bước LLM có trần thời gian nên request luôn kết thúc.
     - **Xác thực**: JWT bearer, kiểm chữ ký bằng JWKS của issuer, `iss` và `exp`. Chủ sở hữu job là cặp
       (`azp`, `sub`) của token; job của chủ khác trả `404` như job không tồn tại.
     - **Tiền** trong JSON là chuỗi thập phân (`DecimalAmount`), không phải number, để không client nào phải
@@ -134,33 +136,95 @@ paths:
   /v1/claims/assess:
     post:
       operationId: assessClaim
-      summary: Thẩm định bồi thường (chưa hiện thực, tuần 7)
+      summary: Thẩm định một yêu cầu bồi thường từ kết quả OCR (đồng bộ)
+      description: |
+        Chạy thẩm định ngay và trả kết quả (thiết kế tuần 8, mục 12). AI chỉ **đề xuất**: code tính mọi số tiền,
+        LLM chỉ phân loại dòng hóa đơn (dòng nào thuộc loại trừ, mã danh mục của dòng không in mã) và góp tối
+        đa 10 điểm Fraud Score.
+
+        - **Đồng bộ, có trần thời gian.** Bước LLM bị giới hạn bởi `CLAIM_AUDIT_TIMEOUT_SECONDS` (mặc định 90 giây);
+          quá trần thì `decision = MANUAL_REVIEW`, `approvedAmount = null`, nên request luôn kết thúc. Bên gọi đặt
+          timeout lớn hơn trần đó.
+        - **Dữ liệu hóa đơn lấy từ job OCR** `ocrJobId` của cùng chủ sở hữu (hóa đơn, findings, trạng thái HĐĐT,
+          độ tin cậy đã đo, nhãn `SYNTHETIC`), không nhận từ client. Job phải `SUCCEEDED` và chưa bị dọn.
+        - **Idempotency**: header `Idempotency-Key` bắt buộc, phạm vi theo chủ sở hữu. Gửi lại cùng khóa và cùng
+          nội dung (sau chuẩn hóa: `"0"` = `"0.00"`, cùng thời điểm ở múi giờ khác) nhận lại đúng bản đã lưu với
+          `Idempotent-Replayed: true`, không thẩm định lại; cùng khóa khác nội dung là `422`.
+        - Body không nhận trường lạ. Tiền là `DecimalAmount` (chuỗi), không nhận number.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[\x21-\x7E]{8,128}$' }
+          description: 8–128 ký tự ASCII in được, không khoảng trắng. VD `claim:CLM-2026-1102:1`.
+        - $ref: '#/components/parameters/CorrelationId'
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [claimId, policyNumber, productVersion, invoice]
-              properties:
-                claimId: { type: string }
-                policyNumber: { type: string }
-                productVersion: { type: string, examples: ['SK-2026.1'] }
-                invoice:
-                  $ref: '#/components/schemas/InvoiceExtraction'
-                remainingLimit:
-                  $ref: '#/components/schemas/DecimalAmount'
-                  description: Hạn mức bồi thường còn lại (VND) do Policy Service cung cấp.
-                transactionSummary:
-                  type: object
-                  description: Tổng hợp giao dịch 3 tháng từ Payment Service (tùy chọn)
+            schema: { $ref: '#/components/schemas/AssessClaimRequest' }
+      responses:
+        '201':
+          description: Đã thẩm định (hoặc trả lại bản đã lưu cho cùng khóa)
+          headers:
+            Location:
+              schema: { type: string, examples: ['/v1/claims/assessments/0193c6f0-7d2a-7b4e-9c1d-2f3a4b5c6d7e'] }
+            Idempotent-Replayed:
+              schema: { type: string, enum: ['true', 'false'] }
+            X-Correlation-Id: { $ref: '#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimAssessment' }
+        '400':
+          description: Thiếu hoặc sai dạng `Idempotency-Key` (`invalid-idempotency-key`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Job OCR chưa xong (`claim-ocr-job-not-ready`); hỏi lại theo `Retry-After`
+          headers:
+            Retry-After:
+              schema: { type: integer, examples: [5] }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: |
+            - `invalid-request`: body sai (trường lạ, tiền không phải chuỗi thập phân, thời điểm thiếu múi giờ...);
+            - `idempotency-key-reused`: khóa đã dùng cho nội dung khác;
+            - `claim-unknown-product-version`: phiên bản quy tắc không có bảng quyền lợi;
+            - `claim-invoice-type-mismatch`: loại hóa đơn không thuộc nghiệp vụ của phiên bản;
+            - `claim-ocr-job-not-found`: không có job OCR này cho chủ sở hữu hiện tại;
+            - `claim-ocr-job-failed`, `claim-ocr-result-purged`: không còn hóa đơn để thẩm định, nộp lại ảnh.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/claims/assessments/{assessmentId}:
+    get:
+      operationId: getClaimAssessment
+      summary: Một kết quả thẩm định đã lưu
+      description: Bản ghi của chủ sở hữu khác, không tồn tại hoặc id sai định dạng đều trả `404` cùng một body.
+      parameters:
+        - name: assessmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
           description: OK
+          headers:
+            X-Correlation-Id: { $ref: '#/components/headers/CorrelationId' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ClaimAssessment' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: Không có thẩm định này cho chủ sở hữu hiện tại (`claim-assessment-not-found`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/cross-sell/pitch:
     post:
       operationId: generatePitch
@@ -447,32 +511,153 @@ components:
           oneOf:
             - $ref: '#/components/schemas/ExtractorInfo'
             - type: 'null'
+    AssessClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [claimId, productVersion, ocrJobId, policy]
+      properties:
+        claimId: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$', examples: ['CLM-2026-1102'] }
+        productVersion: { type: string, maxLength: 40, examples: ['SK-2026.1', 'XE-2026.1'] }
+        ocrJobId: { type: string, format: uuid, description: Job OCR đã SUCCEEDED của cùng chủ sở hữu. }
+        policy:
+          type: object
+          additionalProperties: false
+          required: [effectiveAt]
+          properties:
+            effectiveAt: { type: string, format: date-time, description: Thời điểm hiệu lực, bắt buộc có múi giờ. }
+            plate: { type: [string, 'null'], maxLength: 20, description: Biển số trên hợp đồng (chỉ xe; không gửi cho LLM). }
+            insuredVehicle: { type: [string, 'null'], maxLength: 120, examples: ['Toyota Vios 2022'] }
+            inpatientUsed:
+              description: Hạn mức nội trú đã dùng trong năm hợp đồng (Policy Service gửi); thiếu = 0.
+              oneOf: [{ $ref: '#/components/schemas/DecimalAmount' }, { type: 'null' }]
+        incident:
+          type: object
+          additionalProperties: false
+          properties:
+            declaredDate: { type: [string, 'null'], format: date }
+            photoExifDate: { type: [string, 'null'], format: date }
+            alcoholMgPerL: { type: [number, 'null'], minimum: 0, maximum: 10 }
+            driverLicenceValid: { type: [boolean, 'null'] }
+            garageIsPartner: { type: [boolean, 'null'] }
+            preRepairSurvey: { type: [boolean, 'null'] }
+        history:
+          type: object
+          additionalProperties: false
+          properties:
+            duplicateOfClaimId: { type: [string, 'null'] }
+            imagePhashSimilarity: { type: [number, 'null'], minimum: 0, maximum: 1 }
+            behavior:
+              oneOf:
+                - type: 'null'
+                - type: object
+                  additionalProperties: false
+                  description: Đặc trưng hành vi tài khoản đã tổng hợp từ Payment Service (không có giao dịch thô).
+                  properties:
+                    accountAgeDays: { type: [integer, 'null'], minimum: 0 }
+                    salaryCredits3m: { type: [integer, 'null'], minimum: 0 }
+                    thirdPartyCreditBeforePremium: { type: [boolean, 'null'] }
     FraudSignal:
       type: object
       required: [code, weight, evidence]
       properties:
-        code: { type: string, examples: [DUP_INVOICE, SUM_MISMATCH] }
+        code: { type: string, examples: [DUP_INVOICE, SUM_MISMATCH, PRICE_INFLATION] }
         weight: { type: integer }
         evidence: { type: string }
     ClaimAssessment:
       type: object
-      required: [claim_id, decision, claimed_amount, approved_amount, cited_clauses, fraud_score, fraud_signals, reasoning, customer_letter]
+      required: [assessmentId, claimId, ocrJobId, productVersion, createdAt, decision, claimedAmount, coveredAmount,
+                 approvedAmount, currency, claimKind, fraud, reasons, citedClauses, lines, adjustments, customerAction,
+                 customerMessage, audit]
       properties:
-        claim_id: { type: string }
+        assessmentId: { type: string, format: uuid }
+        claimId: { type: string }
+        ocrJobId: { type: string, format: uuid }
+        productVersion: { type: string }
+        createdAt: { type: string, format: date-time }
         decision: { type: string, enum: [APPROVE, PARTIAL, REJECT, MANUAL_REVIEW, SIU_REFERRAL] }
-        claimed_amount: { $ref: '#/components/schemas/DecimalAmount' }
-        approved_amount:
-          $ref: '#/components/schemas/DecimalAmount'
-          description: Đề xuất của AI; Policy Service quyết định số chi trả cuối cùng (trừ hạn mức).
-        cited_clauses:
+        claimedAmount:
+          description: Tổng tiền in trên hóa đơn; `null` khi không đọc chắc được tiền.
+          oneOf: [{ $ref: '#/components/schemas/DecimalAmount' }, { type: 'null' }]
+        coveredAmount:
+          description: Phần chi phí thuộc phạm vi sau loại trừ, trần và hạn mức, trước đồng chi trả / khấu trừ.
+          oneOf: [{ $ref: '#/components/schemas/DecimalAmount' }, { type: 'null' }]
+        approvedAmount:
+          description: |
+            Số **đề xuất** chi; Policy Service quyết định số chi cuối cùng (trừ hạn mức, khóa theo policyId).
+            `null` khi chưa có số: ảnh không đọc chắc tiền, LLM không dùng được, hoặc giữ lại chờ xác minh điều kiện
+            được bồi thường (`EARLY_CLAIM`, `DATE_INCONSISTENT`).
+          oneOf: [{ $ref: '#/components/schemas/DecimalAmount' }, { type: 'null' }]
+        currency: { type: string, enum: [VND] }
+        claimKind: { type: [string, 'null'], enum: [INPATIENT, OUTPATIENT, MOTOR, null] }
+        fraud:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [score, routing, signals]
+              properties:
+                score: { type: integer, minimum: 0, maximum: 100 }
+                routing: { type: string, enum: [AUTO, MANUAL_REVIEW, SIU_REFERRAL] }
+                signals:
+                  type: array
+                  items: { $ref: '#/components/schemas/FraudSignal' }
+        reasons:
           type: array
-          items: { type: string }
-        fraud_score: { type: integer, minimum: 0, maximum: 100 }
-        fraud_signals:
+          description: Mỗi lý do do code sinh, kèm điều khoản nếu có.
+          items:
+            type: object
+            required: [code, clauseId, detail]
+            properties:
+              code: { type: string, examples: [BENEFIT, FRAUD_MANUAL_REVIEW, AUDIT_UNAVAILABLE, PRICE_INFLATION] }
+              clauseId: { type: [string, 'null'], examples: ['SK-5.1'] }
+              detail: { type: string }
+        citedClauses:
           type: array
-          items: { $ref: '#/components/schemas/FraudSignal' }
-        reasoning: { type: string }
-        customer_letter: { type: string }
+          items: { type: string, examples: ['SK-4.3'] }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [index, description, claimedAmount, coveredAmount, itemCode, codeSource, category, exclusionClauseId]
+            properties:
+              index: { type: integer, minimum: 0 }
+              description: { type: [string, 'null'] }
+              claimedAmount: { $ref: '#/components/schemas/DecimalAmount' }
+              coveredAmount: { $ref: '#/components/schemas/DecimalAmount' }
+              itemCode: { type: [string, 'null'], examples: ['AUTO-HEAD-VIOS'] }
+              codeSource:
+                type: [string, 'null']
+                enum: [PRINTED, CLASSIFIED, null]
+                description: '`CLASSIFIED`: mã do LLM đề xuất cho dòng không in mã, đã qua hậu kiểm danh sách đóng.'
+              category: { type: string, enum: [ROOM, SURGERY, OTHER] }
+              exclusionClauseId: { type: [string, 'null'] }
+        adjustments:
+          type: array
+          items:
+            type: object
+            required: [code, clauseId, detail]
+            properties:
+              code: { type: string, enum: [LINE_EXCLUDED, BED_CAP, SURGERY_CAP, OUTPATIENT_CAP, ANNUAL_LIMIT, TOTAL_CAP, COPAY, DEDUCTIBLE] }
+              clauseId: { type: [string, 'null'] }
+              detail: { type: string }
+        customerAction: { type: [string, 'null'], enum: [REQUEST_RESUBMIT_IMAGE, null] }
+        customerMessage: { type: string, description: Thư gửi khách theo mẫu cố định của quyết định. }
+        audit:
+          type: object
+          required: [status, contextClauses, model, promptVersion, problem, narrativeReason]
+          properties:
+            status:
+              type: string
+              enum: [ACCEPTED, REJECTED, UNAVAILABLE, SKIPPED]
+              description: |
+                `REJECTED`: LLM trả lời nhưng sai danh sách đóng; `UNAVAILABLE`: LLM lỗi hoặc quá trần thời gian;
+                `SKIPPED`: không gọi LLM (ảnh không đọc chắc tiền).
+            contextClauses:
+              type: array
+              items: { type: string }
+            model: { type: [string, 'null'], examples: ['ollama/qwen3-vl:4b-instruct@0123456789ab'] }
+            promptVersion: { type: [string, 'null'], examples: [claim_audit.v1] }
+            problem: { type: [string, 'null'] }
+            narrativeReason: { type: [string, 'null'] }
     Problem:
       type: object
       description: RFC 9457 Problem Details
@@ -490,6 +675,10 @@ components:
             - https://insurbank.dev/problems/ocr-job-not-found
             - https://insurbank.dev/problems/unauthorized
             - https://insurbank.dev/problems/bad-request
+            - https://insurbank.dev/problems/invalid-idempotency-key
+            - https://insurbank.dev/problems/idempotency-key-reused
+            - https://insurbank.dev/problems/claim-ocr-job-not-ready
+            - https://insurbank.dev/problems/claim-assessment-not-found
         title: { type: string }
         status: { type: integer }
         detail: { type: string, description: 'Không bao giờ chứa stack trace, SQL hay giá trị client gửi lên.' }
