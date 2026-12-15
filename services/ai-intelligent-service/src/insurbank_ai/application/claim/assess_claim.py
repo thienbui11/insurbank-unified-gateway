@@ -215,7 +215,12 @@ class AssessClaim:
         except TimeoutError:
             return None, replace(base, problem=f"LLM không trả lời trong {self._audit_timeout:g} giây")
         except AuditUnavailableError as exc:
-            return None, replace(base, problem=f"LLM không dùng được: {exc}")
+            return None, replace(
+                base,
+                problem=f"LLM không dùng được: {exc}",
+                model=exc.model,
+                prompt_version=exc.prompt_version,
+            )
 
         audited = replace(base, model=response.model, prompt_version=response.prompt_version)
         try:

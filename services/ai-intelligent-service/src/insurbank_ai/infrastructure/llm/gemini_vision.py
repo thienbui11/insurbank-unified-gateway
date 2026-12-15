@@ -111,8 +111,8 @@ class GeminiVisionExtractor:
         mime_type = _mime_type(image)
         response = await self._post(image, mime_type, invoice_type, self._api_key.get_secret_value())
         try:
-            payload = self._checked_payload(response)
-            text = self._candidate_text(payload)
+            payload = checked_payload(response)
+            text = candidate_text(payload)
             extraction = parse_extraction(text, invoice_type)
         except ExtractionUnparseable as unparseable:
             # Job thất bại vẫn phải truy được model và prompt đã đọc (thiết kế 5.7).
@@ -163,51 +163,49 @@ class GeminiVisionExtractor:
         except httpx.TransportError as exc:
             raise ExtractorUnavailable(UnavailableReason.CONNECTION, type(exc).__name__) from None
 
-    @staticmethod
-    def _checked_payload(response: httpx.Response) -> dict[str, Any]:
-        status = response.status_code
-        if status == httpx.codes.TOO_MANY_REQUESTS:
-            raise ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "HTTP 429")
-        if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
-            _logger.error("Gemini từ chối xác thực (HTTP %s): kiểm tra GEMINI_API_KEY", status)
-            raise ExtractorUnavailable(UnavailableReason.AUTH, f"HTTP {status}")
-        if status == httpx.codes.NOT_FOUND:
-            _logger.error("Gemini trả HTTP 404: kiểm tra GEMINI_MODEL")
-            raise ExtractorUnavailable(UnavailableReason.NOT_CONFIGURED, "HTTP 404")
-        if status >= 500:
-            raise ExtractorUnavailable(UnavailableReason.SERVER_ERROR, f"HTTP {status}")
-        if status != httpx.codes.OK:
-            _logger.error("Gemini từ chối request (HTTP %s): lỗi lập trình", status)
-            raise ExtractionUnparseable(f"Gemini trả HTTP {status}", response.text[:500])
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ExtractionUnparseable("Phản hồi Gemini không phải JSON", response.text[:500]) from exc
-        if not isinstance(payload, dict):
-            raise ExtractionUnparseable("Phản hồi Gemini không phải đối tượng JSON", response.text[:500])
-        return payload
 
-    @staticmethod
-    def _candidate_text(payload: dict[str, Any]) -> str:
-        block_reason = (payload.get("promptFeedback") or {}).get("blockReason")
-        if block_reason:
-            raise ExtractorUnavailable(
-                UnavailableReason.BLOCKED, f"promptFeedback.blockReason={block_reason}"
-            )
-        candidates = payload.get("candidates") or []
-        if not candidates:
-            raise ExtractorUnavailable(UnavailableReason.BLOCKED, "Gemini không trả candidate nào")
-        candidate = candidates[0]
-        finish_reason = candidate.get("finishReason")
-        if finish_reason in _BLOCKED_FINISH_REASONS:
-            raise ExtractorUnavailable(UnavailableReason.BLOCKED, f"finishReason={finish_reason}")
-        parts = (candidate.get("content") or {}).get("parts") or []
-        # Bỏ phần "thought" (tóm tắt suy nghĩ) nếu có; chỉ lấy văn bản trả lời.
-        text = "".join(str(part.get("text", "")) for part in parts if not part.get("thought"))
-        if finish_reason == "MAX_TOKENS":
-            raise ExtractionUnparseable("Đầu ra bị cắt do chạm giới hạn token", text)
-        if not text.strip():
-            raise ExtractorUnavailable(
-                UnavailableReason.BLOCKED, f"Gemini không trả nội dung (finishReason={finish_reason})"
-            )
-        return text
+def checked_payload(response: httpx.Response) -> dict[str, Any]:
+    status = response.status_code
+    if status == httpx.codes.TOO_MANY_REQUESTS:
+        raise ExtractorUnavailable(UnavailableReason.RATE_LIMITED, "HTTP 429")
+    if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
+        _logger.error("Gemini từ chối xác thực (HTTP %s): kiểm tra GEMINI_API_KEY", status)
+        raise ExtractorUnavailable(UnavailableReason.AUTH, f"HTTP {status}")
+    if status == httpx.codes.NOT_FOUND:
+        _logger.error("Gemini trả HTTP 404: kiểm tra GEMINI_MODEL")
+        raise ExtractorUnavailable(UnavailableReason.NOT_CONFIGURED, "HTTP 404")
+    if status >= 500:
+        raise ExtractorUnavailable(UnavailableReason.SERVER_ERROR, f"HTTP {status}")
+    if status != httpx.codes.OK:
+        _logger.error("Gemini từ chối request (HTTP %s): lỗi lập trình", status)
+        raise ExtractionUnparseable(f"Gemini trả HTTP {status}", response.text[:500])
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ExtractionUnparseable("Phản hồi Gemini không phải JSON", response.text[:500]) from exc
+    if not isinstance(payload, dict):
+        raise ExtractionUnparseable("Phản hồi Gemini không phải đối tượng JSON", response.text[:500])
+    return payload
+
+
+def candidate_text(payload: dict[str, Any]) -> str:
+    block_reason = (payload.get("promptFeedback") or {}).get("blockReason")
+    if block_reason:
+        raise ExtractorUnavailable(UnavailableReason.BLOCKED, f"promptFeedback.blockReason={block_reason}")
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        raise ExtractorUnavailable(UnavailableReason.BLOCKED, "Gemini không trả candidate nào")
+    candidate = candidates[0]
+    finish_reason = candidate.get("finishReason")
+    if finish_reason in _BLOCKED_FINISH_REASONS:
+        raise ExtractorUnavailable(UnavailableReason.BLOCKED, f"finishReason={finish_reason}")
+    parts = (candidate.get("content") or {}).get("parts") or []
+    # Bỏ phần "thought" (tóm tắt suy nghĩ) nếu có; chỉ lấy văn bản trả lời.
+    text = "".join(str(part.get("text", "")) for part in parts if not part.get("thought"))
+    if finish_reason == "MAX_TOKENS":
+        raise ExtractionUnparseable("Đầu ra bị cắt do chạm giới hạn token", text)
+    if not text.strip():
+        raise ExtractorUnavailable(
+            UnavailableReason.BLOCKED, f"Gemini không trả nội dung (finishReason={finish_reason})"
+        )
+    return text

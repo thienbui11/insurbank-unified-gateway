@@ -5,6 +5,8 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+
+from insurbank_ai.domain.claim.coverage import Coverage, compute_coverage
 from insurbank_ai.domain.claim.decision import (
     ClaimAssessment,
     CustomerAction,
@@ -16,8 +18,6 @@ from insurbank_ai.domain.claim.decision import (
     ocr_gate,
     whole_claim_exclusion,
 )
-
-from insurbank_ai.domain.claim.coverage import Coverage, compute_coverage
 from insurbank_ai.domain.fraud import FraudResult, FraudSignal, SignalCode, route
 from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, InvoiceType, LineItem, VatRate
 from insurbank_ai.domain.policy.benefits import Schedule, schedule_for

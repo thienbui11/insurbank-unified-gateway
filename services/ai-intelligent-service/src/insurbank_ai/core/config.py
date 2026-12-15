@@ -14,6 +14,14 @@ class VisionProvider(StrEnum):
     FAKE = "fake"
 
 
+class ChatProvider(StrEnum):
+    """LLM văn bản cho thẩm định (tuần 8). `fake`: không gọi LLM, mọi hồ sơ sang người duyệt."""
+
+    GEMINI = "gemini"
+    OLLAMA = "ollama"
+    FAKE = "fake"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -32,6 +40,16 @@ class Settings(BaseSettings):
     ollama_vision_digest: str | None = None
     ollama_timeout_seconds: float = 120
     ollama_num_predict: int = 2048
+
+    # LLM văn bản cho thẩm định bồi thường (thiết kế tuần 8, mục 7). Gemini dùng chung khóa, model,
+    # timeout và cờ thinking với vision.
+    chat_provider: ChatProvider = ChatProvider.FAKE
+    ollama_chat_model: str = "qwen3-vl:4b-instruct"
+    """Model instruct đã có sẵn ở máy dev; đổi bằng `OLLAMA_CHAT_MODEL` (không dùng model thinking)."""
+    ollama_chat_digest: str | None = None
+    ollama_chat_num_predict: int = 2048
+    claim_audit_timeout_seconds: float = 90
+    """Trần thời gian cả bước LLM (gồm dự phòng); quá trần thì hồ sơ sang người duyệt."""
 
     # OCR hóa đơn
     prompts_dir: Path = Path("prompts")

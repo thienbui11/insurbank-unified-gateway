@@ -193,6 +193,15 @@ async def test_siu_still_wins_when_the_llm_is_down() -> None:
     assert result.assessment.approved_amount == 0
 
 
+async def test_unavailable_audit_still_records_the_model_and_prompt_that_failed() -> None:
+    error = AuditUnavailableError("Đầu ra không đọc được", model="ollama/m", prompt_version="claim_audit.v1")
+
+    result = await _use_case(FakeAuditor(error=error)).execute(_command())
+
+    assert result.audit.status is AuditStatus.UNAVAILABLE
+    assert (result.audit.model, result.audit.prompt_version) == ("ollama/m", "claim_audit.v1")
+
+
 async def test_near_limit_is_still_scored_when_the_llm_is_down() -> None:
     surgery = InvoiceExtraction(
         invoice_type=InvoiceType.HOSPITAL,

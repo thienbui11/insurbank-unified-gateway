@@ -8,6 +8,8 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+
+from insurbank_ai.domain.fraud import LineOfBusiness, SignalCode
 from insurbank_ai.domain.policy.benefits import (
     HealthSchedule,
     LineCategory,
@@ -15,8 +17,6 @@ from insurbank_ai.domain.policy.benefits import (
     UnknownProductVersionError,
     schedule_for,
 )
-
-from insurbank_ai.domain.fraud import LineOfBusiness, SignalCode
 from insurbank_ai.domain.policy.clause import Clause, parse_clauses
 
 RULES_DIR = Path(__file__).resolve().parents[6] / "mock-data" / "policy-rules"

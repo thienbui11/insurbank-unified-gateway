@@ -51,7 +51,16 @@ class AuditResponse:
 
 
 class AuditUnavailableError(Exception):
-    """LLM không trả lời được hoặc trả đầu ra không đọc được. Thông điệp không chứa nội dung hóa đơn."""
+    """LLM không trả lời được hoặc trả đầu ra không đọc được. Thông điệp không chứa nội dung hóa đơn.
+
+    Mang theo model và prompt đã thử (nếu biết), để hồ sơ chuyển người duyệt vẫn truy được AI nào đã
+    hỏng ở bước này.
+    """
+
+    def __init__(self, message: str, *, model: str | None = None, prompt_version: str | None = None) -> None:
+        super().__init__(message)
+        self.model = model
+        self.prompt_version = prompt_version
 
 
 class ClaimAuditPort(Protocol):
