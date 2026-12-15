@@ -72,6 +72,7 @@ class InMemoryJobs:
             result=row.get("result"),
             extractor=row.get("extractor"),
             purged_at=row.get("purged_at"),
+            data_class=row["data_class"],
         )
 
     async def submit(self, job: NewJob) -> JobView:

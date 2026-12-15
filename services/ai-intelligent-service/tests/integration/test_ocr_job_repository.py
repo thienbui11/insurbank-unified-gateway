@@ -294,6 +294,7 @@ def test_get_hides_other_owners_job(db_url: str, clock: FakeClock) -> None:
             assert view.id == submitted.id
             assert view.status == JobStatus.PENDING
             assert view.created_at == NOW
+            assert view.data_class == DataClass.SYNTHETIC
             assert (view.completed_at, view.result, view.extractor, view.purged_at) == (
                 None,
                 None,
@@ -451,6 +452,8 @@ def test_fail_with_extractor_audit_keeps_it_visible_after_purge(db_url: str, clo
             purged = await repo.get(view.id, OWNER)
             assert purged is not None and purged.purged_at is not None
             assert purged.extractor == expected
+            # Nhãn ảnh còn sau khi dọn: thẩm định vẫn cần biết có được gửi Gemini không.
+            assert purged.data_class == DataClass.SYNTHETIC
 
     asyncio.run(scenario())
 

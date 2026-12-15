@@ -58,6 +58,7 @@ from insurbank_ai.application.ports.ocr_jobs import (
 )
 from insurbank_ai.application.ports.system import Clock, IdGenerator
 from insurbank_ai.domain.invoice.extraction import InvoiceType
+from insurbank_ai.infrastructure.persistence.integrity import violated_constraint
 
 _ACTIVE_IMAGE_CONSTRAINT: Final = "uq_ocr_job_active_image"
 _SUBMIT_TRIES: Final = 3
@@ -108,6 +109,7 @@ _VIEW_COLUMNS: Final = (
     _c.prompt_version,
     _c.fallback_reason,
     _c.purged_at,
+    _c.data_class,
 )
 
 
@@ -154,18 +156,8 @@ def _to_view(row: Row[*tuple[Any, ...]]) -> JobView:
         result=row.result,
         extractor=extractor,
         purged_at=row.purged_at,
+        data_class=DataClass(row.data_class),
     )
-
-
-def _violated_constraint(error: IntegrityError) -> str | None:
-    """Tên ràng buộc bị vi phạm, lấy từ lỗi asyncpg gốc (nằm trong chuỗi `__cause__` của `orig`)."""
-    cause: BaseException | None = error.orig
-    while cause is not None:
-        name = getattr(cause, "constraint_name", None)
-        if isinstance(name, str):
-            return name
-        cause = cause.__cause__
-    return None
 
 
 class PostgresOcrJobRepository:
@@ -181,7 +173,7 @@ class PostgresOcrJobRepository:
             try:
                 return await self._insert(job)
             except IntegrityError as error:
-                if _violated_constraint(error) != _ACTIVE_IMAGE_CONSTRAINT:
+                if violated_constraint(error) != _ACTIVE_IMAGE_CONSTRAINT:
                     raise
             existing = await self._find_active(job)
             if existing is not None:

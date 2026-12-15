@@ -82,6 +82,9 @@ class JobView:
     """Khóa `extractor_id`, `model`, `model_digest`, `prompt_version`, `fallback_reason`; có cả khi
     FAILED vì đầu ra hỏng. `None` khi chưa có model nào trả lời. Giữ lại kể cả sau khi dọn dữ liệu."""
     purged_at: datetime | None
+    data_class: DataClass
+    """Nhãn của ảnh gốc, còn cả sau khi xóa ảnh. Thẩm định dùng nó để chọn LLM (chỉ `SYNTHETIC` lên
+    Gemini)."""
 
 
 @dataclass(frozen=True)
