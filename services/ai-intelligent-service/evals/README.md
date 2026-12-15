@@ -99,7 +99,23 @@ Checked on every push by `tests/unit/ocr_eval/test_week5_targets.py` (no browser
 evals/
 ├── colab/       # notebook to measure Qwen3-VL 8B on a Colab T4 GPU
 ├── datagen/     # spec → HTML → PNG → simulated photo; manifest, mock e-invoice registry
+├── rag/         # clause retrieval: questions, metrics, CLI (week 7)
 └── ocr/         # dataset loader, runner (through VisionExtractorPort, checkpointed), metrics, report, CLI
 ```
 
 Import rule: only `datagen/render_png.py` imports Playwright and only `datagen/degrade.py` imports Pillow/numpy, so the default test run needs no browser and no image libraries.
+
+## Clause retrieval (`evals/rag`, week 7)
+
+Measures how well the lexical clause retriever (`PostgresLexicalClauseRetriever`) finds the right policy clause for a Vietnamese question. Design: [docs/plans/2026-12-15-claim-assessment-design.md](../../../docs/plans/2026-12-15-claim-assessment-design.md), section 5.5.
+
+```bash
+uv run alembic upgrade head
+uv run python -m insurbank_ai.ingest_clauses ../../mock-data/policy-rules
+uv run python -m evals.rag run          # needs PostgreSQL with clauses loaded (DATABASE_URL)
+```
+
+- `rag/questions.json`: 40 questions, each with a `product_version` and `expected_clause_ids`. Categories: customer-style paraphrase, unaccented, exclusions, explicit clause code, cross-clause, and version trap (SK content asked against `XE-2026.1`, expected list empty). The questions were written before any retrieval code ran and must not be tuned to the results.
+- **hit@1**: the top result is an expected clause. **recall@3**: share of expected clauses found in the top 3. **MRR@10**: reciprocal rank of the first expected clause within the top 10. All three are averaged over the questions that have an expected clause.
+- Version-trap questions have nothing to rank, so they are reported separately: how many returned nothing and how many returned something. The retriever never returns a clause of another version, but lexical overlap can still return clauses of the asked version; deciding that nothing is relevant is a job for a score threshold or the LLM, not for this baseline.
+- Week 7 records a baseline and sets no threshold; week 8 compares hybrid search against it.

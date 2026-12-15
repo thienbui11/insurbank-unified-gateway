@@ -121,3 +121,15 @@ is `null`; only `qwen3-vl:8b-instruct` with digest `70e58e37beb1…` and prompt 
 `OLLAMA_VISION_DIGEST`). All invoices in this repository are synthetic.
 
 Rules: only synthetic data may be sent to the Gemini free tier: text goes through PII masking, images must carry the `SYNTHETIC` PNG label (ADR-0016). The Fraud Score is computed in code; the LLM contributes at most 10 points (ADR-0010).
+
+### Policy clause store and lexical retrieval (week 7)
+
+The rule files in `mock-data/policy-rules/*.md` are parsed into clauses (one `### <CODE> <title>` each) and stored in `policy_chunks`, versioned by `product_version`. Retrieval is lexical only: exact clause code first, then PostgreSQL full-text (`ts_rank_cd`) over text normalised in Python (diacritics stripped), always filtered by product version. Embeddings and hybrid search come in week 8 and are compared against the baseline measured here.
+
+```bash
+uv run alembic upgrade head                                                # creates ocr_job and policy_chunks
+uv run python -m insurbank_ai.ingest_clauses ../../mock-data/policy-rules  # idempotent; same code with new content is an error
+uv run python -m evals.rag run                                             # hit@1, recall@3, MRR@10 on 40 questions
+```
+
+Both commands use `DATABASE_URL`. Published clauses are immutable: changing a clause means a new rule version.
