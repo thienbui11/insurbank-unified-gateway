@@ -97,6 +97,14 @@ def test_plate_mismatch_fires_at_confidence_boundary_0_9() -> None:
     assert s is not None and s.weight == 30
 
 
+def test_plate_mismatch_evidence_keeps_plates_verbatim() -> None:
+    """Bằng chứng kiểm toán phải chép đúng biển số; chỉ số độ tin cậy mới đổi dấu thập phân."""
+    s = plate_mismatch(_plate_ev("51K-284.56", "51K-234.56", 0.97))
+    assert s is not None
+    assert "51K-284.56" in s.evidence and "51K-234.56" in s.evidence
+    assert "0,97" in s.evidence
+
+
 def test_plate_mismatch_low_confidence_is_read_error() -> None:
     assert plate_mismatch(_plate_ev("51K-284.56", "51K-234.56", 0.89)) is None
 

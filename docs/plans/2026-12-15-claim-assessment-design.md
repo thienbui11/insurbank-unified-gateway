@@ -42,14 +42,14 @@ Năm phần này không làm xong trong một tuần. Thứ tự đi từ trong 
 
 ### 4.1 Phạm vi
 
-- Làm: bộ tính điểm thuần code trong `src/insurbank_ai/domain/fraud.py`, công thức ADR-0010, 14 tín hiệu ở bảng dưới; test từng tín hiệu và test chấp nhận trên golden.
+- Làm: bộ tính điểm thuần code trong `src/insurbank_ai/domain/fraud.py`, công thức ADR-0010, 15 tín hiệu ở bảng dưới; test từng tín hiệu và test chấp nhận trên golden.
 - Không làm: tính pHash hay đọc EXIF từ ảnh, tra lịch sử claim trong DB, tính đặc trưng từ giao dịch thô, gọi LLM. Các giá trị đó là **đầu vào đã tính sẵn** của bộ tính điểm; nguồn thật làm ở tuần 8–10. Bộ tính điểm không biết dữ liệu đến từ đâu, nên đổi nguồn không đổi điểm.
 
 ### 4.2 Hình dạng
 
 Chỉ dataclass thuần (`frozen=True`), không Pydantic:
 
-- `SignalCode(StrEnum)`: 14 mã ở 4.3, gồm cả `EINVOICE_MISMATCH` và `LOOKUP_FAIL` là hai mã riêng (golden dùng cả hai tên).
+- `SignalCode(StrEnum)`: 15 mã ở 4.3, gồm cả `EINVOICE_MISMATCH` và `LOOKUP_FAIL` là hai mã riêng (golden dùng cả hai tên).
 - `FraudSignal(code, weight: int, evidence: str)`. `evidence` là câu tiếng Việt ngắn có số liệu ("Tổng in 42.250.000 khác tổng các dòng 12.250.000"), không chứa tên người mua, CCCD hay số tài khoản.
 - `Routing(StrEnum)`: `AUTO` (< 30), `MANUAL_REVIEW` (30–59), `SIU_REFERRAL` (≥ 60). Ngưỡng là hằng số trong module, khớp `golden_cases.json` → `fraud_thresholds`.
 - `FraudEvidence`: mọi trường tùy chọn, `None` nghĩa là không có dữ liệu, và không có dữ liệu thì **không** sinh tín hiệu.

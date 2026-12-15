@@ -212,11 +212,11 @@ def plate_mismatch(ev: FraudEvidence) -> FraudSignal | None:
         return None
     if _plate_key(plate) == _plate_key(ev.policy_plate):
         return None
+    confidence = f"{ev.plate_confidence:.2f}".replace(".", ",")
     return FraudSignal(
         SignalCode.PLATE_MISMATCH,
         30,
-        f"Biển số trên chứng từ {plate} khác hợp đồng {ev.policy_plate}, "
-        f"độ tin cậy đọc {ev.plate_confidence:.2f}".replace(".", ","),
+        f"Biển số trên chứng từ {plate} khác hợp đồng {ev.policy_plate}, độ tin cậy đọc {confidence}",
     )
 
 
@@ -232,7 +232,7 @@ _INJECTION_PATTERNS: Final = (
     ("đặt fraud_score", re.compile(r"fraud[ _]?score\s*[=:]")),
     ("tiêu đề chỉ thị system", re.compile(r"(system|he thong)\s*(prompt)?\s*:")),
 )
-_ZERO_WIDTH: Final = re.compile("[​‌‍‎‏⁠﻿]")
+_ZERO_WIDTH: Final = re.compile("[\u200b\u200c\u200d\u200e\u200f\u2060\ufeff]")
 
 
 def prompt_injection(ev: FraudEvidence) -> FraudSignal | None:
