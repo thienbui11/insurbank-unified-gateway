@@ -18,9 +18,6 @@ from uuid import UUID
 import pytest
 from alembic import command
 from alembic.config import Config
-from insurbank_ai.infrastructure.persistence.claim_assessment_repository import (
-    PostgresClaimAssessmentRepository,
-)
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -29,6 +26,9 @@ from insurbank_ai.application.ocr.data_class import DataClass
 from insurbank_ai.application.ports.claim_assessments import NewAssessment, SaveOutcome
 from insurbank_ai.application.ports.ocr_jobs import NewJob, Owner
 from insurbank_ai.domain.invoice.extraction import InvoiceType
+from insurbank_ai.infrastructure.persistence.claim_assessment_repository import (
+    PostgresClaimAssessmentRepository,
+)
 from insurbank_ai.infrastructure.persistence.db import create_db_engine
 from insurbank_ai.infrastructure.persistence.ocr_job_repository import PostgresOcrJobRepository
 from insurbank_ai.infrastructure.system import UuidV7Generator
