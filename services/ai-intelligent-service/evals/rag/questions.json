@@ -1,0 +1,361 @@
+{
+  "description": "Bộ câu hỏi đo truy xuất điều khoản (thiết kế 5.5). Viết trước khi chạy tra cứu, không sửa theo kết quả.",
+  "questions": [
+    {
+      "id": "Q01",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Tôi mới mua bảo hiểm tuần trước, bị viêm họng thì bao lâu nữa được bồi thường?",
+      "expected_clause_ids": [
+        "SK-3.1"
+      ]
+    },
+    {
+      "id": "Q02",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Bệnh tôi mắc từ trước khi mua hợp đồng thì phải chờ bao lâu mới được chi trả?",
+      "expected_clause_ids": [
+        "SK-3.1"
+      ]
+    },
+    {
+      "id": "Q03",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Mỗi năm nằm viện tôi được bồi thường tối đa bao nhiêu tiền?",
+      "expected_clause_ids": [
+        "SK-4.1"
+      ]
+    },
+    {
+      "id": "Q04",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Tiền giường bệnh mỗi ngày được trả tối đa bao nhiêu?",
+      "expected_clause_ids": [
+        "SK-4.1"
+      ]
+    },
+    {
+      "id": "Q05",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Mổ ruột thừa thì công ty trả tối đa bao nhiêu một lần?",
+      "expected_clause_ids": [
+        "SK-4.2"
+      ]
+    },
+    {
+      "id": "Q06",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Đi khám bệnh không nhập viện thì tôi phải tự trả bao nhiêu phần trăm?",
+      "expected_clause_ids": [
+        "SK-4.3"
+      ]
+    },
+    {
+      "id": "Q07",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Một năm được đi khám ngoại trú tối đa mấy lần?",
+      "expected_clause_ids": [
+        "SK-4.3"
+      ]
+    },
+    {
+      "id": "Q08",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Hóa đơn điện tử cần có gì để tra cứu được?",
+      "expected_clause_ids": [
+        "SK-6.1"
+      ]
+    },
+    {
+      "id": "Q09",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Tôi nộp một hóa đơn cho hai lần yêu cầu bồi thường khác nhau được không?",
+      "expected_clause_ids": [
+        "SK-6.2"
+      ]
+    },
+    {
+      "id": "Q10",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Bệnh viện tính giá cao hơn mặt bằng chung thì công ty trả đến đâu?",
+      "expected_clause_ids": [
+        "SK-6.3"
+      ]
+    },
+    {
+      "id": "Q11",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Bị tai nạn ngay sau khi mua hợp đồng thì có phải chờ không?",
+      "expected_clause_ids": [
+        "SK-3.1"
+      ]
+    },
+    {
+      "id": "Q12",
+      "category": "paraphrase",
+      "product_version": "SK-2026.1",
+      "question": "Tôi ra viện đã hơn một năm, còn tra cứu hóa đơn để yêu cầu bồi thường được không?",
+      "expected_clause_ids": [
+        "SK-6.1"
+      ]
+    },
+    {
+      "id": "Q13",
+      "category": "unaccented",
+      "product_version": "SK-2026.1",
+      "question": "uong vitamin tong hop co duoc bao hiem chi tra khong",
+      "expected_clause_ids": [
+        "SK-5.1"
+      ]
+    },
+    {
+      "id": "Q14",
+      "category": "unaccented",
+      "product_version": "SK-2026.1",
+      "question": "phau thuat cat mi lam dep co duoc boi thuong khong",
+      "expected_clause_ids": [
+        "SK-5.2"
+      ]
+    },
+    {
+      "id": "Q15",
+      "category": "unaccented",
+      "product_version": "SK-2026.1",
+      "question": "di dieu tri o nuoc ngoai co duoc boi thuong khong",
+      "expected_clause_ids": [
+        "SK-5.3"
+      ]
+    },
+    {
+      "id": "Q16",
+      "category": "unaccented",
+      "product_version": "SK-2026.1",
+      "question": "han muc noi tru moi nam la bao nhieu",
+      "expected_clause_ids": [
+        "SK-4.1"
+      ]
+    },
+    {
+      "id": "Q17",
+      "category": "unaccented",
+      "product_version": "SK-2026.1",
+      "question": "thoi gian cho benh co san la bao lau",
+      "expected_clause_ids": [
+        "SK-3.1"
+      ]
+    },
+    {
+      "id": "Q18",
+      "category": "unaccented",
+      "product_version": "SK-2026.1",
+      "question": "hoa don da dung cho yeu cau boi thuong truoc do co duoc dung lai khong",
+      "expected_clause_ids": [
+        "SK-6.2"
+      ]
+    },
+    {
+      "id": "Q19",
+      "category": "unaccented",
+      "product_version": "SK-2026.1",
+      "question": "kham ngoai tru toi da bao nhieu tien mot lan kham",
+      "expected_clause_ids": [
+        "SK-4.3"
+      ]
+    },
+    {
+      "id": "Q20",
+      "category": "exclusion",
+      "product_version": "SK-2026.1",
+      "question": "Mua kem dưỡng da ở nhà thuốc có được bồi thường không?",
+      "expected_clause_ids": [
+        "SK-5.1"
+      ]
+    },
+    {
+      "id": "Q21",
+      "category": "exclusion",
+      "product_version": "SK-2026.1",
+      "question": "Nâng mũi, chỉnh hình khuôn mặt có được chi trả không?",
+      "expected_clause_ids": [
+        "SK-5.2"
+      ]
+    },
+    {
+      "id": "Q22",
+      "category": "exclusion",
+      "product_version": "SK-2026.1",
+      "question": "Tôi đi chữa bệnh ở Singapore, hóa đơn có được thanh toán không?",
+      "expected_clause_ids": [
+        "SK-5.3"
+      ]
+    },
+    {
+      "id": "Q23",
+      "category": "exclusion",
+      "product_version": "XE-2026.1",
+      "question": "Xe bị tai nạn khi người lái say rượu có được bồi thường không?",
+      "expected_clause_ids": [
+        "XE-5.1"
+      ]
+    },
+    {
+      "id": "Q24",
+      "category": "exclusion",
+      "product_version": "XE-2026.1",
+      "question": "Người lái chưa có bằng thì xe hỏng có được bồi thường không?",
+      "expected_clause_ids": [
+        "XE-5.2"
+      ]
+    },
+    {
+      "id": "Q25",
+      "category": "exclusion",
+      "product_version": "XE-2026.1",
+      "question": "Xe va chạm trước ngày hợp đồng bắt đầu có hiệu lực thì sao?",
+      "expected_clause_ids": [
+        "XE-5.3"
+      ]
+    },
+    {
+      "id": "Q26",
+      "category": "exclusion",
+      "product_version": "XE-2026.1",
+      "question": "Xe cũ hao mòn, hỏng điện máy tự nhiên có được bồi thường không?",
+      "expected_clause_ids": [
+        "XE-5.4"
+      ]
+    },
+    {
+      "id": "Q27",
+      "category": "explicit_code",
+      "product_version": "SK-2026.1",
+      "question": "Điều SK-4.2 quy định gì?",
+      "expected_clause_ids": [
+        "SK-4.2"
+      ]
+    },
+    {
+      "id": "Q28",
+      "category": "explicit_code",
+      "product_version": "XE-2026.1",
+      "question": "Cho tôi nội dung điều khoản XE-3.1",
+      "expected_clause_ids": [
+        "XE-3.1"
+      ]
+    },
+    {
+      "id": "Q29",
+      "category": "explicit_code",
+      "product_version": "SK-2026.1",
+      "question": "sk-5.3 nói gì về điều trị ở nước ngoài?",
+      "expected_clause_ids": [
+        "SK-5.3"
+      ]
+    },
+    {
+      "id": "Q30",
+      "category": "explicit_code",
+      "product_version": "XE-2026.1",
+      "question": "XE-6.1 yêu cầu thông báo tổn thất trong bao lâu?",
+      "expected_clause_ids": [
+        "XE-6.1"
+      ]
+    },
+    {
+      "id": "Q31",
+      "category": "cross_clause",
+      "product_version": "SK-2026.1",
+      "question": "Phẫu thuật thẩm mỹ có được tính vào hạn mức phẫu thuật không?",
+      "expected_clause_ids": [
+        "SK-5.2",
+        "SK-4.2"
+      ]
+    },
+    {
+      "id": "Q32",
+      "category": "cross_clause",
+      "product_version": "SK-2026.1",
+      "question": "Mổ ở bệnh viện nước ngoài thì hạn mức phẫu thuật tính thế nào?",
+      "expected_clause_ids": [
+        "SK-5.3",
+        "SK-4.2"
+      ]
+    },
+    {
+      "id": "Q33",
+      "category": "cross_clause",
+      "product_version": "XE-2026.1",
+      "question": "Garage ngoài danh sách mà không có giám định thì mức khấu trừ ra sao?",
+      "expected_clause_ids": [
+        "XE-4.1",
+        "XE-3.1"
+      ]
+    },
+    {
+      "id": "Q34",
+      "category": "cross_clause",
+      "product_version": "SK-2026.1",
+      "question": "Hóa đơn đã dùng cho yêu cầu khác và chưa có mã tra cứu thì xử lý thế nào?",
+      "expected_clause_ids": [
+        "SK-6.1",
+        "SK-6.2"
+      ]
+    },
+    {
+      "id": "Q35",
+      "category": "cross_clause",
+      "product_version": "XE-2026.1",
+      "question": "Xe bị lật do thiên tai, hồ sơ sửa chữa cần ghi gì và khấu trừ bao nhiêu?",
+      "expected_clause_ids": [
+        "XE-2.1",
+        "XE-6.1",
+        "XE-3.1"
+      ]
+    },
+    {
+      "id": "Q36",
+      "category": "version_trap",
+      "product_version": "XE-2026.1",
+      "question": "Tiền giường mỗi ngày tối đa bao nhiêu?",
+      "expected_clause_ids": []
+    },
+    {
+      "id": "Q37",
+      "category": "version_trap",
+      "product_version": "XE-2026.1",
+      "question": "Thực phẩm chức năng có được bồi thường không?",
+      "expected_clause_ids": []
+    },
+    {
+      "id": "Q38",
+      "category": "version_trap",
+      "product_version": "XE-2026.1",
+      "question": "Thời gian chờ đối với bệnh có sẵn là bao lâu?",
+      "expected_clause_ids": []
+    },
+    {
+      "id": "Q39",
+      "category": "version_trap",
+      "product_version": "XE-2026.1",
+      "question": "Đồng chi trả khi khám ngoại trú là bao nhiêu phần trăm?",
+      "expected_clause_ids": []
+    },
+    {
+      "id": "Q40",
+      "category": "version_trap",
+      "product_version": "XE-2026.1",
+      "question": "Hạn mức nội trú mỗi năm là bao nhiêu?",
+      "expected_clause_ids": []
+    }
+  ]
+}
