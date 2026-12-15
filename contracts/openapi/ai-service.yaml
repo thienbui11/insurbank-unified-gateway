@@ -524,7 +524,7 @@ components:
           additionalProperties: false
           required: [effectiveAt]
           properties:
-            effectiveAt: { type: string, format: date-time, description: Thời điểm hiệu lực, bắt buộc có múi giờ. }
+            effectiveAt: { type: string, format: date-time, description: 'Thời điểm hiệu lực, bắt buộc có múi giờ.' }
             plate: { type: [string, 'null'], maxLength: 20, description: Biển số trên hợp đồng (chỉ xe; không gửi cho LLM). }
             insuredVehicle: { type: [string, 'null'], maxLength: 120, examples: ['Toyota Vios 2022'] }
             inpatientUsed:
