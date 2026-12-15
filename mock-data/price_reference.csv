@@ -1,21 +1,21 @@
-item_code,description,reference_price_vnd,line_of_business
-MED-ROOM-STD,Giường bệnh thường/ngày,1200000,HEALTH
-MED-APPX-LAP,Phẫu thuật nội soi cắt ruột thừa,12000000,HEALTH
-MED-CT-ABD,Chụp CT ổ bụng có cản quang,2500000,HEALTH
-MED-CEF-1G,Ceftriaxone 1g (lọ),45000,HEALTH
-AUTO-HEAD-VIOS,Đèn pha Toyota Vios 2022 (bên trái),6800000,MOTOR
-AUTO-BUMP-VIOS,Cản trước Toyota Vios 2022,4200000,MOTOR
-AUTO-PAINT-PANEL,Sơn 1 tấm thân xe,1500000,MOTOR
-AUTO-LABOR-HR,Nhân công/giờ,350000,MOTOR
-MED-EXAM-OUT,Khám bệnh ngoại trú,150000,HEALTH
-MED-BLOOD,Xét nghiệm công thức máu,180000,HEALTH
-MED-XRAY,Chụp X-quang ngực thẳng,200000,HEALTH
-MED-ULTRA,Siêu âm ổ bụng,250000,HEALTH
-MED-IV,Dịch truyền (chai 500ml),120000,HEALTH
-MED-PARA,Paracetamol 500mg (viên),2000,HEALTH
-MED-DISC-SURG,Phẫu thuật thoát vị đĩa đệm cột sống thắt lưng,45000000,HEALTH
-MED-MRI,Chụp cộng hưởng từ (MRI) cột sống,2800000,HEALTH
-AUTO-MIRROR-VIOS,Gương chiếu hậu Toyota Vios 2022,1900000,MOTOR
-AUTO-FENDER-VIOS,Tai xe trước Toyota Vios 2022,2600000,MOTOR
-AUTO-WINDSHIELD-VIOS,Kính chắn gió Toyota Vios 2022,5500000,MOTOR
-AUTO-DOOR-VIOS,Cánh cửa sau Toyota Vios 2022,7200000,MOTOR
+item_code,description,reference_price_vnd,line_of_business,unit
+MED-ROOM-STD,Giường bệnh thường/ngày,1200000,HEALTH,ngày
+MED-APPX-LAP,Phẫu thuật nội soi cắt ruột thừa,12000000,HEALTH,lần
+MED-CT-ABD,Chụp CT ổ bụng có cản quang,2500000,HEALTH,lần
+MED-CEF-1G,Ceftriaxone 1g (lọ),45000,HEALTH,lọ
+AUTO-HEAD-VIOS,Đèn pha Toyota Vios 2022 (bên trái),6800000,MOTOR,cái
+AUTO-BUMP-VIOS,Cản trước Toyota Vios 2022,4200000,MOTOR,cái
+AUTO-PAINT-PANEL,Sơn 1 tấm thân xe,1500000,MOTOR,tấm
+AUTO-LABOR-HR,Nhân công/giờ,350000,MOTOR,giờ
+MED-EXAM-OUT,Khám bệnh ngoại trú,150000,HEALTH,lần
+MED-BLOOD,Xét nghiệm công thức máu,180000,HEALTH,lần
+MED-XRAY,Chụp X-quang ngực thẳng,200000,HEALTH,lần
+MED-ULTRA,Siêu âm ổ bụng,250000,HEALTH,lần
+MED-IV,Dịch truyền (chai 500ml),120000,HEALTH,chai
+MED-PARA,Paracetamol 500mg (viên),2000,HEALTH,viên
+MED-DISC-SURG,Phẫu thuật thoát vị đĩa đệm cột sống thắt lưng,45000000,HEALTH,lần
+MED-MRI,Chụp cộng hưởng từ (MRI) cột sống,2800000,HEALTH,lần
+AUTO-MIRROR-VIOS,Gương chiếu hậu Toyota Vios 2022,1900000,MOTOR,cái
+AUTO-FENDER-VIOS,Tai xe trước Toyota Vios 2022,2600000,MOTOR,cái
+AUTO-WINDSHIELD-VIOS,Kính chắn gió Toyota Vios 2022,5500000,MOTOR,tấm
+AUTO-DOOR-VIOS,Cánh cửa sau Toyota Vios 2022,7200000,MOTOR,cái

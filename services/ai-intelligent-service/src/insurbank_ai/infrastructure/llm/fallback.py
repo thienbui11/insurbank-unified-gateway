@@ -1,10 +1,11 @@
-"""Chuỗi dự phòng Gemini -> Ollama (thiết kế OCR, mục 5.2 và 5.3).
+"""Chuỗi dự phòng Gemini -> Ollama cho vision (thiết kế OCR, mục 5.2 và 5.3) và chat (tuần 8).
 
 - Chỉ chuyển sang extractor local khi extractor chính **không khả dụng** (`ExtractorUnavailable`).
   Không bao giờ chuyển vì chất lượng: `ExtractionUnparseable` được ném lại nguyên vẹn, vì đổi model
   để "thử lại cho đến khi ra kết quả ưng ý" làm mất khả năng kiểm toán. Nếu chính extractor dự phòng
   trả đầu ra hỏng, lỗi được gắn thêm `fallback_reason` để job FAILED vẫn ghi vì sao không dùng Gemini.
 - Ảnh không có nhãn `SYNTHETIC` (ADR-0009) chỉ đi Ollama, kể cả khi Ollama lỗi: không bao giờ lên Gemini.
+- Chat theo cùng hai quy tắc, với nhãn là `ChatRequest.data_class` (nhãn của ảnh gốc).
 """
 
 import logging
@@ -12,6 +13,12 @@ from dataclasses import replace
 from typing import Final, Protocol, runtime_checkable
 
 from insurbank_ai.application.ocr.data_class import DataClass, read_data_class
+from insurbank_ai.application.ports.chat import (
+    ChatCompletion,
+    ChatLLMPort,
+    ChatRequest,
+    ChatUnavailableError,
+)
 from insurbank_ai.application.ports.vision import (
     ExtractionResult,
     ExtractionUnparseable,
@@ -72,3 +79,28 @@ class FallbackVisionExtractor:
             raise
         logger.warning("Vision fallback: reason=%s", reason)
         return replace(result, fallback_reason=reason)
+
+
+class FallbackChatLLM:
+    def __init__(self, primary: ChatLLMPort | None, local: ChatLLMPort) -> None:
+        self._primary = primary
+        self._local = local
+
+    async def check_ready(self) -> None:
+        """Gọi khi khởi động: kiểm model local (Ollama chặn model thinking hoặc lệch digest ghim)."""
+        if isinstance(self._local, ReadinessCheck):
+            await self._local.check_ready()
+
+    async def complete_json(self, request: ChatRequest) -> ChatCompletion:
+        if self._primary is None:
+            return await self._local.complete_json(request)
+        if request.data_class is not DataClass.SYNTHETIC:
+            reason = NOT_SYNTHETIC
+        else:
+            try:
+                return await self._primary.complete_json(request)
+            except ChatUnavailableError as unavailable:
+                reason = _FALLBACK_REASONS[unavailable.reason]
+        completion = await self._local.complete_json(request)
+        logger.warning("Chat fallback: reason=%s", reason)
+        return replace(completion, fallback_reason=reason)

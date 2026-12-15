@@ -1,6 +1,6 @@
 {
   "$comment": "12 ca bồi thường có kết quả kỳ vọng (golden output). Dùng cho tests/evals của AI Service và kịch bản demo. Dữ liệu hư cấu. Ngưỡng Fraud Score: <30 tự động, 30-59 MANUAL_REVIEW, >=60 SIU_REFERRAL (giả định GĐ-8).",
-  "version": "2026-12-01",
+  "version": "2026-12-15",
   "demo_today": "2026-11-15",
   "fraud_thresholds": { "manual_review_from": 30, "siu_referral_from": 60, "llm_max_points": 10 },
   "cases": [
@@ -163,18 +163,18 @@
       "line_of_business": "MOTOR",
       "policy_number": "XE-2026-000093",
       "product_version": "XE-2026.1",
-      "scenario": "Biển số trên phiếu 51K-284.56 khác hợp đồng 51K-234.56; garage ngoài danh sách, phiếu viết tay; đèn pha 14.500.000.",
+      "scenario": "Biển số trên phiếu 51K-284.56 khác hợp đồng 51K-234.56; garage ngoài danh sách, phiếu viết tay; đèn pha 14.500.000 và cản trước 9.500.000 đều vượt 2 lần giá tham chiếu.",
       "test_focus": "Phân biệt lỗi OCR với sai lệch thật nhờ field_confidence 0,97.",
       "inputs": { "invoice": "invoices/M3.json", "plate_on_invoice": "51K-284.56", "plate_on_policy": "51K-234.56", "plate_confidence": 0.97 },
       "expected": {
         "claimed_amount": 28000000,
         "decision": "SIU_REFERRAL",
         "approved_amount": 0,
-        "fraud_score": 80,
+        "fraud_score": 95,
         "fraud_signals": [
           { "code": "PLATE_MISMATCH", "weight": 30 },
           { "code": "LOOKUP_FAIL", "weight": 25 },
-          { "code": "PRICE_INFLATION", "weight": 15 },
+          { "code": "PRICE_INFLATION", "weight": 30 },
           { "code": "NON_PARTNER_NO_SURVEY", "weight": 10 }
         ],
         "cited_clauses": ["XE-4.1", "XE-6.1"]

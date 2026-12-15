@@ -58,7 +58,7 @@ Ngưỡng Fraud Score: dưới 30 xử lý tự động, 30 đến 59 chuyển n
 | H5 | Nghi vấn hành vi | Phẫu thuật 34 ngày sau hiệu lực, sát trần 50 triệu | Cần lịch sử giao dịch 3 tháng từ Java | 55.200.000 | MANUAL_REVIEW | Tạm giữ | 50 | SK-3.1, SK-4.2 |
 | M1 | Hợp lệ | Thay đèn pha + cản trước Vios, garage liên kết | Trừ khấu trừ 500.000 | 16.300.000 | APPROVE | 15.800.000 | 0 | XE-2.1, XE-3.1 |
 | M2 | Gian lận | Mua bảo hiểm 22:40 ngày 01/11, garage nhận xe 31/10, EXIF 30/10 | Đối chiếu ngày giữa 3 nguồn | 22.400.000 | SIU_REFERRAL | 0 | 65 | XE-5.3 |
-| M3 | Gian lận | Biển số trên phiếu 51K-284.56 khác hợp đồng 51K-234.56 | Phân biệt lỗi OCR với sai lệch thật (độ tin cậy 0,97) | 28.000.000 | SIU_REFERRAL | 0 | 80 | XE-4.1, XE-6.1 |
+| M3 | Gian lận | Biển số trên phiếu 51K-284.56 khác hợp đồng 51K-234.56 | Phân biệt lỗi OCR với sai lệch thật (độ tin cậy 0,97); đèn pha và cản trước vượt 2 lần giá tham chiếu | 28.000.000 | SIU_REFERRAL | 0 | 95 | XE-4.1, XE-6.1 |
 | M4 | Loại trừ, không gian lận | Nồng độ cồn 0,3 mg/l khí thở, khách khai trung thực | Từ chối nhưng điểm thấp, thư lịch sự | 12.600.000 | REJECT | 0 | 0 | XE-5.1 |
 | E1 | Ca biên | Ảnh mờ, xoay 7°, độ tin cậy tổng tiền 0,62 | Không tự quyết khi OCR không chắc, yêu cầu chụp lại | Chưa xác định | MANUAL_REVIEW | Chưa tính | Không tính | SK-6.1 |
 | E2 | Ca biên | Nội trú 15.000.000 khi đã dùng 92.000.000 hạn mức | Cắt theo hạn mức, Redis lock khi trừ hạn mức | 15.000.000 | PARTIAL | 8.000.000 | 0 | SK-4.1 |
@@ -84,7 +84,7 @@ FraudScore = min(100, Σ w_i (tín hiệu quy tắc) + min(10, s_LLM))
 | PHOTO_META_MISMATCH | 20 | Ngày EXIF trước ngày khai báo sự cố | Metadata ảnh |
 | BEHAVIOR_ANOMALY | 0 đến 20 | Tài khoản dưới 90 ngày, không lương, tiền bên thứ ba vào rồi đóng phí ngay | Payment Service (Java) |
 | EARLY_CLAIM | 15 | Sự kiện trong 45 ngày đầu hiệu lực | Policy Service |
-| PRICE_INFLATION | 15 mỗi dòng, tối đa 30 | Đơn giá trên 2 lần giá tham chiếu | `price_reference` |
+| PRICE_INFLATION | 15 mỗi dòng, tối đa 30 | Đơn giá trên 2 lần giá tham chiếu **cùng đơn vị tính** (thiếu đơn vị thì vẫn so) | `price_reference` |
 | NEAR_LIMIT | 10 | Một hạng mục từ 90% trần quyền lợi | Policy Service |
 | NON_PARTNER_NO_SURVEY | 10 | Garage ngoài danh sách, không giám định trước | Danh mục garage |
 | LLM_NARRATIVE | 0 đến 10 | LLM đánh giá mô tả không hợp lý y khoa hoặc kỹ thuật | LLM, có trần |
@@ -130,7 +130,7 @@ Thiết kế: [`2026-12-05-ocr-eval-dataset-design.md`](plans/2026-12-05-ocr-eva
 - **Schema 2.** Mỗi file `invoices/<CA>.json` là một đặc tả: `invoice` (sự thật nền, đúng như chữ in trên hóa đơn, kể cả hóa đơn bị sửa) và `labels` (loại giả mạo kèm giá trị gốc, `expected_findings` tra từ bảng cố định, hồ sơ chất lượng ảnh). Nhãn không lấy từ bộ kiểm tra, nên test "bộ kiểm tra tìm đúng nhãn" là bằng chứng độc lập.
 - **Nguồn duy nhất là code.** 12 đặc tả golden do `evals/datagen/golden.py` sinh; test `test_golden_specs.py` đỏ nếu file JSON và script lệch nhau. Sửa ca nào thì sửa script rồi chạy `uv run python -m evals.datagen.golden`.
 - **Danh mục người bán** [`sellers.json`](../mock-data/claims/sellers.json): 12 bệnh viện, 8 garage hư cấu, MST tiền tố `031…`. Garage Hòa Bình (M3) cố ý không có trong danh mục; MST "lạ" của tập hiệu chỉnh dùng tiền tố `0399`.
-- **Bảng giá** [`price_reference.csv`](../mock-data/price_reference.csv) có thêm mã cho bộ sinh. Dòng có đơn giá xa giá tham chiếu trong ca golden để `item_code` rỗng, tránh báo `PRICE_INFLATION` ngoài ý muốn.
+- **Bảng giá** [`price_reference.csv`](../mock-data/price_reference.csv) có thêm mã cho bộ sinh. Cột `unit` là đơn vị tính của giá tham chiếu (thêm 15/12/2026, đo ở [báo cáo tuần 8](evals/2026-12-claim-audit-week8.md)). Dòng có đơn giá xa giá tham chiếu trong ca golden để `item_code` rỗng, tránh báo `PRICE_INFLATION` ngoài ý muốn.
 - **Ảnh** sinh vào `mock-data/claims/generated/` (không commit, sinh lại được từ seed): HTML (Jinja2) → PNG (Playwright Chromium) → làm xấu ảnh (phối cảnh, nền giấy, bóng đổ, xoay, mờ, JPEG). Mọi ảnh có watermark "DỮ LIỆU GIẢ LẬP" và metadata `data_class=SYNTHETIC`. Điểm đo trên ảnh mô phỏng **có thể cao hơn thực tế**.
 - **Tập hiệu chỉnh** 300 hóa đơn (seed 20261115): 60/40 bệnh viện/garage, 50% sạch, phần còn lại chia đều 7 loại giả mạo, ảnh CLEAN/PHONE/POOR 30/50/20.
 

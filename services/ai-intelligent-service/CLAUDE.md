@@ -13,7 +13,8 @@
 
 ## LLM
 
-- Mọi model nằm sau port: `VisionExtractorPort`, `ChatLLMPort`. Chọn bằng `VISION_PROVIDER` (`gemini` | `ollama` | `fake`). Test và CI luôn dùng `fake`.
+- Mọi model nằm sau port: `VisionExtractorPort`, `ChatLLMPort`. Chọn bằng `VISION_PROVIDER` và `CHAT_PROVIDER` (`gemini` | `ollama` | `fake`). Test và CI luôn dùng `fake`.
+- Chat đi cùng chuỗi dự phòng như vision (`FallbackChatLLM`): Gemini chỉ khi `ChatRequest.data_class` là `SYNTHETIC`, và `GeminiChatLLM` tự kiểm lại. Kiểm model Ollama (thinking, digest ghim) dùng chung `ollama_model.OllamaModelGuard`.
 - **Chỉ dữ liệu giả lập được lên Gemini free tier** (ADR-0016). Văn bản luôn qua `infrastructure/pii/masking.py`. Ảnh không che PII được, nên thay bằng **cổng nhãn**: chỉ PNG có chunk tEXt `data_class=SYNTHETIC` mới được gửi Gemini, ảnh khác chỉ đọc bằng Ollama local.
   - Cổng có hai lớp có chủ ý: `FallbackVisionExtractor` định tuyến theo nhãn, và `GeminiVisionExtractor` tự kiểm lại nhãn trên chính byte sắp gửi. Không bao giờ dựng Gemini trần ngoài chuỗi dự phòng; runtime chỉ dựng extractor qua `infrastructure/llm/factory.py` (`fake` chỉ dựng trong lifespan cho test/dev).
   - Nhãn ai cũng giả được: cổng chống gửi nhầm, không chống người cố tình.

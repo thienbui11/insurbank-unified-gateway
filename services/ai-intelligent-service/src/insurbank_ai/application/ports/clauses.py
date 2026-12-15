@@ -55,3 +55,10 @@ class ClauseRetrieverPort(Protocol):
     async def retrieve(self, product_version: str, query: str, limit: int = 5) -> list[RetrievedClause]:
         """Điều khoản của đúng `product_version` (lọc cứng), xếp theo độ liên quan, tối đa `limit`."""
         ...
+
+    async def fetch(self, product_version: str, clause_ids: Sequence[str]) -> list[Clause]:
+        """Đúng các điều khoản được hỏi của `product_version`, theo thứ tự hỏi; mã không có thì bỏ qua.
+
+        Dùng khi danh sách đóng phải hiện đủ cho LLM (điều khoản loại trừ), không qua xếp hạng.
+        """
+        ...

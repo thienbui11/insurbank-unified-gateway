@@ -9,7 +9,7 @@ mock-data/
 ├── policy-rules/
 │   ├── SK-2026.1.md            # "An Tâm Sức Khỏe" (health) policy rules: source for PDF rendering and pgvector ingestion
 │   └── XE-2026.1.md            # "An Tâm Xe" (motor) policy rules
-├── price_reference.csv          # Reference price list (detects inflated costs)
+├── price_reference.csv          # Reference price list with its unit (detects inflated costs)
 ├── claims/
 │   ├── golden_cases.json        # 12 cases with expected outcomes: source for tests and evals
 │   ├── invoices/                # Invoice specs (schema 2): ground-truth OCR result + tampering labels per case
