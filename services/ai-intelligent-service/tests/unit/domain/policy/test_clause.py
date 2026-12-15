@@ -36,6 +36,13 @@ def test_parses_clauses_with_front_matter_fields() -> None:
     assert first.text == "Dòng một.\n\n- gạch đầu dòng"
 
 
+def test_utf8_bom_before_front_matter_is_ignored() -> None:
+    """Notepad trên Windows lưu UTF-8 kèm BOM; front matter vẫn phải được nhận ra."""
+    md = "﻿" + FRONT + "### SK-3.1 A\n\nNội dung A.\n"
+
+    assert [c.clause_id for c in parse_clauses(md)] == ["SK-3.1"]
+
+
 def test_clause_body_stops_at_chapter_heading() -> None:
     md = FRONT + "### SK-3.1 A\n\nNội dung A.\n\n## Chương 4\n\n### SK-4.1 B\n\nNội dung B.\n"
 

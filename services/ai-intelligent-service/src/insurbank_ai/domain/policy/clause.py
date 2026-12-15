@@ -73,7 +73,7 @@ def parse_clauses(markdown: str) -> list[Clause]:
     Nội dung mỗi điều khoản kéo tới heading kế tiếp (mọi cấp). Mã trùng, thiếu front matter, mã sai dạng,
     điều khoản rỗng đều báo `ClauseParseError`.
     """
-    lines = markdown.lstrip("﻿").splitlines()
+    lines = markdown.lstrip("\ufeff").splitlines()
     meta, body_start = _parse_front_matter(lines)
     version = meta["version"]
     product = meta["product"]
