@@ -10,6 +10,7 @@
 """
 
 import re
+from collections.abc import Sequence
 from typing import Any, Final
 
 from sqlalchemy import ARRAY, Text, bindparam, cast, func, literal, select
@@ -63,6 +64,20 @@ _CLAUSE_COLUMNS: Final = (
 class PostgresLexicalClauseRetriever:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
+
+    async def fetch(self, product_version: str, clause_ids: Sequence[str]) -> list[Clause]:
+        if not clause_ids:
+            return []
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    select(*_CLAUSE_COLUMNS).where(
+                        _t.c.product_version == product_version, _t.c.clause_id.in_(list(clause_ids))
+                    )
+                )
+            ).all()
+        by_code = {row.clause_id: _to_clause(row) for row in rows}
+        return [by_code[code] for code in dict.fromkeys(clause_ids) if code in by_code]
 
     async def retrieve(self, product_version: str, query: str, limit: int = 5) -> list[RetrievedClause]:
         if limit <= 0:

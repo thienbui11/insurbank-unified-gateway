@@ -222,6 +222,21 @@ def test_query_with_sql_and_tsquery_syntax_is_inert(loaded: str) -> None:
     assert _sql(loaded, "SELECT count(*) FROM policy_chunks") == [(18,)]
 
 
+def _fetch(pg_url: str, version: str, clause_ids: list[str]) -> list[str]:
+    async def work(engine: AsyncEngine) -> list[str]:
+        found = await PostgresLexicalClauseRetriever(engine).fetch(version, clause_ids)
+        return [c.clause_id for c in found]
+
+    return _run(pg_url, work)
+
+
+def test_fetch_returns_requested_clauses_of_that_version_in_request_order(loaded: str) -> None:
+    assert _fetch(loaded, SK, ["SK-5.3", "SK-5.1", "SK-5.2"]) == ["SK-5.3", "SK-5.1", "SK-5.2"]
+    assert _fetch(loaded, SK, ["XE-5.4", "SK-9.9"]) == []
+    assert _fetch(loaded, XE, ["XE-5.4"]) == ["XE-5.4"]
+    assert _fetch(loaded, SK, []) == []
+
+
 def test_limit_and_dedup(loaded: str) -> None:
     found = _retrieve(loaded, SK, "SK-4.1 hạn mức nội trú bồi thường", limit=3)
 

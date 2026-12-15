@@ -1,6 +1,6 @@
 # AI Intelligent Service
 
-Python 3.12 + FastAPI + SQLAlchemy/Alembic + pgvector. Three modules: **invoice OCR** (asynchronous jobs; Vision LLM through plain httpx adapters: Gemini first, Qwen3-VL 8b-instruct on Ollama as availability fallback), **Claim RAG + Fraud Score** (planned, LangChain), and **cross-sell pitch**. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
+Python 3.12 + FastAPI + SQLAlchemy/Alembic + pgvector. Three modules: **invoice OCR** (asynchronous jobs; Vision LLM through plain httpx adapters: Gemini first, Qwen3-VL 8b-instruct on Ollama as availability fallback), **Claim RAG + Fraud Score** (in progress: deterministic scoring and money rules done, LLM adapters next), and **cross-sell pitch**. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
 
 ```bash
 uv sync                       # install dependencies (creates .venv)
@@ -133,3 +133,23 @@ uv run python -m evals.rag run                                             # hit
 ```
 
 Both commands use `DATABASE_URL`. Published clauses are immutable: changing a clause means a new rule version.
+
+### Claim assessment: code decides the money (week 8, in progress)
+
+`AssessClaim` turns an OCR result into a decision (`APPROVE`, `PARTIAL`, `REJECT`, `MANUAL_REVIEW`, `SIU_REFERRAL`), an approved amount and the cited clauses. The LLM classifies invoice lines and nothing else:
+
+- **The LLM proposes**:
+  - which lines fall under a line exclusion (for example a dietary supplement under SK-5.1);
+  - the catalogue code of a line with no printed code (for example a handwritten repair slip);
+  - up to 10 narrative fraud points.
+
+  Its output schema has no amount or decision field, and every proposal is checked against two closed lists: the catalogue codes and the exclusion clauses of the exact rule version. One violation rejects the whole proposal, and the claim goes to a person.
+- **Code computes everything else**:
+  - per-line caps, VAT, the outpatient copay, the motor deductible and the remaining annual limit, from a versioned benefit table (`domain/policy/benefits.py`);
+  - the Fraud Score (ADR-0010);
+  - the decision gates, in order: unreadable image, SIU (60 or more), whole-claim exclusion, LLM unavailable, manual review, automatic.
+
+  A unit test checks that every number in the benefit table appears verbatim in its source clause.
+- **Acceptance test**: all 12 golden cases match the expected decision, amounts, Fraud Score and cited clauses, using a fake LLM that returns the answer key. This tests the code, not the LLM; the real LLM is measured separately.
+
+Design: [`docs/plans/2026-12-15-claim-assessment-week8-design.md`](../../docs/plans/2026-12-15-claim-assessment-week8-design.md). The HTTP endpoint, the LLM adapters and persistence come in the next PR.
