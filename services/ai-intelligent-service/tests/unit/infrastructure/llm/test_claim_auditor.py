@@ -47,8 +47,8 @@ CONTEXT = AuditContext(
         ),
     ),
     catalog=(
-        CatalogItem("MED-EXAM", "Khám bệnh", Decimal(150000), LineOfBusiness.HEALTH),
-        CatalogItem("MED-BLOOD", "Xét nghiệm máu", Decimal(120000), LineOfBusiness.HEALTH),
+        CatalogItem("MED-EXAM", "Khám bệnh", Decimal(150000), LineOfBusiness.HEALTH, "lần"),
+        CatalogItem("MED-BLOOD", "Xét nghiệm máu", Decimal(120000), LineOfBusiness.HEALTH, "lần"),
     ),
     exclusion_clause_ids=("SK-5.1", "SK-5.2", "SK-5.3"),
     data_class=DataClass.SYNTHETIC,
@@ -112,13 +112,12 @@ async def test_untrusted_text_cannot_close_the_data_tag() -> None:
     assert TAG_CLOSE in parsed["free_text_notes"]
 
 
-async def test_user_message_lists_clauses_catalog_and_exclusions_but_not_reference_prices() -> None:
+async def test_user_message_lists_clauses_catalog_with_units_and_exclusions_but_not_prices() -> None:
     request = await _sent()
 
     assert "SK-5.2" in request.user
     assert "Không chi trả mỹ phẩm" in request.user
-    assert "MED-BLOOD" in request.user
-    assert "Xét nghiệm máu" in request.user
+    assert "MED-BLOOD: Xét nghiệm máu (đơn vị: lần)" in request.user
     assert "120000" not in request.user
 
 
@@ -199,3 +198,15 @@ async def test_check_ready_checks_the_chat_model_when_it_has_a_check() -> None:
     await LlmClaimAuditor(_FakeChat(), PROMPT).check_ready()  # chat không có bước kiểm: không lỗi
 
     assert chat.checks == 1
+
+
+async def test_insured_vehicle_from_the_policy_is_a_trusted_section_outside_the_invoice_data() -> None:
+    request = await _sent(replace(CONTEXT, insured_vehicle="Toyota Vios 2022 <b>"))
+
+    section = request.user.split("<insured_vehicle>")[1].split("</insured_vehicle>")[0]
+    assert section.strip() == "Toyota Vios 2022 \\u003cb\\u003e"
+    assert request.user.index("</insured_vehicle>") < request.user.index("<untrusted_invoice_data>")
+
+
+async def test_no_vehicle_section_when_the_policy_has_no_vehicle() -> None:
+    assert "<insured_vehicle>" not in (await _sent()).user

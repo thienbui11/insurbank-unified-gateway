@@ -148,7 +148,8 @@ Thứ tự cổng (dừng ở cổng đầu tiên khớp):
   - dòng hóa đơn: chỉ số, mô tả, mã in sẵn, đơn vị, số lượng, đơn giá;
   - chẩn đoán hoặc mô tả hư hỏng; ghi chú tự do;
   - điều khoản trong ngữ cảnh;
-  - danh sách đóng mã danh mục (bảng giá cùng nghiệp vụ);
+  - danh sách đóng mã danh mục (bảng giá cùng nghiệp vụ), kèm đơn vị tính của từng mã (thêm ở 8b);
+  - hãng, dòng, đời xe trên hợp đồng, chỉ hồ sơ xe (thêm ở 8b): không phải PII, giúp gán mã phụ tùng cho phiếu viết tay;
   - danh sách đóng điều khoản loại trừ theo dòng;
   - `data_class` của ảnh gốc, để adapter 8b chọn Gemini hay chỉ Ollama.
   - **Không** chứa người mua, CCCD, biển số, MST.
@@ -231,6 +232,10 @@ Thứ tự cổng (dừng ở cổng đầu tiên khớp):
   - đúng số tiền;
   - đề xuất bị hậu kiểm từ chối;
   - mã phân loại sai gây `PRICE_INFLATION` ngoài ý muốn (rủi ro đã biết: dòng "Xét nghiệm máu, sinh hóa" của H1 không được gán `MED-BLOOD`).
+- **Sửa sau khi đo (8b, Thien duyệt 15/12/2026)**, chi tiết ở [báo cáo eval](../evals/2026-12-claim-audit-week8.md):
+  - `price_reference.csv` có cột `unit`; `PRICE_INFLATION` chỉ so đơn giá với giá tham chiếu **cùng đơn vị** (thiếu đơn vị thì vẫn so). Đây là kiểm bằng code cho lỗi đo được: LLM gán mã "Nhân công/giờ" cho nhân công trọn gói;
+  - golden M3 thêm dòng "Cản trước" (`AUTO-BUMP-VIOS`, 9.500.000 gấp 2,26 lần): `PRICE_INFLATION` 30, Fraud Score 95, quyết định không đổi;
+  - ngữ cảnh LLM có dòng xe trên hợp đồng.
 
 ## 10. Ràng buộc chung
 

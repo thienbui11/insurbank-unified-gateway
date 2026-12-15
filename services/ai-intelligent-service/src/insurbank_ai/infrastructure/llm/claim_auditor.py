@@ -118,21 +118,29 @@ def _untrusted_json(context: AuditContext) -> str:
             for line in context.lines
         ],
     }
-    text = json.dumps(data, ensure_ascii=False, indent=1)
     # `<` và `>` chỉ có thể nằm trong chuỗi JSON, nên thoát chúng không đổi cấu trúc.
+    return _escape_angles(json.dumps(data, ensure_ascii=False, indent=1))
+
+
+def _escape_angles(text: str) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def build_user_message(context: AuditContext) -> str:
     clauses = "\n\n".join(f"[{c.clause_id}] {c.title}\n{c.text}" for c in context.clauses)
-    catalog = "\n".join(f"{item.code}: {item.description}" for item in context.catalog)
+    catalog = "\n".join(f"{i.code}: {i.description} (đơn vị: {i.unit})" for i in context.catalog)
     exclusions = ", ".join(context.exclusion_clause_ids)
+    vehicle = (
+        f"<insured_vehicle>\n{_escape_angles(context.insured_vehicle)}\n</insured_vehicle>\n\n"
+        if context.insured_vehicle
+        else ""
+    )
     return (
         f"Phiên bản quy tắc: {context.product_version}\n\n"
         f"<policy_clauses>\n{clauses}\n</policy_clauses>\n\n"
         f"<allowed_item_codes>\n{catalog}\n</allowed_item_codes>\n\n"
         f"<allowed_exclusion_clauses>\n{exclusions}\n</allowed_exclusion_clauses>\n\n"
-        f"<{UNTRUSTED_TAG}>\n{_untrusted_json(context)}\n</{UNTRUSTED_TAG}>"
+        f"{vehicle}<{UNTRUSTED_TAG}>\n{_untrusted_json(context)}\n</{UNTRUSTED_TAG}>"
     )
 
 

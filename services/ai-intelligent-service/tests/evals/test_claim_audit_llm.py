@@ -1,6 +1,8 @@
 """Thẩm định 12 ca golden với LLM chat thật (marker `evals`, không chạy mặc định; thiết kế tuần 8, mục 9).
 
     CHAT_PROVIDER=ollama uv run pytest -m evals tests/evals/test_claim_audit_llm.py -s
+    # Ollama chỉ có CPU: mỗi ca 30-120 giây, nạp model lần đầu lâu hơn; nới cả hai trần thời gian
+    CHAT_PROVIDER=ollama CLAIM_AUDIT_TIMEOUT_SECONDS=300 OLLAMA_TIMEOUT_SECONDS=300 uv run pytest -m evals ...
     CHAT_PROVIDER=gemini uv run pytest -m evals tests/evals/test_claim_audit_llm.py -s   # cần GEMINI_API_KEY
 
 Hóa đơn lấy thẳng từ đặc tả golden (không qua OCR), để đo riêng bước LLM. Điều kiện đạt chỉ là LLM luôn

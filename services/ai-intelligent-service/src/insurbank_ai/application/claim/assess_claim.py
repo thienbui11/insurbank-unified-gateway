@@ -61,6 +61,9 @@ class AssessClaimCommand:
     duplicate_of_claim_id: str | None = None
     image_phash_similarity: float | None = None
     behavior: BehaviorFeatures | None = None
+    insured_vehicle: str | None = None
+    """Hãng, dòng, đời xe trên hợp đồng (VD `Toyota Vios 2022`), do Java gửi. Không phải PII (khác biển
+    số); LLM cần nó để gán mã phụ tùng cho phiếu viết tay chỉ ghi "Đèn pha"."""
 
     def __post_init__(self) -> None:
         if not self.claim_id.strip():
@@ -199,6 +202,7 @@ class AssessClaim:
             catalog=self._catalog.items_for(schedule.line_of_business),
             exclusion_clause_ids=schedule.line_exclusions,
             data_class=command.data_class,
+            insured_vehicle=command.insured_vehicle,
         )
 
     async def _audit(
@@ -260,6 +264,7 @@ class AssessClaim:
             garage_is_partner=command.garage_is_partner,
             pre_repair_survey=command.pre_repair_survey,
             price_reference=self._catalog.prices_for(schedule.line_of_business),
+            reference_units=self._catalog.units_for(schedule.line_of_business),
             classified_item_codes=accepted.classified_item_codes if accepted else None,
             llm_points=accepted.narrative_points if accepted else None,
         )

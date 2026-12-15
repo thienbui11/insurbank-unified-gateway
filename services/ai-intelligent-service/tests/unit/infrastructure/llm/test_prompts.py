@@ -76,7 +76,13 @@ def test_claim_audit_prompt_names_every_output_field_and_input_section() -> None
     text = load_prompt(PROMPTS_DIR, "claim_audit").text
     fields = ["lines", "index", "reason", "item_code", "exclusion_clause_id", "narrative_reason"]
     fields += ["narrative_points", "printed_item_code"]
-    tags = ["policy_clauses", "allowed_item_codes", "allowed_exclusion_clauses", UNTRUSTED_TAG]
+    tags = [
+        "policy_clauses",
+        "allowed_item_codes",
+        "allowed_exclusion_clauses",
+        "insured_vehicle",
+        UNTRUSTED_TAG,
+    ]
     for name in fields + [f"<{tag}>" for tag in tags]:
         assert f"`{name}`" in text, name
     assert "gian lận" in text  # chỉ xuất hiện trong câu cấm dùng từ này

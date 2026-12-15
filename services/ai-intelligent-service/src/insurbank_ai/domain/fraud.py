@@ -116,6 +116,8 @@ class FraudEvidence:
     garage_is_partner: bool | None = None
     pre_repair_survey: bool | None = None
     price_reference: Mapping[str, Decimal] | None = None
+    reference_units: Mapping[str, str] | None = None
+    """Mã → đơn vị tính của giá tham chiếu. Dòng có đơn vị khác thì không so giá."""
     classified_item_codes: Mapping[int, str] | None = None
     """Chỉ số dòng → mã danh mục do bước phân loại ở trên đưa vào, dùng cho dòng không in mã."""
     llm_points: int | None = None
@@ -381,6 +383,8 @@ def price_inflation(ev: FraudEvidence) -> FraudSignal | None:
         reference = ev.price_reference.get(code)
         if reference is None or reference <= 0:
             continue
+        if not _same_unit(line.unit, (ev.reference_units or {}).get(code)):
+            continue
         if line.unit_price > PRICE_INFLATION_FACTOR * reference:
             ratio = f"{line.unit_price / reference:.1f}".replace(".", ",")
             hits.append(
@@ -393,6 +397,17 @@ def price_inflation(ev: FraudEvidence) -> FraudSignal | None:
     return FraudSignal(
         SignalCode.PRICE_INFLATION, weight, "Đơn giá vượt 2 lần tham chiếu: " + "; ".join(hits)
     )
+
+
+def _same_unit(line_unit: str | None, reference_unit: str | None) -> bool:
+    """Đơn giá chỉ so được với giá tham chiếu cùng đơn vị (gói nhân công không so với giá một giờ).
+
+    Thiếu một trong hai đơn vị (OCR không đọc được, danh mục cũ) thì vẫn so, như trước khi có đơn vị:
+    bỏ so giá vì thiếu dữ liệu sẽ làm mất tín hiệu ở đúng những chứng từ khó đọc nhất.
+    """
+    if not line_unit or not reference_unit:
+        return True
+    return line_unit.strip().casefold() == reference_unit.strip().casefold()
 
 
 def near_limit(ev: FraudEvidence) -> FraudSignal | None:

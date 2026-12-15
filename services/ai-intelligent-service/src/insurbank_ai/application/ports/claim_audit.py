@@ -2,6 +2,7 @@
 
 Ngữ cảnh gửi LLM cố ý **không** có người mua, CCCD, biển số hay MST: LLM không cần chúng để phân loại
 dòng, nên không gửi là cách che PII chắc nhất. Văn bản tự do vẫn phải qua bộ che PII ở adapter (8b).
+Dòng xe trên hợp đồng (không phải biển số) được gửi để phân loại phụ tùng.
 `data_class` của ảnh gốc đi kèm để adapter chọn Gemini (chỉ dữ liệu giả lập) hay chỉ Ollama (ADR-0016).
 """
 
@@ -41,6 +42,8 @@ class AuditContext:
     exclusion_clause_ids: tuple[str, ...]
     """Danh sách đóng điều khoản loại trừ theo dòng của đúng phiên bản."""
     data_class: DataClass
+    insured_vehicle: str | None = None
+    """Hãng, dòng, đời xe trên hợp đồng: dữ liệu tin cậy (từ Java), không lấy từ hóa đơn."""
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,7 @@
 
 LLM ở đây là bản giả trả **ĐÁP ÁN**:
 - H2 dòng 4 "Thực phẩm chức năng" thuộc loại trừ SK-5.1;
-- M3 dòng 0 "Đèn pha" (phiếu viết tay) là `AUTO-HEAD-VIOS`;
+- M3 dòng 0 "Đèn pha" và dòng 1 "Cản trước" (phiếu viết tay) là `AUTO-HEAD-VIOS`, `AUTO-BUMP-VIOS`;
 - điểm tường thuật lấy từ `LLM_NARRATIVE` của golden (H4, H5, M2 = 5).
 
 Vì vậy test này chứng minh phần CODE (tính tiền, cổng quyết định, trích dẫn), không chứng minh chất lượng
@@ -25,7 +25,7 @@ from tests.support.golden import CASES, llm_points
 
 ANSWER_KEY: dict[str, tuple[dict[int, str], dict[int, str]]] = {
     "H2": ({4: "SK-5.1"}, {}),
-    "M3": ({}, {0: "AUTO-HEAD-VIOS"}),
+    "M3": ({}, {0: "AUTO-HEAD-VIOS", 1: "AUTO-BUMP-VIOS"}),
 }
 """Ca → (dòng → điều khoản loại trừ, dòng → mã danh mục). Ca không có ở đây: mọi dòng để trống."""
 

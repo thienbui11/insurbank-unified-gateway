@@ -253,3 +253,36 @@ async def test_unknown_product_version_is_refused_before_any_call() -> None:
 def test_command_validates_itself(override: dict[str, Any], problem: str) -> None:
     with pytest.raises(ValueError, match=problem):
         replace(_command(), **override)
+
+
+async def test_llm_code_quoted_in_another_unit_does_not_raise_price_inflation() -> None:
+    """Đo tuần 8b (M2): LLM gán "Nhân công/giờ" cho nhân công trọn gói; so gói với giờ là sai."""
+    labour = Decimal(2_263_636)
+    garage = InvoiceExtraction(
+        invoice_type=InvoiceType.GARAGE,
+        line_items=(
+            LineItem(
+                description="Nhân công tháo lắp",
+                unit="gói",
+                quantity=Decimal(1),
+                unit_price=labour,
+                amount=labour,
+            ),
+        ),
+        total_amount=labour,
+    )
+    auditor = FakeAuditor(AuditProposal((LineProposal(0, item_code="AUTO-LABOR-HR"),)))
+
+    result = await _use_case(auditor).execute(_command(garage, product_version="XE-2026.1"))
+
+    assert result.audit.status is AuditStatus.ACCEPTED
+    assert result.assessment.fraud is not None
+    assert "PRICE_INFLATION" not in [s.code for s in result.assessment.fraud.signals]
+
+
+async def test_context_carries_the_insured_vehicle_from_the_policy() -> None:
+    auditor = FakeAuditor(H2_PROPOSAL)
+
+    await _use_case(auditor).execute(_command(insured_vehicle="Toyota Vios 2022"))
+
+    assert auditor.contexts[0].insured_vehicle == "Toyota Vios 2022"

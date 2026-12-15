@@ -63,6 +63,7 @@ def assessment_command(case: dict[str, Any]) -> AssessClaimCommand:
         duplicate_of_claim_id=inputs.get("previous_claim_id"),
         image_phash_similarity=inputs.get("image_phash_similarity"),
         behavior=facts.behavior if facts else None,
+        insured_vehicle=facts.vehicle if facts else None,
     )
 
 

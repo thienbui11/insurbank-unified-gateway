@@ -338,6 +338,36 @@ def test_price_inflation_caps_at_30() -> None:
     assert s is not None and s.weight == 30
 
 
+def _unit_line(code: str | None, price: int, unit: str | None) -> LineItem:
+    return LineItem(
+        item_code=code, unit=unit, unit_price=Decimal(price), quantity=Decimal(1), amount=Decimal(price)
+    )
+
+
+def _priced_in_units(*lines: LineItem, classified: dict[int, str] | None = None) -> FraudEvidence:
+    return FraudEvidence(
+        invoice=_invoice(line_items=lines),
+        price_reference=REFS,
+        reference_units={"A": "giờ", "B": "chai"},
+        classified_item_codes=classified,
+    )
+
+
+def test_price_inflation_does_not_compare_a_package_with_an_hourly_reference() -> None:
+    """Đo tuần 8b: LLM gán mã "Nhân công/giờ" cho dòng nhân công trọn gói (M2)."""
+    assert price_inflation(_priced_in_units(_unit_line(None, 650, "gói"), classified={0: "A"})) is None
+    assert price_inflation(_priced_in_units(_unit_line("A", 650, "gói"))) is None
+
+
+def test_price_inflation_compares_lines_in_the_reference_unit_ignoring_case_and_spaces() -> None:
+    s = price_inflation(_priced_in_units(_unit_line(None, 650, " Giờ "), classified={0: "A"}))
+    assert s is not None and s.weight == 15
+
+
+def test_price_inflation_still_compares_when_the_line_unit_was_not_read() -> None:
+    assert price_inflation(_priced_in_units(_unit_line("A", 650, None))) is not None
+
+
 def test_price_inflation_skips_lines_without_code_or_reference() -> None:
     assert price_inflation(_prices((_line(None, 9999), _line("ZZZ", 9999)))) is None
     assert price_inflation(FraudEvidence(invoice=_invoice(line_items=(_line("A", 999),)))) is None
