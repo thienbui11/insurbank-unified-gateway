@@ -18,6 +18,17 @@ _DATES = frozenset({"issue_date", "service_start", "service_end"})
 _LINE_DECIMALS = frozenset({"quantity", "unit_price", "amount"})
 
 
+def decimal_string(value: Decimal) -> str:
+    """Tiền trong JSON của API (thiết kế OCR 5.8): chuỗi thập phân không cố định số lẻ, không số 0 thừa.
+
+    `16300000` → `"16300000"`, `1000.50` → `"1000.5"`. Bên gọi bảo đảm giá trị hữu hạn, không âm,
+    tối đa 2 số lẻ, nên kết quả khớp `^\\d{1,17}(\\.\\d{1,2})?$`.
+    """
+    if value == value.to_integral_value():
+        return str(int(value))
+    return format(value.normalize(), "f")
+
+
 def _json_value(value: object) -> object:
     if isinstance(value, Decimal):
         return int(value) if value == value.to_integral_value() else str(value)

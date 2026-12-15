@@ -18,37 +18,8 @@ from typing import Any
 import pytest
 
 from insurbank_ai.application.claim.assess_claim import AssessClaim, AuditStatus
-from insurbank_ai.application.ports.claim_audit import AuditContext, AuditResponse
-from insurbank_ai.domain.claim.proposal import AuditProposal, LineProposal
-from tests.support.assessment import CATALOG, RulesOnlyRetriever, assessment_command, money
-from tests.support.golden import CASES, llm_points
-
-ANSWER_KEY: dict[str, tuple[dict[int, str], dict[int, str]]] = {
-    "H2": ({4: "SK-5.1"}, {}),
-    "M3": ({}, {0: "AUTO-HEAD-VIOS", 1: "AUTO-BUMP-VIOS"}),
-}
-"""Ca → (dòng → điều khoản loại trừ, dòng → mã danh mục). Ca không có ở đây: mọi dòng để trống."""
-
-
-class AnswerKeyAuditor:
-    def __init__(self, case: dict[str, Any]) -> None:
-        self._exclusions, self._codes = ANSWER_KEY.get(case["case_id"], ({}, {}))
-        self._points = llm_points(case)
-        self.contexts: list[AuditContext] = []
-
-    async def propose(self, context: AuditContext) -> AuditResponse:
-        self.contexts.append(context)
-        lines = tuple(
-            LineProposal(
-                line.index,
-                item_code=self._codes.get(line.index),
-                exclusion_clause_id=self._exclusions.get(line.index),
-            )
-            for line in context.lines
-        )
-        return AuditResponse(
-            AuditProposal(lines, self._points, ""), model="answer-key", prompt_version="golden"
-        )
+from tests.support.assessment import CATALOG, AnswerKeyAuditor, RulesOnlyRetriever, assessment_command, money
+from tests.support.golden import CASES
 
 
 def test_twelve_cases() -> None:

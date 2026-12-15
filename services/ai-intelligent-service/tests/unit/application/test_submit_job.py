@@ -24,7 +24,9 @@ class _Repo:
 
     async def submit(self, job: NewJob) -> JobView:
         self.submitted.append(job)
-        return JobView(uuid4(), JobStatus.PENDING, datetime.now(UTC), None, None, None, None, None)
+        return JobView(
+            uuid4(), JobStatus.PENDING, datetime.now(UTC), None, None, None, None, None, job.data_class
+        )
 
 
 async def test_png_magic_bytes_checked_not_content_type() -> None:

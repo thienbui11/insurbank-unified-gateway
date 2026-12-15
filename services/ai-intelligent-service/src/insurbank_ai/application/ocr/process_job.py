@@ -19,7 +19,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Final
 
-from insurbank_ai.application.ocr.codec import invoice_to_dict
+from insurbank_ai.application.ocr.codec import decimal_string, invoice_to_dict
 from insurbank_ai.application.ocr.confidence_table import ConfidenceTable, field_confidence
 from insurbank_ai.application.ports.einvoice import EInvoiceVerificationPort
 from insurbank_ai.application.ports.ocr_jobs import (
@@ -225,25 +225,18 @@ def _is_valid_money(value: Decimal | None) -> bool:
     return value == value.quantize(_CENT)
 
 
-def _format_money(value: Decimal) -> str:
-    """Chuỗi khớp `^\\d{1,17}(\\.\\d{1,2})?$`; giá trị đã được `_is_valid_money` kiểm trước."""
-    if value == value.to_integral_value():
-        return str(int(value))
-    return format(value.normalize(), "f")
-
-
 def _money_as_strings(data: dict[str, object], extraction: InvoiceExtraction) -> dict[str, object]:
     """Đổi các trường tiền sang chuỗi thập phân; `invoice_to_dict` giữ nguyên (golden không đổi byte)."""
     out = dict(data)
     for name in _MONEY_FIELDS:
         value = getattr(extraction, name)
         if value is not None:
-            out[name] = _format_money(value)
+            out[name] = decimal_string(value)
     lines = out.get("line_items")
     if isinstance(lines, list):
         for rendered, line in zip(lines, extraction.line_items, strict=True):
             for name in _LINE_MONEY_FIELDS:
                 value = getattr(line, name)
                 if value is not None:
-                    rendered[name] = _format_money(value)
+                    rendered[name] = decimal_string(value)
     return out

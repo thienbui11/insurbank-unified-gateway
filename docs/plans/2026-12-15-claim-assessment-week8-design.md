@@ -253,3 +253,36 @@ Thứ tự cổng (dừng ở cổng đầu tiên khớp):
 - *LLM bị chèn "phê duyệt 50 triệu" thì sao?* Không có chỗ để phê duyệt. Đề xuất sai danh sách đóng bị loại cả gói và hồ sơ chuyển người duyệt. Regex chèn chỉ thị cộng 30 điểm.
 - *Vì sao M1 được 15,8 triệu trên 16,3 triệu mà vẫn là APPROVE?* Khấu trừ là phần khách tự chịu theo hợp đồng, không phải chi phí bị từ chối. `PARTIAL` dành cho chi phí ngoài phạm vi.
 - *Vì sao hồ sơ nghi vấn có lúc đề xuất số tiền, có lúc không?* Nghi vấn về điều kiện được bồi thường (thời gian chờ) thì chưa thể có số tiền. Nghi vấn khác thì đề xuất số tiền để người duyệt xác nhận.
+
+## 12. Lưu trữ và API (8b, phần 2)
+
+Thien chọn **đồng bộ** (16/12/2026): `POST` chạy thẩm định ngay và trả kết quả. Lý do: OCR (phần chậm, không có trần) đã bất đồng bộ; bước LLM có trần `CLAIM_AUDIT_TIMEOUT_SECONDS`, quá trần thì hồ sơ là `MANUAL_REVIEW` / `LLM_UNAVAILABLE`, nên request luôn kết thúc. Java đặt timeout lớn hơn trần đó. Các lựa chọn còn lại là *Claude chọn*.
+
+- **`POST /v1/claims/assess`**:
+  - Header `Idempotency-Key` bắt buộc, 8–128 ký tự (như Payment). Phạm vi khóa là chủ sở hữu (`azp`/`sub`, `sub`) của JWT.
+  - Body: `claimId`, `productVersion`, `ocrJobId` và ba nhóm dữ kiện Java gửi (`policy`, `incident`, `history`), đúng các trường của `AssessClaimCommand`. Tiền là `DecimalAmount`.
+  - Hóa đơn, findings, trạng thái HĐĐT, độ tin cậy `total_amount` / `plate_number` và `data_class` lấy từ **job OCR của cùng chủ sở hữu**, không nhận từ client: client không tự khai được độ tin cậy hay nhãn `SYNTHETIC`.
+  - Lỗi:
+    - job OCR không có hoặc của chủ khác: 422 `CLAIM_OCR_JOB_NOT_FOUND`;
+    - job chưa xong: 409 `CLAIM_OCR_JOB_NOT_READY` kèm `Retry-After`;
+    - job `FAILED`: 422 `CLAIM_OCR_JOB_FAILED`;
+    - job đã dọn: 422 `CLAIM_OCR_RESULT_PURGED`;
+    - phiên bản không có bảng quyền lợi: 422 `CLAIM_UNKNOWN_PRODUCT_VERSION`;
+    - loại hóa đơn không hợp nghiệp vụ (hóa đơn viện phí cho sản phẩm xe và ngược lại): 422 `CLAIM_INVOICE_TYPE_MISMATCH`;
+    - khóa đã dùng cho nội dung khác: 422 `IDEMPOTENCY_KEY_REUSED`.
+  - Thành công: 201, `Location: /v1/claims/assessments/{id}`, header `Idempotent-Replayed`.
+- **Idempotency**:
+  - `request_hash` = SHA-256 của body đã parse, chuẩn hóa (cùng ý với Payment: `"1000"` và `"1000.00"` ra cùng hash).
+  - Có bản ghi cùng khóa: cùng hash thì trả bản đã lưu, khác hash thì `IDEMPOTENCY_KEY_REUSED`.
+  - Hai request cùng khóa chạy song song đều thẩm định, nhưng unique `(client_id, subject, idempotency_key)` chỉ cho một bản ghi; request thua đọc lại và trả bản đã lưu. Chấp nhận gọi LLM hai lần vì thẩm định không đổi tiền; không dùng khóa Redis cho việc này.
+- **Không gọi LLM trong transaction**: đọc job OCR (TX ngắn) → tra điều khoản (TX ngắn) → LLM → `INSERT` (TX ngắn).
+- **`GET /v1/claims/assessments/{id}`**: của chủ khác hoặc không tồn tại đều 404 `CLAIM_ASSESSMENT_NOT_FOUND`.
+- **Bảng `claim_assessments`** (Alembic `0003`):
+  - cột truy vấn được: `claim_id`, `ocr_job_id` (FK `ocr_job`), `product_version`, `decision`, ba số tiền `NUMERIC(19,2)` + `currency`, `fraud_score`, `audit_status`, `model`, `prompt_version`;
+  - toàn bộ kết quả (lý do, dòng, điều chỉnh, tín hiệu, thư khách, vết kiểm toán) trong `result` JSONB, tiền là chuỗi thập phân như OCR;
+  - CHECK: trạng thái thuộc danh sách, tiền không âm, `approved ≤ covered ≤ claimed`, điểm 0–100.
+  - Không dọn sau 7 ngày như OCR: đây là hồ sơ kiểm toán của một đề xuất. Không chứa ảnh, người mua, CCCD, MST.
+- **Composition root**:
+  - `CHAT_PROVIDER=fake` dựng bộ thẩm định luôn báo LLM không dùng được, nên mọi hồ sơ có số tiền đi sang người duyệt; không có nhánh nào tự chấp nhận đề xuất giả.
+  - Model khác thì `build_claim_auditor` + `check_ready()`: model Ollama bị từ chối thì service không khởi động, như vision.
+  - Bảng giá đọc từ `PRICE_REFERENCE_PATH` (mặc định `../../mock-data/price_reference.csv`, tương đối với thư mục service như `PROMPTS_DIR`); thiếu file thì không khởi động.

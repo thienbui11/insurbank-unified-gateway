@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     ollama_chat_num_predict: int = 2048
     claim_audit_timeout_seconds: float = 90
     """Trần thời gian cả bước LLM (gồm dự phòng); quá trần thì hồ sơ sang người duyệt."""
+    price_reference_path: Path = Path("../../mock-data/price_reference.csv")
+    """Bảng giá tham chiếu (mã danh mục, đơn giá, đơn vị). Tương đối với thư mục chạy service như
+    `prompts_dir`; thiếu file thì service không khởi động (thẩm định không có danh sách mã đóng)."""
 
     # OCR hóa đơn
     prompts_dir: Path = Path("prompts")

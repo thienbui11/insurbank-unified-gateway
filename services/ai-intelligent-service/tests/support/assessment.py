@@ -11,12 +11,14 @@ from typing import Any
 from evals.datagen.spec import load_spec
 from insurbank_ai.application.claim.assess_claim import AssessClaimCommand
 from insurbank_ai.application.ocr.data_class import DataClass
+from insurbank_ai.application.ports.claim_audit import AuditContext, AuditResponse
 from insurbank_ai.application.ports.clauses import RetrievedClause
 from insurbank_ai.domain.claim.catalog import parse_price_catalog
+from insurbank_ai.domain.claim.proposal import AuditProposal, LineProposal
 from insurbank_ai.domain.invoice.validation import validate
 from insurbank_ai.domain.policy.benefits import HealthSchedule, schedule_for
 from insurbank_ai.domain.policy.clause import Clause, parse_clauses
-from tests.support.golden import FACTS, MOCK_DATA, effective_at, parse_date, plate_confidence
+from tests.support.golden import FACTS, MOCK_DATA, effective_at, llm_points, parse_date, plate_confidence
 
 CATALOG = parse_price_catalog((MOCK_DATA / "price_reference.csv").read_text(encoding="utf-8"))
 RULES = {
@@ -69,3 +71,31 @@ def assessment_command(case: dict[str, Any]) -> AssessClaimCommand:
 
 def money(value: int | None) -> Decimal | None:
     return Decimal(value) if value is not None else None
+
+
+ANSWER_KEY: dict[str, tuple[dict[int, str], dict[int, str]]] = {
+    "H2": ({4: "SK-5.1"}, {}),
+    "M3": ({}, {0: "AUTO-HEAD-VIOS", 1: "AUTO-BUMP-VIOS"}),
+}
+"""Ca → (dòng → điều khoản loại trừ, dòng → mã danh mục). Ca không có ở đây: mọi dòng để trống."""
+
+
+class AnswerKeyAuditor:
+    def __init__(self, case: dict[str, Any]) -> None:
+        self._exclusions, self._codes = ANSWER_KEY.get(case["case_id"], ({}, {}))
+        self._points = llm_points(case)
+        self.contexts: list[AuditContext] = []
+
+    async def propose(self, context: AuditContext) -> AuditResponse:
+        self.contexts.append(context)
+        lines = tuple(
+            LineProposal(
+                line.index,
+                item_code=self._codes.get(line.index),
+                exclusion_clause_id=self._exclusions.get(line.index),
+            )
+            for line in context.lines
+        )
+        return AuditResponse(
+            AuditProposal(lines, self._points, ""), model="answer-key", prompt_version="golden"
+        )
