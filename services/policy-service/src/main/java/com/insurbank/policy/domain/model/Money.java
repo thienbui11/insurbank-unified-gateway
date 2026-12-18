@@ -35,8 +35,46 @@ public record Money(BigDecimal amount, Currency currency) {
         return new Money(amount, Currency.getInstance(currencyCode));
     }
 
+    public static Money zero(String currencyCode) {
+        return of(BigDecimal.ZERO, currencyCode);
+    }
+
     public boolean isPositive() {
         return amount.signum() > 0;
+    }
+
+    public boolean isNegative() {
+        return amount.signum() < 0;
+    }
+
+    public Money add(Money other) {
+        return new Money(amount.add(sameCurrency(other).amount), currency);
+    }
+
+    public Money subtract(Money other) {
+        return new Money(amount.subtract(sameCurrency(other).amount), currency);
+    }
+
+    /** So bằng {@code compareTo}, không bằng {@code equals} của {@link BigDecimal} (G3). */
+    public boolean isGreaterThan(Money other) {
+        return amount.compareTo(sameCurrency(other).amount) > 0;
+    }
+
+    public Money min(Money other) {
+        return isGreaterThan(other) ? other : this;
+    }
+
+    public boolean sameCurrencyAs(Money other) {
+        return currency.equals(other.currency);
+    }
+
+    /** Cộng trừ khác đơn vị tiền là lỗi lập trình, không âm thầm quy đổi. */
+    private Money sameCurrency(Money other) {
+        Objects.requireNonNull(other, "other");
+        if (!sameCurrencyAs(other)) {
+            throw new IllegalArgumentException("Khác đơn vị tiền: " + currencyCode() + " và " + other.currencyCode());
+        }
+        return other;
     }
 
     public String currencyCode() {

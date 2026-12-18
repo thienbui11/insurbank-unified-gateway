@@ -3,10 +3,19 @@ package com.insurbank.policy.adapter.in.messaging;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.insurbank.events.v1.ClaimApproved;
 import com.insurbank.events.v1.PaymentFailed;
 import com.insurbank.events.v1.PaymentSucceeded;
 import com.insurbank.events.v1.PremiumDue;
+import com.insurbank.policy.application.command.ApproveClaimCommand;
+import com.insurbank.policy.application.port.in.ApproveClaimResult;
+import com.insurbank.policy.application.port.in.ApproveClaimUseCase;
 import com.insurbank.policy.application.port.in.ScanDuePremiumsUseCase;
+import com.insurbank.policy.domain.model.ApprovalChannel;
+import com.insurbank.policy.domain.model.Benefit;
+import com.insurbank.policy.domain.model.ClaimDecision;
+import com.insurbank.policy.domain.model.Money;
+import com.insurbank.policy.domain.model.RequestKey;
 import com.insurbank.policy.infrastructure.outbox.OutboxRelay;
 import com.insurbank.policy.support.AbstractKafkaIT;
 import java.math.BigDecimal;
@@ -15,6 +24,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
@@ -22,7 +32,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-/** Policy ↔ Kafka đầu-cuối: outbox → PremiumDue (Avro) và PaymentSucceeded/Failed → kỳ phí, DLT cho message hỏng. */
+/**
+ * Policy ↔ Kafka đầu-cuối: outbox → PremiumDue, ClaimApproved (Avro) và PaymentSucceeded/Failed → kỳ phí, DLT cho
+ * message hỏng.
+ */
 class PolicyKafkaIT extends AbstractKafkaIT {
 
     private static final LocalDate TODAY = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -32,6 +45,9 @@ class PolicyKafkaIT extends AbstractKafkaIT {
 
     @Autowired
     OutboxRelay relay;
+
+    @Autowired
+    ApproveClaimUseCase approveClaim;
 
     private static PaymentSucceeded succeeded(UUID eventId, UUID policy, UUID schedule, String amount) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
@@ -72,6 +88,37 @@ class PolicyKafkaIT extends AbstractKafkaIT {
         assertThat(event.getDebitAccountRef()).isEqualTo("ACCTKN-IT-" + policy);
         assertThat(header(record, "event_id")).isEqualTo(event.getEventId().toString());
         assertThat(header(record, "correlation_id")).isNotBlank();
+        assertThat(jdbc.queryForObject("SELECT status FROM policy.outbox_event WHERE id = ?", String.class,
+                event.getEventId())).isEqualTo("SENT");
+    }
+
+    @Test
+    @DisplayName("Duyệt claim E2 → outbox → Kafka: ClaimApproved đúng hợp đồng Avro, key = policyId, số tiền đã chốt")
+    void shouldPublishClaimApprovedThroughOutboxRelay() {
+        insertHealthBenefitLimits();
+        UUID policy = insertPolicy("ACTIVE", 30);
+        insertInpatientUsage(policy, "92000000");
+        String claimId = "CLM-KAFKA-" + policy.toString().substring(0, 8).toUpperCase();
+        Money proposed = Money.of("15000000", "VND");
+
+        ApproveClaimResult result = approveClaim.approve(new ApproveClaimCommand(claimId, policy, Benefit.INPATIENT,
+                LocalDate.of(2026, 11, 2), proposed, proposed, ClaimDecision.APPROVE, List.of("SK-4.1"), 0, null,
+                ApprovalChannel.AUTO, "svc-claim-api", new RequestKey("claim-api", "kafka-" + policy, "c".repeat(64))));
+        assertThat(result).isInstanceOf(ApproveClaimResult.Decided.class);
+        relay.relayPending();
+
+        ConsumerRecord<String, Object> record = awaitRecord(CLAIM_APPROVED, avroDeserializer(),
+                r -> r.value() instanceof ClaimApproved e && e.getClaimId().equals(claimId));
+        ClaimApproved event = (ClaimApproved) record.value();
+        assertThat(record.key()).isEqualTo(policy.toString());
+        assertThat(event.getPolicyId()).isEqualTo(policy);
+        assertThat(event.getApprovedAmount()).isEqualByComparingTo("8000000");
+        assertThat(event.getClaimedAmount()).isEqualByComparingTo("15000000");
+        assertThat(event.getDecision()).isEqualTo("PARTIAL");
+        assertThat(event.getCitedClauses()).containsExactly("SK-4.1");
+        assertThat(event.getPayoutAccountRef()).isEqualTo("ACCTKN-IT-" + policy);
+        assertThat(event.getApprovedBy()).isEqualTo("system:auto");
+        assertThat(header(record, "event_id")).isEqualTo(event.getEventId().toString());
         assertThat(jdbc.queryForObject("SELECT status FROM policy.outbox_event WHERE id = ?", String.class,
                 event.getEventId())).isEqualTo("SENT");
     }

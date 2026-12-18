@@ -1,7 +1,10 @@
 package com.insurbank.policy.adapter.out.persistence;
 
 import com.insurbank.policy.application.port.out.PolicyPersistencePort;
+import com.insurbank.policy.domain.model.LineOfBusiness;
+import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.Policy;
+import com.insurbank.policy.domain.model.PolicyCoverage;
 import com.insurbank.policy.domain.model.PolicyStatusChange;
 import com.insurbank.policy.domain.model.PolicyTransition;
 import java.sql.Timestamp;
@@ -26,6 +29,13 @@ class PolicyPersistenceAdapter implements PolicyPersistencePort {
             VALUES (?, ?, ?, ?, ?, ?)
             """;
 
+    private static final String SELECT_COVERAGE = """
+            SELECT p.id, p.product_code, pr.line_of_business, p.sum_insured, p.currency, p.effective_date,
+                   p.expiry_date
+            FROM policy.policy p JOIN policy.product pr ON pr.code = p.product_code
+            WHERE p.id = ?
+            """;
+
     private final PolicyJpaRepository repository;
     private final JdbcTemplate jdbc;
 
@@ -37,6 +47,20 @@ class PolicyPersistenceAdapter implements PolicyPersistencePort {
     @Override
     public Optional<Policy> lockById(UUID policyId) {
         return repository.lockById(policyId).map(PolicyPersistenceMapper::toDomain);
+    }
+
+    @Override
+    public Optional<PolicyCoverage> findCoverage(UUID policyId) {
+        return jdbc.query(SELECT_COVERAGE, (rs, row) -> new PolicyCoverage(
+                                rs.getObject("id", UUID.class),
+                                rs.getString("product_code"),
+                                LineOfBusiness.valueOf(rs.getString("line_of_business")),
+                                Money.of(rs.getBigDecimal("sum_insured"), rs.getString("currency")),
+                                rs.getObject("effective_date", LocalDate.class),
+                                rs.getObject("expiry_date", LocalDate.class)),
+                        policyId)
+                .stream()
+                .findFirst();
     }
 
     @Override

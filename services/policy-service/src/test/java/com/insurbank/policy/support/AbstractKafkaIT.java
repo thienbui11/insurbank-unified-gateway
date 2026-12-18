@@ -2,6 +2,7 @@ package com.insurbank.policy.support;
 
 import static org.awaitility.Awaitility.await;
 
+import com.insurbank.events.v1.ClaimApproved;
 import com.insurbank.events.v1.PaymentFailed;
 import com.insurbank.events.v1.PaymentSucceeded;
 import com.insurbank.events.v1.PremiumDue;
@@ -48,6 +49,7 @@ import org.testcontainers.kafka.KafkaContainer;
 public abstract class AbstractKafkaIT extends AbstractPolicyIT {
 
     protected static final String PREMIUM_DUE = "insurbank.policy.premium-due.v1";
+    protected static final String CLAIM_APPROVED = "insurbank.claim.approved.v1";
     protected static final String PAYMENT_SUCCEEDED = "insurbank.payment.succeeded.v1";
     protected static final String PAYMENT_FAILED = "insurbank.payment.failed.v1";
     protected static final String DLT = ".DLT";
@@ -160,8 +162,8 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
 
     private static void createTopics() {
         try (Admin admin = admin()) {
-            admin.createTopics(Stream.of(PREMIUM_DUE, PAYMENT_SUCCEEDED, PAYMENT_SUCCEEDED + DLT, PAYMENT_FAILED,
-                                    PAYMENT_FAILED + DLT)
+            admin.createTopics(Stream.of(PREMIUM_DUE, CLAIM_APPROVED, PAYMENT_SUCCEEDED, PAYMENT_SUCCEEDED + DLT,
+                                    PAYMENT_FAILED, PAYMENT_FAILED + DLT)
                             .map(t -> new NewTopic(t, PARTITIONS, (short) 1))
                             .toList())
                     .all()
@@ -175,6 +177,7 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
         SchemaRegistryClient registry = MockSchemaRegistry.getClientForScope(REGISTRY_SCOPE);
         try {
             registry.register(PREMIUM_DUE + "-value", new AvroSchema(PremiumDue.getClassSchema()));
+            registry.register(CLAIM_APPROVED + "-value", new AvroSchema(ClaimApproved.getClassSchema()));
             registry.register(PAYMENT_SUCCEEDED + "-value", new AvroSchema(PaymentSucceeded.getClassSchema()));
             registry.register(PAYMENT_SUCCEEDED + DLT + "-value", new AvroSchema(PaymentSucceeded.getClassSchema()));
             registry.register(PAYMENT_FAILED + "-value", new AvroSchema(PaymentFailed.getClassSchema()));

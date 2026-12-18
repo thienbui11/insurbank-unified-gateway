@@ -1,15 +1,24 @@
 package com.insurbank.policy.application.service;
 
+import com.insurbank.policy.application.port.out.ClaimLimitPersistencePort;
+import com.insurbank.policy.application.port.out.ClaimPersistencePort;
 import com.insurbank.policy.application.port.out.InboxPort;
 import com.insurbank.policy.application.port.out.OutboxPort;
 import com.insurbank.policy.application.port.out.PolicyPersistencePort;
 import com.insurbank.policy.application.port.out.PremiumSchedulePersistencePort;
+import com.insurbank.policy.domain.event.ClaimApproved;
 import com.insurbank.policy.domain.event.PremiumDue;
+import com.insurbank.policy.domain.model.Benefit;
+import com.insurbank.policy.domain.model.BenefitLimitRule;
+import com.insurbank.policy.domain.model.Claim;
+import com.insurbank.policy.domain.model.ClaimLimit;
 import com.insurbank.policy.domain.model.GracePeriodRule;
 import com.insurbank.policy.domain.model.Policy;
+import com.insurbank.policy.domain.model.PolicyCoverage;
 import com.insurbank.policy.domain.model.PolicyStatusChange;
 import com.insurbank.policy.domain.model.PolicyTransition;
 import com.insurbank.policy.domain.model.PremiumSchedule;
+import com.insurbank.policy.domain.model.RequestKey;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -30,13 +39,28 @@ import org.springframework.transaction.support.TransactionOperations;
  * test kiểm tra "cùng một commit". Transaction ném lỗi thì mọi thay đổi trong nó bị hoàn tác (giống rollback).
  */
 final class InMemoryPolicyStore
-        implements PolicyPersistencePort, PremiumSchedulePersistencePort, OutboxPort, InboxPort, TransactionOperations {
+        implements PolicyPersistencePort,
+                PremiumSchedulePersistencePort,
+                ClaimPersistencePort,
+                ClaimLimitPersistencePort,
+                OutboxPort,
+                InboxPort,
+                TransactionOperations {
 
     final Map<UUID, Policy> policies = new LinkedHashMap<>();
     final Map<UUID, PremiumSchedule> schedules = new LinkedHashMap<>();
     final List<PremiumDue> outbox = new ArrayList<>();
     final List<PolicyStatusChange> history = new ArrayList<>();
     final Set<UUID> inbox = new HashSet<>();
+    final Map<UUID, PolicyCoverage> coverages = new LinkedHashMap<>();
+    /** {@code productCode + "/" + benefit} → cấu hình hạn mức. */
+    final Map<String, BenefitLimitRule> rules = new LinkedHashMap<>();
+    /** {@code policyId/benefit/periodStart} → hạn mức đã dùng. */
+    final Map<String, ClaimLimit> claimLimits = new LinkedHashMap<>();
+    final List<Claim> claims = new ArrayList<>();
+    final List<ClaimApproved> claimEvents = new ArrayList<>();
+    /** Đặt để giả lập INSERT claim lỗi (VD trùng unique do request đồng thời). */
+    RuntimeException claimInsertFailure;
     /** Thao tác ghi → số transaction chứa nó. */
     final List<String> writes = new ArrayList<>();
     /** Id kỳ phí giả lập bị transaction khác khóa (SKIP LOCKED bỏ qua). */
@@ -75,6 +99,21 @@ final class InMemoryPolicyStore
         return this;
     }
 
+    InMemoryPolicyStore with(PolicyCoverage coverage) {
+        coverages.put(coverage.policyId(), coverage);
+        return this;
+    }
+
+    InMemoryPolicyStore with(String productCode, BenefitLimitRule rule) {
+        rules.put(productCode + "/" + rule.benefit(), rule);
+        return this;
+    }
+
+    InMemoryPolicyStore with(ClaimLimit limit) {
+        claimLimits.put(limitKey(limit), limit);
+        return this;
+    }
+
     InMemoryPolicyStore with(PremiumSchedule schedule) {
         schedules.put(schedule.id(), schedule);
         return this;
@@ -85,6 +124,11 @@ final class InMemoryPolicyStore
     @Override
     public Optional<Policy> lockById(UUID policyId) {
         return Optional.ofNullable(policies.get(policyId));
+    }
+
+    @Override
+    public Optional<PolicyCoverage> findCoverage(UUID policyId) {
+        return Optional.ofNullable(coverages.get(policyId));
     }
 
     @Override
@@ -170,7 +214,73 @@ final class InMemoryPolicyStore
         return saved;
     }
 
+    // ------------------------------------------------------------------ claim, claim_limit
+
+    @Override
+    public Optional<Claim> findByRequestKey(RequestKey requestKey) {
+        return claims.stream().filter(c -> c.sameRequestKey(requestKey)).findFirst();
+    }
+
+    @Override
+    public Optional<Claim> findByClaimId(String claimId) {
+        return claims.stream().filter(c -> c.claimId().equals(claimId)).findFirst();
+    }
+
+    @Override
+    public void insert(Claim claim) {
+        if (claimInsertFailure != null) {
+            throw claimInsertFailure;
+        }
+        // Giống hai unique của V5
+        if (findByClaimId(claim.claimId()).isPresent() || findByRequestKey(claim.requestKey()).isPresent()) {
+            throw new IllegalStateException("unique violation: claim " + claim.claimId());
+        }
+        claims.add(claim);
+        recordWrite("claim " + claim.claimId() + " " + claim.status());
+    }
+
+    @Override
+    public Optional<BenefitLimitRule> findRule(String productCode, Benefit benefit) {
+        return Optional.ofNullable(rules.get(productCode + "/" + benefit));
+    }
+
+    @Override
+    public ClaimLimit openIfAbsent(ClaimLimit fresh) {
+        ClaimLimit stored = claimLimits.get(limitKey(fresh));
+        if (stored != null) {
+            return stored;
+        }
+        ClaimLimit saved = new ClaimLimit(fresh.policyId(), fresh.benefit(), fresh.period(), fresh.limit(),
+                fresh.used(), 0L);
+        claimLimits.put(limitKey(saved), saved);
+        recordWrite("claim_limit open " + fresh.benefit() + " " + fresh.period().start());
+        return saved;
+    }
+
+    @Override
+    public ClaimLimit update(ClaimLimit limit) {
+        ClaimLimit stored = claimLimits.get(limitKey(limit));
+        if (stored == null || !stored.version().equals(limit.version())) {
+            throw new IllegalStateException("optimistic lock: claim_limit " + limitKey(limit));
+        }
+        ClaimLimit saved = new ClaimLimit(limit.policyId(), limit.benefit(), limit.period(), limit.limit(),
+                limit.used(), limit.version() + 1);
+        claimLimits.put(limitKey(saved), saved);
+        recordWrite("claim_limit used " + limit.used().amount().toPlainString());
+        return saved;
+    }
+
+    static String limitKey(ClaimLimit limit) {
+        return limit.policyId() + "/" + limit.benefit() + "/" + limit.period().start();
+    }
+
     // ------------------------------------------------------------------ OutboxPort, InboxPort
+
+    @Override
+    public void append(ClaimApproved event) {
+        claimEvents.add(event);
+        recordWrite("outbox ClaimApproved " + event.claimId());
+    }
 
     @Override
     public void append(PremiumDue event) {
@@ -193,11 +303,15 @@ final class InMemoryPolicyStore
             Map<UUID, PremiumSchedule> schedules,
             List<PremiumDue> outbox,
             List<PolicyStatusChange> history,
-            Set<UUID> inbox) {
+            Set<UUID> inbox,
+            Map<String, ClaimLimit> claimLimits,
+            List<Claim> claims,
+            List<ClaimApproved> claimEvents) {
 
         Snapshot(InMemoryPolicyStore s) {
             this(new LinkedHashMap<>(s.policies), new LinkedHashMap<>(s.schedules), new ArrayList<>(s.outbox),
-                    new ArrayList<>(s.history), new HashSet<>(s.inbox));
+                    new ArrayList<>(s.history), new HashSet<>(s.inbox), new LinkedHashMap<>(s.claimLimits),
+                    new ArrayList<>(s.claims), new ArrayList<>(s.claimEvents));
         }
 
         void restore(InMemoryPolicyStore s) {
@@ -211,6 +325,12 @@ final class InMemoryPolicyStore
             s.history.addAll(history);
             s.inbox.clear();
             s.inbox.addAll(inbox);
+            s.claimLimits.clear();
+            s.claimLimits.putAll(claimLimits);
+            s.claims.clear();
+            s.claims.addAll(claims);
+            s.claimEvents.clear();
+            s.claimEvents.addAll(claimEvents);
         }
     }
 }

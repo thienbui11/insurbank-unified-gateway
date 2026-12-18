@@ -3,10 +3,13 @@ package com.insurbank.policy.infrastructure.outbox;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.insurbank.policy.application.port.out.OutboxPort;
+import com.insurbank.policy.domain.event.ClaimApproved;
 import com.insurbank.policy.domain.event.PremiumDue;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.MDC;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -23,11 +26,12 @@ import org.springframework.stereotype.Component;
 public class JdbcOutboxAdapter implements OutboxPort {
 
     public static final String TOPIC_PREMIUM_DUE = "insurbank.policy.premium-due.v1";
+    public static final String TOPIC_CLAIM_APPROVED = "insurbank.claim.approved.v1";
 
     private static final String INSERT = """
             INSERT INTO policy.outbox_event
                 (id, aggregate_type, aggregate_id, event_type, topic, payload, headers, created_at)
-            VALUES (?, 'PremiumSchedule', ?, ?, ?, ?::jsonb, ?::jsonb, ?)
+            VALUES (?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?)
             """;
 
     private final JdbcTemplate jdbc;
@@ -40,15 +44,35 @@ public class JdbcOutboxAdapter implements OutboxPort {
 
     @Override
     public void append(PremiumDue event) {
+        insert(event.eventId(), "PremiumSchedule", event.policyId(), event.eventType(), TOPIC_PREMIUM_DUE,
+                payloadOf(event), event.occurredAt());
+    }
+
+    @Override
+    public void append(ClaimApproved event) {
+        insert(event.eventId(), "Claim", event.policyId(), event.eventType(), TOPIC_CLAIM_APPROVED,
+                payloadOf(event), event.occurredAt());
+    }
+
+    /** {@code aggregate_id} = policyId = Kafka key: giữ thứ tự mọi sự kiện của một hợp đồng. */
+    private void insert(
+            UUID eventId,
+            String aggregateType,
+            UUID policyId,
+            String eventType,
+            String topic,
+            Map<String, Object> payload,
+            Instant occurredAt) {
         jdbc.update(
                 INSERT,
-                event.eventId(),
-                event.policyId(), // aggregate_id = policyId = Kafka key: giữ thứ tự sự kiện theo hợp đồng
-                event.eventType(),
-                TOPIC_PREMIUM_DUE,
-                toJson(payloadOf(event)),
-                toJson(headers(event)),
-                Timestamp.from(event.occurredAt()));
+                eventId,
+                aggregateType,
+                policyId,
+                eventType,
+                topic,
+                toJson(payload),
+                toJson(headers(eventId)),
+                Timestamp.from(occurredAt));
     }
 
     static Map<String, Object> payloadOf(PremiumDue e) {
@@ -68,14 +92,35 @@ public class JdbcOutboxAdapter implements OutboxPort {
         return p;
     }
 
+    static Map<String, Object> payloadOf(ClaimApproved e) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("eventId", e.eventId().toString());
+        p.put("occurredAt", e.occurredAt().toEpochMilli());
+        p.put("claimId", e.claimId());
+        p.put("policyId", e.policyId().toString());
+        p.put("policyNumber", e.policyNumber());
+        p.put("customerRef", e.customerRef());
+        p.put("payoutAccountRef", e.payoutAccountRef());
+        p.put("claimedAmount", e.claimed().amount().toPlainString());
+        p.put("approvedAmount", e.approved().amount().toPlainString());
+        p.put("currency", e.approved().currencyCode());
+        p.put("decision", e.decision().name());
+        p.put("citedClauses", e.citedClauses());
+        p.put("fraudScore", e.fraudScore());
+        p.put("assessmentId", e.assessmentId() == null ? null : e.assessmentId().toString());
+        p.put("approvedBy", e.approvedBy());
+        p.put("approvedAt", e.approvedAt().toEpochMilli());
+        return p;
+    }
+
     /**
-     * correlation_id lần theo một lần thu qua Policy → Payment → Policy. Job chạy theo lịch không có request nào mở
-     * đầu, nên lấy chính eventId làm correlation_id.
+     * correlation_id lần theo một luồng qua các service (thu phí Policy → Payment → Policy, duyệt claim → chi tiền).
+     * Job chạy theo lịch không có request nào mở đầu, nên lấy chính eventId làm correlation_id.
      */
-    private static Map<String, Object> headers(PremiumDue event) {
+    private static Map<String, Object> headers(UUID eventId) {
         Map<String, Object> h = new LinkedHashMap<>();
         String correlationId = MDC.get("correlation_id");
-        h.put("correlation_id", correlationId != null ? correlationId : event.eventId().toString());
+        h.put("correlation_id", correlationId != null ? correlationId : eventId.toString());
         return h;
     }
 
