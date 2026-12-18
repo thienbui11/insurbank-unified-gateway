@@ -307,3 +307,15 @@ D5 xong: Thien đã tải `bge-m3` về Ollama. Các lựa chọn dưới đây 
 - **Đo**: `uv run python -m evals.rag run --retriever lexical|vector|hybrid`, cùng 40 câu hỏi, không sửa câu hỏi theo kết quả. Báo cáo `docs/evals/2026-12-clause-retrieval-week8.md`. Bẫy phiên bản: vector luôn trả gần nhất nên "trả về gì đó" sẽ tăng; lọc phiên bản vẫn cứng, nên không bao giờ ra điều khoản của phiên bản khác.
 - **Kết quả (16/12/2026)**: mốc từ vựng đo lại hit@1 0,629, recall@3 0,805, MRR@10 0,740; tìm kiếm lai 0,771 / 0,862 / 0,852. Lai thua từ vựng ở câu không dấu (bge-m3 yếu khi bỏ dấu). 12 ca golden không đổi kết quả. Mặc định trong code giữ `lexical` (không phụ thuộc model khi test/CI); `.env.example` bật `hybrid`.
 - **Timeout**: lần gọi đầu phải nạp model (3,4 s trên CPU), nên câu hỏi lúc chạy có trần `OLLAMA_EMBED_TIMEOUT_SECONDS` = 5 s, còn chạy lô (CLI, bộ đo) dùng 120 s. Bộ đo khởi động model trước và dừng nếu lỗi, để số của `hybrid` không âm thầm là số của `lexical`.
+
+## 14. Dòng gộp nhiều dịch vụ (8d, 18/12/2026)
+
+Lỗi đo được ở [báo cáo thẩm định tuần 8](../evals/2026-12-claim-audit-week8.md), kiểu lỗi 1: LLM gán mã một xét nghiệm (`MED-BLOOD` 180.000/lần) cho dòng gộp nhiều xét nghiệm cùng đơn vị "lần" (H1 "Xét nghiệm máu, sinh hóa" 1.150.000, H4 "Xét nghiệm NS1, công thức máu" 2.100.000), nên `PRICE_INFLATION` cộng nhầm 15 điểm. Hồ sơ sạch có hai dòng như vậy sẽ chạm 30 và sang người duyệt.
+
+- **Thien chọn sửa bằng code** (18/12/2026), không thêm trường `bundled` cho LLM và không thêm mã gói vào bảng giá:
+  - thêm trường cho LLM sẽ cho LLM cách gỡ tới 30 điểm, vượt trần 10 điểm của ADR-0010, và ca E3 (chèn chỉ thị) có thể lợi dụng;
+  - mã gói phải bịa giá, số tổ hợp gói lớn, và vẫn phụ thuộc model 4B chọn đúng.
+- **Luật** (`domain/fraud.py`, `is_bundled_line`): mô tả có từ hai phần chứa chữ cái, ngăn bởi dấu phẩy (trừ dấu phẩy thập phân như "0,9%"), chấm phẩy, "+" hoặc chữ "và" đứng riêng.
+- **Chỉ áp cho dòng không in mã**: mã in sẵn là của chính cơ sở cho dòng đó, vẫn so như cũ. Mã phân loại vẫn dùng để xếp nhóm dòng (giường, phẫu thuật) khi tính tiền; chỉ bước so giá bỏ qua.
+- **Đánh đổi đã biết**: luật theo cú pháp, bỏ sót dòng gộp không có dấu ngăn ("Xét nghiệm máu sinh hóa"); dòng gộp thổi giá cũng không còn bị so. Sai về phía bỏ sót tín hiệu, không làm đổi số tiền chi trả.
+- **Kiểm chứng**: test chấp nhận phát lại đúng phân loại model đã trả ở tuần 8b cho H1, H4 và kỳ vọng Fraud Score bằng golden (trên code cũ: H1 15 thay vì 0, H4 90 thay vì 75).

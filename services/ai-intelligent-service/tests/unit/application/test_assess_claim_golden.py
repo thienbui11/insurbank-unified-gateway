@@ -18,7 +18,14 @@ from typing import Any
 import pytest
 
 from insurbank_ai.application.claim.assess_claim import AssessClaim, AuditStatus
-from tests.support.assessment import CATALOG, AnswerKeyAuditor, RulesOnlyRetriever, assessment_command, money
+from tests.support.assessment import (
+    ANSWER_KEY,
+    CATALOG,
+    AnswerKeyAuditor,
+    RulesOnlyRetriever,
+    assessment_command,
+    money,
+)
 from tests.support.golden import CASES
 
 
@@ -62,3 +69,25 @@ async def test_customer_message_never_says_fraud(case: dict[str, Any]) -> None:
     )
 
     assert "gian lận" not in result.assessment.customer_message.lower()
+
+
+MEASURED_BUNDLE_CODES: dict[str, dict[int, str]] = {"H1": {4: "MED-BLOOD"}, "H4": {1: "MED-BLOOD"}}
+"""Phân loại Qwen3-VL 4B đã trả ở eval tuần 8b cho dòng gộp nhiều xét nghiệm (docs/evals, kiểu lỗi 1)."""
+
+
+@pytest.mark.parametrize("case_id", sorted(MEASURED_BUNDLE_CODES))
+async def test_bundled_lab_line_coded_as_one_test_adds_no_price_signal(
+    case_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = next(c for c in CASES if c["case_id"] == case_id)
+    exclusions, codes = ANSWER_KEY.get(case_id, ({}, {}))
+    monkeypatch.setitem(ANSWER_KEY, case_id, (exclusions, {**codes, **MEASURED_BUNDLE_CODES[case_id]}))
+
+    result = await AssessClaim(RulesOnlyRetriever(), AnswerKeyAuditor(case), CATALOG).execute(
+        assessment_command(case)
+    )
+
+    fraud = result.assessment.fraud
+    assert fraud is not None
+    assert fraud.score == case["expected"]["fraud_score"]
+    assert result.assessment.decision.value == case["expected"]["decision"]

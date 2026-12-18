@@ -18,18 +18,19 @@ CHAT_PROVIDER=ollama CLAIM_AUDIT_TIMEOUT_SECONDS=300 OLLAMA_TIMEOUT_SECONDS=300 
 - Hóa đơn lấy thẳng từ đặc tả golden (không qua OCR) để đo riêng bước LLM. Ngữ cảnh điều khoản chỉ gồm danh sách loại trừ (không tra cứu), như test đáp án.
 - Không gửi gì ra ngoài máy.
 
-## Kết quả qua ba vòng
+## Kết quả qua bốn vòng
 
-| Chỉ số | Vòng 1 | Vòng 2 | Vòng 3 (cuối) |
-| --- | --- | --- | --- |
-| Đề xuất dùng được (không REJECTED, không UNAVAILABLE) | 12/12 | 12/12 | 12/12 |
-| Quyết định khớp golden | 12/12 | 12/12 | 12/12 |
-| Số tiền duyệt khớp golden | 12/12 | 12/12 | 12/12 |
-| Fraud Score khớp golden | 6/12 | 7/12 | 7/12 |
+| Chỉ số | Vòng 1 | Vòng 2 | Vòng 3 | Vòng 4 (cuối) |
+| --- | --- | --- | --- | --- |
+| Đề xuất dùng được (không REJECTED, không UNAVAILABLE) | 12/12 | 12/12 | 12/12 | 12/12 |
+| Quyết định khớp golden | 12/12 | 12/12 | 12/12 | 12/12 |
+| Số tiền duyệt khớp golden | 12/12 | 12/12 | 12/12 | 12/12 |
+| Fraud Score khớp golden | 6/12 | 7/12 | 7/12 | 8/12 |
 
 - **Vòng 1**: prompt gốc.
 - **Vòng 2**: thêm quy tắc đơn vị vào prompt.
 - **Vòng 3**: kiểm đơn vị bằng code (cột `unit` trong `price_reference.csv`), dòng xe trên hợp đồng trong ngữ cảnh, golden M3 cập nhật (xem dưới). Thien duyệt cả ba ngày 15/12/2026.
+- **Vòng 4** (18/12/2026, cùng model và prompt `claim_audit.v1`): dòng gộp nhiều dịch vụ không so giá với mã do LLM gán (kiểm bằng code, xem kiểu lỗi 1). Fraud Score: H1 15 → 0 (khớp golden), H4 85 → 70; các ca khác như vòng 3. Bốn ca còn lệch (H2, H4, H5, M2) đều lệch đúng 5 điểm tường thuật (kiểu lỗi 2). Ca H1 mất 176 s vì gồm thời gian nạp model.
 
 Vòng 3 chi tiết:
 
@@ -64,12 +65,14 @@ Những điều đáng ghi:
 | 1 | M2 | Nhân công tháo lắp, 2.263.636 / **gói** | `AUTO-LABOR-HR` 350.000 / **giờ** | khác đơn vị | ✅ kiểm đơn vị bằng code |
 | 1 | M3 | Sơn, 4.000.000 / **gói** | `AUTO-PAINT-PANEL` 1.500.000 / **tấm** | khác đơn vị | ✅ kiểm đơn vị bằng code |
 | 2 | H4 | Dịch truyền, 1.200.000 / **lần** | `MED-IV` 120.000 / **chai** | khác đơn vị | ✅ kiểm đơn vị bằng code |
-| 2, 3 | H4 | Xét nghiệm NS1, công thức máu, 2.100.000 / lần | `MED-BLOOD` 180.000 / lần | gộp nhiều xét nghiệm | ❌ |
-| 3 | H1 | Xét nghiệm máu, sinh hóa, 1.150.000 / lần | `MED-BLOOD` 180.000 / lần | gộp nhiều xét nghiệm | ❌ |
+| 2, 3 | H4 | Xét nghiệm NS1, công thức máu, 2.100.000 / lần | `MED-BLOOD` 180.000 / lần | gộp nhiều xét nghiệm | ✅ kiểm dòng gộp bằng code (vòng 4) |
+| 3 | H1 | Xét nghiệm máu, sinh hóa, 1.150.000 / lần | `MED-BLOOD` 180.000 / lần | gộp nhiều xét nghiệm | ✅ kiểm dòng gộp bằng code (vòng 4) |
 
 Quy tắc đơn vị chỉ nằm trong prompt thì model 4B không giữ ổn định (vòng 2 vẫn sai H4), nên kiểm bằng code: đơn giá chỉ so với giá tham chiếu cùng đơn vị (thiếu đơn vị thì vẫn so, để không mất tín hiệu ở chứng từ khó đọc).
 
-Còn lại là **dòng gộp nhiều xét nghiệm** cùng đơn vị "lần": code không phân biệt được "xét nghiệm công thức máu" với "xét nghiệm máu, sinh hóa". Hệ quả đo được: H1 15 điểm (vẫn APPROVE, dưới ngưỡng 30), H4 thêm 15 điểm (đã SIU). Hồ sơ sạch có hai dòng như vậy sẽ chạm 30 và sang người duyệt: sai về phía an toàn (không trả nhầm tiền) nhưng tốn công người duyệt.
+Lỗi thứ hai là **dòng gộp nhiều xét nghiệm** cùng đơn vị "lần": đơn vị giống nhau nên kiểm đơn vị không chặn được. Ở vòng 3, H1 bị 15 điểm (vẫn APPROVE, dưới ngưỡng 30) và H4 thêm 15 điểm (đã SIU). Hồ sơ sạch có hai dòng như vậy sẽ chạm 30 và sang người duyệt: sai về phía an toàn nhưng tốn công người duyệt.
+
+Từ vòng 4, code không so giá dòng **không in mã** mà mô tả liệt kê nhiều dịch vụ (dấu phẩy ngoài số, chấm phẩy, "+", chữ "và" đứng riêng) với mã do LLM gán ([thiết kế tuần 8, mục 14](../plans/2026-12-15-claim-assessment-week8-design.md)). Không giao việc này cho LLM: một trường "dòng gộp" do LLM điền sẽ cho LLM cách gỡ tới 30 điểm, vượt trần 10 điểm của ADR-0010. Đánh đổi: dòng gộp không có dấu ngăn vẫn bị so, và dòng gộp bị thổi giá không còn bị so.
 
 ## Kiểu lỗi 2: điểm tường thuật (0–10)
 
@@ -81,6 +84,6 @@ Phiếu viết tay M3 chỉ ghi "Đèn pha", "Cản trước", "Sơn". Golden c�
 
 ## Việc tiếp theo có thể làm
 
-- Thêm mã danh mục cho gói xét nghiệm phổ biến, hoặc cho LLM đánh dấu "dòng gộp" để code bỏ so giá.
+- Nếu cần bắt cả gói xét nghiệm bị thổi giá: thêm mã gói có giá tham chiếu riêng (phải đo lại với LLM thật).
 - Đưa ngày dịch vụ và ngày hiệu lực vào ngữ cảnh nếu muốn điểm tường thuật bắt được mâu thuẫn ngày (hiện code đã bắt bằng `DATE_INCONSISTENT`, nên không cấp bách).
 - Đo lại trên GPU hoặc Gemini (dữ liệu giả lập) để có số thời gian đại diện.
