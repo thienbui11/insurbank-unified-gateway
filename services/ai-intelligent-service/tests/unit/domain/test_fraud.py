@@ -380,6 +380,55 @@ def test_price_inflation_uses_classified_code_when_no_printed_code() -> None:
     assert "phân loại" in s.evidence
 
 
+def _described(code: str | None, price: int, description: str) -> LineItem:
+    return LineItem(
+        description=description,
+        item_code=code,
+        unit_price=Decimal(price),
+        quantity=Decimal(1),
+        amount=Decimal(price),
+    )
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Xét nghiệm máu, sinh hóa",  # H1, đo tuần 8b
+        "Xét nghiệm NS1, công thức máu",  # H4, đo tuần 8b
+        "Nhân công tháo lắp và căn chỉnh",
+        "Khám + siêu âm",
+        "Chụp X-quang; siêu âm",
+    ],
+)
+def test_price_inflation_does_not_compare_a_bundled_line_with_a_single_item_classified_code(
+    description: str,
+) -> None:
+    """Dòng liệt kê nhiều dịch vụ không so được với giá của một dịch vụ mà LLM gán cho nó."""
+    assert price_inflation(_prices((_described(None, 500, description),), {0: "A"})) is None
+
+
+def test_price_inflation_still_compares_a_bundled_description_with_a_printed_code() -> None:
+    # Mã in là của chính cơ sở y tế cho dòng đó, không phải đoán của LLM.
+    s = price_inflation(_prices((_described("A", 500, "Xét nghiệm máu, sinh hóa"),)))
+    assert s is not None and s.weight == 15
+
+
+@pytest.mark.parametrize(
+    "description", ["Dịch truyền Natri clorid 0,9%", "Đèn pha", "Thuốc điều trị nội trú", "Khám vàng da"]
+)
+def test_price_inflation_compares_single_item_lines_with_a_classified_code(description: str) -> None:
+    # Dấu phẩy thập phân và chữ "và" bên trong một từ không làm dòng thành dòng gộp.
+    s = price_inflation(_prices((_described(None, 500, description),), {0: "A"}))
+    assert s is not None and s.weight == 15
+
+
+def test_price_inflation_skips_only_the_bundled_line() -> None:
+    lines = (_described(None, 500, "Xét nghiệm máu, sinh hóa"), _described(None, 500, "Đèn pha"))
+    s = price_inflation(_prices(lines, {0: "A", 1: "A"}))
+    assert s is not None and s.weight == 15
+    assert "dòng 2" in s.evidence and "dòng 1" not in s.evidence
+
+
 def test_price_inflation_printed_code_beats_classified_code() -> None:
     # Mã in là B (1000): đơn giá 500 không vượt; mã phân loại A (100) sẽ vượt nhưng không được dùng.
     assert price_inflation(_prices((_line("B", 500),), {0: "A"})) is None

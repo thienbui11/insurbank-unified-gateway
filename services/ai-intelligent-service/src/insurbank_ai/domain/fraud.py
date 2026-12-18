@@ -36,6 +36,8 @@ NEW_ACCOUNT_DAYS: Final = 90
 PRICE_INFLATION_FACTOR: Final = 2
 PRICE_INFLATION_PER_LINE: Final = 15
 PRICE_INFLATION_MAX: Final = 30
+_BUNDLE_SEPARATOR: Final = re.compile(r"(?<!\d),|,(?!\d)|;|\+|\svà\s", re.IGNORECASE)
+"""Dấu phẩy (trừ dấu phẩy thập phân như "0,9%"), chấm phẩy, "+" và chữ "và" đứng riêng."""
 NEAR_LIMIT_RATIO: Final = Decimal("0.9")
 
 VIETNAM_TZ: Final = timezone(timedelta(hours=7))
@@ -380,6 +382,8 @@ def price_inflation(ev: FraudEvidence) -> FraudSignal | None:
         code, source = (printed, "in sẵn") if printed else (classified.get(index, "").strip(), "phân loại")
         if not code or line.unit_price is None:
             continue
+        if not printed and is_bundled_line(line.description):
+            continue
         reference = ev.price_reference.get(code)
         if reference is None or reference <= 0:
             continue
@@ -397,6 +401,20 @@ def price_inflation(ev: FraudEvidence) -> FraudSignal | None:
     return FraudSignal(
         SignalCode.PRICE_INFLATION, weight, "Đơn giá vượt 2 lần tham chiếu: " + "; ".join(hits)
     )
+
+
+def is_bundled_line(description: str | None) -> bool:
+    """Mô tả liệt kê nhiều dịch vụ hay vật tư trong một dòng (VD "Xét nghiệm máu, sinh hóa").
+
+    Chỉ áp cho dòng **không in mã**: mã danh mục do LLM gán là mã của một dịch vụ, nên đơn giá của cả
+    gói luôn "vượt" giá một dịch vụ (đo tuần 8b: H1, H4 bị cộng nhầm 15 điểm). Mã in sẵn là của chính
+    cơ sở cho dòng đó, vẫn so như cũ. Luật theo cú pháp, xác định, không qua LLM: LLM không có thêm cách
+    nào để gỡ điểm ngoài trần 10 điểm của ADR-0010.
+    """
+    if not description:
+        return False
+    parts = [p for p in _BUNDLE_SEPARATOR.split(description) if any(ch.isalpha() for ch in p)]
+    return len(parts) >= 2
 
 
 def _same_unit(line_unit: str | None, reference_unit: str | None) -> bool:

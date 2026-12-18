@@ -84,7 +84,7 @@ FraudScore = min(100, Σ w_i (tín hiệu quy tắc) + min(10, s_LLM))
 | PHOTO_META_MISMATCH | 20 | Ngày EXIF trước ngày khai báo sự cố | Metadata ảnh |
 | BEHAVIOR_ANOMALY | 0 đến 20 | Tài khoản dưới 90 ngày, không lương, tiền bên thứ ba vào rồi đóng phí ngay | Payment Service (Java) |
 | EARLY_CLAIM | 15 | Sự kiện trong 45 ngày đầu hiệu lực | Policy Service |
-| PRICE_INFLATION | 15 mỗi dòng, tối đa 30 | Đơn giá trên 2 lần giá tham chiếu **cùng đơn vị tính** (thiếu đơn vị thì vẫn so) | `price_reference` |
+| PRICE_INFLATION | 15 mỗi dòng, tối đa 30 | Đơn giá trên 2 lần giá tham chiếu **cùng đơn vị tính** (thiếu đơn vị thì vẫn so). Dòng không in mã mà mô tả liệt kê nhiều dịch vụ (dòng gộp, VD "Xét nghiệm máu, sinh hóa") thì không so với mã do LLM gán | `price_reference` |
 | NEAR_LIMIT | 10 | Một hạng mục từ 90% trần quyền lợi | Policy Service |
 | NON_PARTNER_NO_SURVEY | 10 | Garage ngoài danh sách, không giám định trước | Danh mục garage |
 | LLM_NARRATIVE | 0 đến 10 | LLM đánh giá mô tả không hợp lý y khoa hoặc kỹ thuật | LLM, có trần |
