@@ -1,7 +1,7 @@
 """Port kho điều khoản và tra cứu điều khoản (thiết kế tuần 7, mục 5.3-5.4).
 
 Hai port tách nhau: nạp (ghi, bất biến theo phiên bản) và tra cứu (đọc, có xếp hạng). Tuần 8 thêm
-bộ tra cứu lai sau cùng `ClauseRetrieverPort` mà không đụng phía nạp.
+tra cứu vector và tra cứu lai sau cùng `ClauseRetrieverPort` mà không đụng phía nạp.
 """
 
 from collections.abc import Sequence
@@ -13,8 +13,12 @@ from insurbank_ai.domain.policy.clause import Clause
 
 
 class RetrievalMethod(StrEnum):
+    """Cách một điều khoản được tìm thấy; chỉ để ghi nhận và gỡ lỗi, không đổi cách dùng kết quả."""
+
     EXACT = "EXACT"
     FULL_TEXT = "FULL_TEXT"
+    VECTOR = "VECTOR"
+    HYBRID = "HYBRID"
 
 
 @dataclass(frozen=True)

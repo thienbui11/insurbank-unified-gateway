@@ -11,15 +11,15 @@
 
 import re
 from collections.abc import Sequence
-from typing import Any, Final
+from typing import Final
 
 from sqlalchemy import ARRAY, Text, bindparam, cast, func, literal, select
 from sqlalchemy.dialects.postgresql import REGCONFIG
-from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from insurbank_ai.application.ports.clauses import RetrievalMethod, RetrievedClause
 from insurbank_ai.domain.policy.clause import Clause, extract_clause_codes, tokenize
+from insurbank_ai.infrastructure.vectorstore.clause_rows import CLAUSE_COLUMNS, fetch_clauses, to_clause
 from insurbank_ai.infrastructure.vectorstore.clause_table import policy_chunks as _t
 
 STOP_SYLLABLES: Final = frozenset(
@@ -40,44 +40,12 @@ def query_tokens(query: str) -> list[str]:
     return list(dict.fromkeys(t for t in tokenize(without_codes) if t not in STOP_SYLLABLES))
 
 
-def _to_clause(row: Row[*tuple[Any, ...]]) -> Clause:
-    return Clause(
-        product=row.product,
-        product_version=row.product_version,
-        clause_id=row.clause_id,
-        title=row.title,
-        text=row.content,
-        effective_from=row.effective_from,
-    )
-
-
-_CLAUSE_COLUMNS: Final = (
-    _t.c.product,
-    _t.c.product_version,
-    _t.c.clause_id,
-    _t.c.title,
-    _t.c.content,
-    _t.c.effective_from,
-)
-
-
 class PostgresLexicalClauseRetriever:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
     async def fetch(self, product_version: str, clause_ids: Sequence[str]) -> list[Clause]:
-        if not clause_ids:
-            return []
-        async with self._engine.connect() as conn:
-            rows = (
-                await conn.execute(
-                    select(*_CLAUSE_COLUMNS).where(
-                        _t.c.product_version == product_version, _t.c.clause_id.in_(list(clause_ids))
-                    )
-                )
-            ).all()
-        by_code = {row.clause_id: _to_clause(row) for row in rows}
-        return [by_code[code] for code in dict.fromkeys(clause_ids) if code in by_code]
+        return await fetch_clauses(self._engine, product_version, clause_ids)
 
     async def retrieve(self, product_version: str, query: str, limit: int = 5) -> list[RetrievedClause]:
         if limit <= 0:
@@ -90,7 +58,7 @@ class PostgresLexicalClauseRetriever:
             if codes:
                 rows = (
                     await conn.execute(
-                        select(*_CLAUSE_COLUMNS).where(
+                        select(*CLAUSE_COLUMNS).where(
                             _t.c.product_version == product_version, _t.c.clause_id.in_(codes)
                         )
                     )
@@ -99,7 +67,7 @@ class PostgresLexicalClauseRetriever:
                 for code in codes:  # giữ thứ tự xuất hiện trong câu hỏi
                     if code in by_code:
                         seen.add(code)
-                        results.append(RetrievedClause(_to_clause(by_code[code]), 1.0, RetrievalMethod.EXACT))
+                        results.append(RetrievedClause(to_clause(by_code[code]), 1.0, RetrievalMethod.EXACT))
             if tokens and len(results) < limit:
                 tsquery = func.to_tsquery(
                     cast(literal("simple"), REGCONFIG),
@@ -108,7 +76,7 @@ class PostgresLexicalClauseRetriever:
                 query_cte = select(tsquery).cte("query")
                 rank = func.ts_rank_cd(_t.c.search_vector, query_cte.c.q).label("score")
                 stmt = (
-                    select(*_CLAUSE_COLUMNS, rank)
+                    select(*CLAUSE_COLUMNS, rank)
                     .select_from(_t.join(query_cte, _t.c.search_vector.op("@@")(query_cte.c.q)))
                     .where(_t.c.product_version == product_version)
                     .order_by(rank.desc(), _t.c.clause_id)
@@ -120,6 +88,6 @@ class PostgresLexicalClauseRetriever:
                         continue
                     seen.add(row.clause_id)
                     results.append(
-                        RetrievedClause(_to_clause(row), float(row.score), RetrievalMethod.FULL_TEXT)
+                        RetrievedClause(to_clause(row), float(row.score), RetrievalMethod.FULL_TEXT)
                     )
         return results[:limit]

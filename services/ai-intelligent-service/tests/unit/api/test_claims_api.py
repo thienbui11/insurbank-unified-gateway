@@ -265,9 +265,7 @@ def test_lifespan_with_fake_chat_sends_every_priced_claim_to_review(monkeypatch:
     monkeypatch.setattr("insurbank_ai.main.configure_logging", lambda: None)
     monkeypatch.setattr("insurbank_ai.main.PostgresOcrJobRepository", lambda *args: h.jobs)
     monkeypatch.setattr("insurbank_ai.main.PostgresClaimAssessmentRepository", lambda *args: h.assessments)
-    monkeypatch.setattr(
-        "insurbank_ai.main.PostgresLexicalClauseRetriever", lambda *args: RulesOnlyRetriever()
-    )
+    monkeypatch.setattr("insurbank_ai.main.build_clause_retriever", lambda *args: RulesOnlyRetriever())
     app = create_app(Settings(chat_provider=ChatProvider.FAKE))
     app.dependency_overrides[current_owner] = _owner_from_test_header
 

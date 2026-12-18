@@ -22,6 +22,14 @@ class ChatProvider(StrEnum):
     FAKE = "fake"
 
 
+class ClauseRetrieval(StrEnum):
+    """Cách tra điều khoản cho thẩm định (thiết kế tuần 8, mục 13). `hybrid` cần vector đã tính sẵn
+    (`python -m insurbank_ai.embed_clauses`) và Ollama có model embedding; thiếu thì tự về từ vựng."""
+
+    LEXICAL = "lexical"
+    HYBRID = "hybrid"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -53,6 +61,14 @@ class Settings(BaseSettings):
     price_reference_path: Path = Path("../../mock-data/price_reference.csv")
     """Bảng giá tham chiếu (mã danh mục, đơn giá, đơn vị). Tương đối với thư mục chạy service như
     `prompts_dir`; thiếu file thì service không khởi động (thẩm định không có danh sách mã đóng)."""
+
+    # Tra cứu điều khoản (thiết kế tuần 8, mục 13). Embedding chỉ chạy Ollama local.
+    clause_retrieval: ClauseRetrieval = ClauseRetrieval.LEXICAL
+    ollama_embed_model: str = "bge-m3"
+    """Model phải ra vector 1024 chiều (cột `clause_embeddings.embedding`); đổi model là bộ vector mới."""
+    ollama_embed_timeout_seconds: float = 5
+    """Ngắn có chủ ý: tra cứu nằm ngoài trần thời gian LLM và gọi một lần cho mỗi câu hỏi; quá giờ thì
+    câu hỏi đó chỉ tra bằng từ vựng."""
 
     # OCR hóa đơn
     prompts_dir: Path = Path("prompts")

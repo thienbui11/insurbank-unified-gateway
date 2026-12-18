@@ -2,7 +2,8 @@
 
 Lifespan dựng mọi adapter một lần: engine `ai_db`, `httpx.AsyncClient` (Ollama theo `base_url`, Gemini
 gọi URL tuyệt đối nên dùng chung client), chuỗi extractor + `check_ready()`, bảng độ tin cậy, sổ HĐĐT,
-bộ kiểm JWT, bảng giá tham chiếu và bộ thẩm định (LLM chat + `check_ready()`); rồi chạy worker OCR và
+bộ kiểm JWT, bảng giá tham chiếu, bộ tra cứu điều khoản (`CLAUSE_RETRIEVAL`) và bộ thẩm định (LLM chat +
+`check_ready()`); rồi chạy worker OCR và
 vòng dọn dữ liệu. Khi tắt: dừng worker (chờ job đang chạy), rồi
 đóng client và engine.
 """
@@ -19,6 +20,7 @@ from typing import Final
 import httpx
 import structlog
 from fastapi import FastAPI, Request, Response
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from insurbank_ai import __version__
 from insurbank_ai.api.v1 import claims, ocr
@@ -30,8 +32,9 @@ from insurbank_ai.application.ocr.confidence_table import load_tables
 from insurbank_ai.application.ocr.process_job import ProcessOcrJob
 from insurbank_ai.application.ocr.submit_job import SubmitOcrJob
 from insurbank_ai.application.ports.claim_audit import ClaimAuditPort
+from insurbank_ai.application.ports.clauses import ClauseRetrieverPort
 from insurbank_ai.application.ports.vision import VisionExtractorPort
-from insurbank_ai.core.config import ChatProvider, Settings, VisionProvider, get_settings
+from insurbank_ai.core.config import ChatProvider, ClauseRetrieval, Settings, VisionProvider, get_settings
 from insurbank_ai.core.logging import configure_logging
 from insurbank_ai.domain.claim.catalog import PriceCatalog, parse_price_catalog
 from insurbank_ai.infrastructure.einvoice.json_registry import JsonEInvoiceRegistry
@@ -45,7 +48,8 @@ from insurbank_ai.infrastructure.persistence.claim_assessment_repository import 
 from insurbank_ai.infrastructure.persistence.db import create_db_engine
 from insurbank_ai.infrastructure.persistence.ocr_job_repository import PostgresOcrJobRepository
 from insurbank_ai.infrastructure.system import SystemClock, UuidV7Generator
-from insurbank_ai.infrastructure.vectorstore.lexical_retriever import PostgresLexicalClauseRetriever
+from insurbank_ai.infrastructure.vectorstore.embedding_store import PostgresClauseEmbeddingStore
+from insurbank_ai.infrastructure.vectorstore.factory import build_clause_retriever
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +90,24 @@ async def _build_auditor(settings: Settings, client: httpx.AsyncClient) -> Claim
     return auditor
 
 
+async def build_retriever(
+    settings: Settings, engine: AsyncEngine, client: httpx.AsyncClient
+) -> ClauseRetrieverPort:
+    """Bật `hybrid` mà điều khoản thiếu vector thì vẫn khởi động (nhánh vector chỉ thiếu ứng viên),
+    nhưng cảnh báo: nếu không, tìm kiếm lai âm thầm thành tìm kiếm từ vựng."""
+    retriever = build_clause_retriever(settings, engine, client)
+    if settings.clause_retrieval is ClauseRetrieval.HYBRID:
+        model = settings.ollama_embed_model
+        missing = len(await PostgresClauseEmbeddingStore(engine, SystemClock()).pending(model))
+        if missing:
+            logger.warning(
+                "%d điều khoản chưa có vector của %s: chạy `python -m insurbank_ai.embed_clauses`",
+                missing,
+                model,
+            )
+    return retriever
+
+
 def _load_catalog(settings: Settings) -> PriceCatalog:
     """Thiếu file thì `FileNotFoundError`, service không khởi động: thẩm định cần danh sách mã đóng."""
     return parse_price_catalog(settings.price_reference_path.read_text(encoding="utf-8"))
@@ -115,7 +137,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.submit_ocr_job = SubmitOcrJob(repo, settings.ocr_max_image_bytes)
         assessments = PostgresClaimAssessmentRepository(engine, clock, ids)
         assess = AssessClaim(
-            PostgresLexicalClauseRetriever(engine),
+            await build_retriever(settings, engine, vision_http),
             await _build_auditor(settings, vision_http),
             catalog,
             audit_timeout=settings.claim_audit_timeout_seconds,
