@@ -2,9 +2,11 @@ package com.insurbank.payment.config;
 
 import com.insurbank.payment.application.port.in.CreateManualPaymentUseCase;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
+import com.insurbank.payment.application.port.in.ExecuteDisbursementUseCase;
 import com.insurbank.payment.application.port.in.GetPaymentQuery;
 import com.insurbank.payment.application.port.in.ReconcilePaymentsUseCase;
 import com.insurbank.payment.application.port.out.CoreBankPort;
+import com.insurbank.payment.application.port.out.DisbursementPersistencePort;
 import com.insurbank.payment.application.port.out.DistributedLockPort;
 import com.insurbank.payment.application.port.out.IdGenerator;
 import com.insurbank.payment.application.port.out.IdempotencyPort;
@@ -13,6 +15,7 @@ import com.insurbank.payment.application.port.out.OutboxPort;
 import com.insurbank.payment.application.port.out.PaymentPersistencePort;
 import com.insurbank.payment.application.service.CreateManualPaymentService;
 import com.insurbank.payment.application.service.ExecuteAutoDebitService;
+import com.insurbank.payment.application.service.ExecuteDisbursementService;
 import com.insurbank.payment.application.service.GetPaymentService;
 import com.insurbank.payment.application.service.ReconcilePaymentsService;
 import com.insurbank.payment.application.service.ReconciliationSettings;
@@ -62,6 +65,19 @@ public class PaymentConfig {
             PlatformTransactionManager txManager) {
         return new ExecuteAutoDebitService(
                 payments, outbox, inbox, coreBank, locks, ids, clock, writeTx(txManager), readTx(txManager));
+    }
+
+    /** Chi bồi thường: không có {@link DistributedLockPort}, xem Javadoc của {@link ExecuteDisbursementService}. */
+    @Bean
+    ExecuteDisbursementUseCase executeDisbursementUseCase(
+            DisbursementPersistencePort disbursements,
+            InboxPort inbox,
+            CoreBankPort coreBank,
+            IdGenerator ids,
+            Clock clock,
+            PlatformTransactionManager txManager) {
+        return new ExecuteDisbursementService(
+                disbursements, inbox, coreBank, ids, clock, writeTx(txManager), readTx(txManager));
     }
 
     @Bean

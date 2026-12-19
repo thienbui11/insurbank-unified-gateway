@@ -2,6 +2,7 @@ package com.insurbank.payment.support;
 
 import static org.awaitility.Awaitility.await;
 
+import com.insurbank.events.v1.ClaimApproved;
 import com.insurbank.events.v1.PaymentFailed;
 import com.insurbank.events.v1.PaymentSucceeded;
 import com.insurbank.events.v1.PremiumDue;
@@ -44,13 +45,16 @@ import org.testcontainers.kafka.KafkaContainer;
  * Nền cho IT có Kafka thật (Testcontainers) và Schema Registry giả trong bộ nhớ ({@code mock://}).
  *
  * <p>Schema được đăng ký sẵn giống cách CI làm ở production ({@code auto.register.schemas=false},
- * {@code use.latest.version=true}). Listener {@code PremiumDueConsumer} chạy thật; OutboxRelay bật nhưng scheduler
- * không tự chạy (chu kỳ 1 giờ), test gọi {@code relayPending()} trực tiếp để kết quả không phụ thuộc thời điểm.
+ * {@code use.latest.version=true}). Listener {@code PremiumDueConsumer} và {@code ClaimApprovedConsumer} chạy thật;
+ * OutboxRelay bật nhưng scheduler không tự chạy (chu kỳ 1 giờ), test gọi {@code relayPending()} trực tiếp để kết quả
+ * không phụ thuộc thời điểm.
  */
 public abstract class AbstractKafkaIT extends AbstractPaymentIT {
 
     protected static final String PREMIUM_DUE = "insurbank.policy.premium-due.v1";
     protected static final String PREMIUM_DUE_DLT = PREMIUM_DUE + ".DLT";
+    protected static final String CLAIM_APPROVED = "insurbank.claim.approved.v1";
+    protected static final String CLAIM_APPROVED_DLT = CLAIM_APPROVED + ".DLT";
     protected static final String PAYMENT_SUCCEEDED = "insurbank.payment.succeeded.v1";
     protected static final String PAYMENT_FAILED = "insurbank.payment.failed.v1";
     protected static final String CONSUMER_GROUP = "payment-service";
@@ -84,9 +88,17 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
 
     /** Gửi như Policy Service: Avro, key = policyId, header event_id (+ correlation_id). */
     protected void publishPremiumDue(PremiumDue event, String correlationId) {
-        ProducerRecord<String, Object> record =
-                new ProducerRecord<>(PREMIUM_DUE, event.getPolicyId().toString(), event);
-        record.headers().add("event_id", event.getEventId().toString().getBytes(StandardCharsets.UTF_8));
+        publishAvro(PREMIUM_DUE, event.getPolicyId().toString(), event, event.getEventId().toString(), correlationId);
+    }
+
+    /** Gửi như Policy Service (OutboxRelay): Avro, key = policyId, header event_id. */
+    protected void publishClaimApproved(ClaimApproved event) {
+        publishAvro(CLAIM_APPROVED, event.getPolicyId().toString(), event, event.getEventId().toString(), null);
+    }
+
+    private void publishAvro(String topic, String key, Object event, String eventId, String correlationId) {
+        ProducerRecord<String, Object> record = new ProducerRecord<>(topic, key, event);
+        record.headers().add("event_id", eventId.getBytes(StandardCharsets.UTF_8));
         if (correlationId != null) {
             record.headers().add("correlation_id", correlationId.getBytes(StandardCharsets.UTF_8));
         }
@@ -201,7 +213,9 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
 
     private static void createTopics() {
         try (Admin admin = admin()) {
-            admin.createTopics(Stream.of(PREMIUM_DUE, PREMIUM_DUE_DLT, PAYMENT_SUCCEEDED, PAYMENT_FAILED)
+            admin.createTopics(Stream.of(
+                                    PREMIUM_DUE, PREMIUM_DUE_DLT, CLAIM_APPROVED, CLAIM_APPROVED_DLT, PAYMENT_SUCCEEDED,
+                                    PAYMENT_FAILED)
                             .map(t -> new NewTopic(t, PARTITIONS, (short) 1))
                             .toList())
                     .all()
@@ -216,6 +230,8 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
         try {
             registry.register(PREMIUM_DUE + "-value", new AvroSchema(PremiumDue.getClassSchema()));
             registry.register(PREMIUM_DUE_DLT + "-value", new AvroSchema(PremiumDue.getClassSchema()));
+            registry.register(CLAIM_APPROVED + "-value", new AvroSchema(ClaimApproved.getClassSchema()));
+            registry.register(CLAIM_APPROVED_DLT + "-value", new AvroSchema(ClaimApproved.getClassSchema()));
             registry.register(PAYMENT_SUCCEEDED + "-value", new AvroSchema(PaymentSucceeded.getClassSchema()));
             registry.register(PAYMENT_FAILED + "-value", new AvroSchema(PaymentFailed.getClassSchema()));
         } catch (Exception e) {

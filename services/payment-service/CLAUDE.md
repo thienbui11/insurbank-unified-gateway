@@ -60,6 +60,26 @@
 - "Ngân hàng không có lệnh" chỉ thành `FAILED` (`BANK_NOT_RECEIVED`, retryable) khi đã quá `expiresAt + not-found-grace` (5 phút); trước đó giữ nguyên. Ngân hàng giả lập từ chối lệnh quá hạn (`INSTRUCTION_EXPIRED`).
 - Cấu hình `insurbank.reconciliation.*` (`min-age` 2m, `not-found-grace` 5m, `batch-size`, `max-per-run`). Profile `test` tắt job; IT gọi `reconcileStuckPayments()` trực tiếp.
 
+### Chi bồi thường (Tuần 9, PR 9b)
+
+Thiết kế: [`docs/plans/2026-12-18-claim-payout-week9-design.md`](../../docs/plans/2026-12-18-claim-payout-week9-design.md), mục 5.
+
+| Thành phần | File |
+| --- | --- |
+| Aggregate + máy trạng thái | `domain/model/Disbursement.java`, `DisbursementStatus.java`, `ClaimPayout.java` |
+| Use case | `application/service/ExecuteDisbursementService.java`, command `ExecuteDisbursementCommand.ofApprovedClaim(...)` |
+| Consumer | `adapter/in/messaging/ClaimApprovedConsumer.java` (topic `insurbank.claim.approved.v1`, DLT `.DLT`) |
+| Persistence | `adapter/out/persistence/JdbcDisbursementPersistenceAdapter.java` (JDBC, `ON CONFLICT DO NOTHING`, `WHERE version = ?`) |
+| Ngân hàng | `CoreBankPort.credit` / `inquireCredit`, `CreditInstruction.expiresAt` = `Disbursement.creditInstructionExpiresAt()` (`createdAt` + 2 phút) |
+| Test | `DisbursementTest`, `ExecuteDisbursementServiceTest`, `ClaimApprovedConsumerTest`, `ExecuteDisbursementIT` (10 luồng cùng sự kiện, 10 sự kiện cùng claim, tài khoản khóa, CHECK), `DisbursementBankTimeoutIT`, `ClaimApprovedConsumerIT` |
+
+- Luồng: đọc theo `claim:{claimId}` → TX1 (inbox + INSERT `disbursement` `PENDING → PROCESSING`) → `credit` ngoài transaction → TX2 (`SUCCEEDED` / `FAILED` / `UNKNOWN`).
+- **Không Redis lock**: chống chi trùng bằng inbox, unique `uq_disbursement_idempotency` và ngân hàng idempotent theo `external_ref`.
+- `insertIfAbsent` dùng `ON CONFLICT (idempotency_key) DO NOTHING` chứ không bắt lỗi trùng khóa: lỗi ràng buộc hủy cả TX1 (mất dòng inbox).
+- Lệnh chi đã có ở bất kỳ trạng thái nào (kể cả `PROCESSING`, `UNKNOWN`, `FAILED`) thì không gọi ngân hàng lại. `FAILED` không tự tạo lệnh mới (khác payment): chi lại là thủ tục có người duyệt.
+- Payment chi đúng `approvedAmount` Policy đã chốt. Command từ chối quyết định khác `APPROVE`/`PARTIAL` và Fraud Score ngoài `[0, 60)` → consumer ném `InvalidMessageException` → DLT.
+- Không phát sự kiện kết quả (chưa có `ClaimPaid`). Đối soát lệnh chi `UNKNOWN`/treo: PR 9c (index `ix_disbursement_reconcile` đã có ở V8).
+
 ## Máy trạng thái `payment.status`
 
 | Từ | Sang | Khi nào |
@@ -83,7 +103,7 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Ngân hàng giả lập (`mock_core_bank`, chỉ profile local/test)
 
-- `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request`). `inquire` đọc `debit_request`; lệnh quá `expiresAt` bị từ chối và không ghi bản ghi.
+- `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request` cho trích nợ, `credit_request` cho ghi có, V9). Ghi có: tài khoản `FROZEN`/`CLOSED` → `ACCOUNT_BLOCKED`, sổ cái chiều `C`, nhóm `CLAIM_PAYOUT`. `inquire` đọc `debit_request`; lệnh quá `expiresAt` bị từ chối và không ghi bản ghi.
 - `insurbank.mock-bank.lost-response-account-refs` (mặc định rỗng): với các tài khoản này ngân hàng giả lập commit lệnh trừ rồi ném `SimulatedLostResponseException`, để test end-to-end đi qua luồng `UNKNOWN` → đối soát. Chỉ tồn tại cùng ngân hàng giả lập (profile `local`/`test`).
 - Trừ số dư: `SELECT ... FOR UPDATE` trên `account` (dòng nóng), hoặc UPDATE có điều kiện `WHERE balance >= :amt`. `CHECK (balance >= 0)` là lưới an toàn cuối.
 - Mỗi lần trừ ghi `ledger_entry` (direction `D`, category `PREMIUM`). Bảng partition theo tháng: PK `(id, booked_at)`.
@@ -91,15 +111,15 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Migration
 
-- `db/migration`: V1-V4, V6, V7 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập.
-- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V8**. Bảng chi bồi thường (`disbursement`, consumer `ClaimApproved`) dự kiến Tuần 6.
+- `db/migration`: V1-V4, V6-V8 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập, V9 lệnh ghi có của ngân hàng giả lập.
+- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V10** (V9 đã dùng ở `db/migration-local`, Flyway gộp hai location nên version không được trùng).
 - Test Testcontainers cần profile `test` có `spring.flyway.locations: classpath:db/migration,classpath:db/migration-local` (tạo `application-test.yml` khi viết IT đầu tiên).
 
 ## Kafka
 
-- Consume: `insurbank.policy.premium-due.v1` (thu phí), `insurbank.claim.approved.v1` (chi bồi thường, Tuần 6).
+- Consume: `insurbank.policy.premium-due.v1` (thu phí), `insurbank.claim.approved.v1` (chi bồi thường). Cùng group `payment-service`, cùng bảng inbox.
 - Produce qua outbox: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, key `policyId`, header `event_id` (= `outbox_event.id`) + header lưu trong cột `headers` (`correlation_id`).
-- `auto.register.schemas: false` ở mặc định; chỉ profile local bật true. Subject `insurbank.policy.premium-due.v1.DLT-value` cũng phải được đăng ký (cùng schema `PremiumDue`).
+- `auto.register.schemas: false` ở mặc định; chỉ profile local bật true. Subject `insurbank.policy.premium-due.v1.DLT-value` và `insurbank.claim.approved.v1.DLT-value` cũng phải được đăng ký (cùng schema với topic gốc).
 - Lỗi consumer (`KafkaConsumerConfig`): lỗi tạm thời retry vô hạn, backoff 1 s → 60 s; `InvalidMessageException` / deserialize lỗi → `<topic>.DLT`. Ack từng record, `max-poll-records: 20`.
 - Relay: lỗi Kafka giữ `NEW` (`attempts` + `last_error`); payload không chuyển được sang Avro → `FAILED`. Metric `outbox.oldest.new.age` (giây), `outbox.relay.events{result}`.
 - Profile `test` tắt listener và relay (`insurbank.kafka.listeners.auto-startup`, `insurbank.outbox.relay.enabled`); `AbstractKafkaIT` bật lại. Relay trong IT không tự chạy, test gọi `relayPending()`.

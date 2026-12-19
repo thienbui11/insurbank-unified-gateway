@@ -6,7 +6,10 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Lệnh trích nợ và tra cứu lệnh trích nợ ở core banking.
+ * Lệnh trích nợ, lệnh ghi có (chi bồi thường) và tra cứu hai loại lệnh ở core banking.
+ *
+ * <p>Ghi có có method và kiểu lệnh riêng ({@link #credit(CreditInstruction)}), không dùng chung {@code debit} với
+ * cờ chiều: không lệnh nào bị gửi nhầm chiều vì truyền sai một tham số.
  *
  * <p>Hợp đồng với adapter:
  *
@@ -31,6 +34,20 @@ public interface CoreBankPort {
      * @throws RuntimeException không hỏi được (timeout, ngân hàng lỗi): caller coi như chưa biết và hỏi lại sau
      */
     DebitInquiry inquire(UUID externalRef);
+
+    /**
+     * Ghi có vào tài khoản khách (chi bồi thường). Cùng hợp đồng với {@link #debit}: idempotent theo
+     * {@code externalRef} (= {@code disbursement.id}), từ chối lệnh đến sau {@code expiresAt}, chỉ trả
+     * {@link BankCreditOutcome.Credited} / {@link BankCreditOutcome.Declined} khi chắc chắn.
+     */
+    BankCreditOutcome credit(CreditInstruction instruction);
+
+    /**
+     * Hỏi trạng thái lệnh ghi có theo {@code externalRef}. Chỉ đọc, không bao giờ ghi có.
+     *
+     * @throws RuntimeException không hỏi được: caller coi như chưa biết và hỏi lại sau
+     */
+    CreditInquiry inquireCredit(UUID externalRef);
 
     /**
      * @param expiresAt sau thời điểm này ngân hàng phải từ chối lệnh (xem {@code Payment#debitInstructionExpiresAt})
@@ -84,5 +101,56 @@ public interface CoreBankPort {
          * chắn khi đã quá {@code expiresAt} của lệnh.
          */
         record NotFound() implements DebitInquiry {}
+    }
+
+    /**
+     * Lệnh ghi có.
+     *
+     * @param expiresAt sau thời điểm này ngân hàng phải từ chối lệnh (xem
+     *     {@code Disbursement#creditInstructionExpiresAt})
+     */
+    record CreditInstruction(UUID externalRef, String accountRef, Money amount, Instant expiresAt) {
+
+        public CreditInstruction {
+            Objects.requireNonNull(externalRef, "externalRef");
+            Objects.requireNonNull(accountRef, "accountRef");
+            Objects.requireNonNull(amount, "amount");
+            Objects.requireNonNull(expiresAt, "expiresAt");
+        }
+
+        /** Không in token tài khoản ra log (G7). */
+        @Override
+        public String toString() {
+            return "CreditInstruction[externalRef=" + externalRef + ", amount=" + amount + ", expiresAt=" + expiresAt
+                    + "]";
+        }
+    }
+
+    sealed interface BankCreditOutcome {
+
+        /** Ngân hàng đã ghi có. */
+        record Credited(String bankReference) implements BankCreditOutcome {}
+
+        /**
+         * Ngân hàng từ chối, chắc chắn chưa ghi có. Không có cờ {@code retryable}: lệnh chi không bao giờ tự gửi lại,
+         * xử lý tiếp là thủ tục vận hành.
+         */
+        record Declined(String code, String message) implements BankCreditOutcome {}
+
+        /** Không biết đã ghi có hay chưa. */
+        record Unknown(String reason) implements BankCreditOutcome {}
+    }
+
+    /** Câu trả lời của ngân hàng khi tra cứu một lệnh ghi có. */
+    sealed interface CreditInquiry {
+
+        record Credited(String bankReference) implements CreditInquiry {}
+
+        record Declined(String code, String message) implements CreditInquiry {}
+
+        record InProgress() implements CreditInquiry {}
+
+        /** Ngân hàng chưa từng nhận lệnh. Chỉ chắc chắn là thất bại khi đã quá {@code expiresAt} của lệnh. */
+        record NotFound() implements CreditInquiry {}
     }
 }

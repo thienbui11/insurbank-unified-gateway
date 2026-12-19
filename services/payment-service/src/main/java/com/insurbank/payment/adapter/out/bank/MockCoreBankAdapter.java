@@ -7,6 +7,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -34,9 +35,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li><b>Từ chối lệnh quá hạn</b> ({@code expiresAt}) và cho tra cứu theo {@code external_ref}: hai điều kiện để
  *       job đối soát chốt được kết quả của payment treo (ADR-0012).
  *   <li>{@code CHECK (balance >= 0)} trong DB là lưới an toàn cuối nếu code kiểm tra số dư sai.
+ *   <li><b>Ghi có</b> (chi bồi thường, V9): cùng các tính chất trên với bảng idempotency riêng
+ *       {@code credit_request}; tài khoản {@code FROZEN}/{@code CLOSED} bị từ chối, sổ cái ghi chiều {@code C}, nhóm
+ *       {@code CLAIM_PAYOUT}.
  *   <li><b>Mô phỏng mất phản hồi</b> ({@code insurbank.mock-bank.lost-response-account-refs}, mặc định rỗng): với các
  *       tài khoản này, ngân hàng trừ tiền và commit xong rồi mới ném lỗi timeout, giống mạng đứt sau khi ngân hàng đã
- *       xử lý. Dùng cho test end-to-end của luồng UNKNOWN → đối soát (ADR-0007, ADR-0012).
+ *       xử lý. Áp dụng cho cả trích nợ lẫn ghi có. Dùng cho test end-to-end của luồng UNKNOWN → đối soát (ADR-0007,
+ *       ADR-0012).
  * </ul>
  *
  * <p>Production thay bằng adapter gọi API ngân hàng (timeout + circuit breaker, không retry lệnh trừ tiền). Profile
@@ -69,6 +74,26 @@ class MockCoreBankAdapter implements CoreBankPort {
             """;
     private static final String INSERT_REQUEST = """
             INSERT INTO mock_core_bank.debit_request
+                (external_ref, account_id, amount, result, bank_reference, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """;
+
+    private static final String FIND_CREDIT = """
+            SELECT result, bank_reference FROM mock_core_bank.credit_request WHERE external_ref = ?
+            """;
+    private static final String CREDIT_BALANCE = """
+            UPDATE mock_core_bank.account
+            SET balance = balance + ?, version = version + 1, updated_at = ?
+            WHERE id = ?
+            RETURNING balance
+            """;
+    private static final String INSERT_CREDIT_LEDGER = """
+            INSERT INTO mock_core_bank.ledger_entry
+                (account_id, direction, amount, balance_after, category, merchant_name, external_ref, booked_at)
+            VALUES (?, 'C', ?, ?, 'CLAIM_PAYOUT', 'InsurBank', ?, ?)
+            """;
+    private static final String INSERT_CREDIT = """
+            INSERT INTO mock_core_bank.credit_request
                 (external_ref, account_id, amount, result, bank_reference, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """;
@@ -128,7 +153,92 @@ class MockCoreBankAdapter implements CoreBankPort {
         };
     }
 
-    private BankDebitOutcome debitInBankTransaction(DebitInstruction in) {
+    @Override
+    public BankCreditOutcome credit(CreditInstruction instruction) {
+        BankCreditOutcome outcome = bankTx.execute(status -> creditInBankTransaction(instruction));
+        if (lostResponseAccountRefs.contains(instruction.accountRef())) {
+            log.warn("Mock bank: mô phỏng mất phản hồi cho lệnh ghi có {} (kết quả thật: {})",
+                    instruction.externalRef(), outcome == null ? null : outcome.getClass().getSimpleName());
+            throw new SimulatedLostResponseException(instruction.externalRef());
+        }
+        return outcome;
+    }
+
+    /** Tra cứu theo {@code external_ref} trong {@code credit_request}; lệnh từ chối mà không ghi bản ghi → NotFound. */
+    @Override
+    public CreditInquiry inquireCredit(UUID externalRef) {
+        List<BankCreditOutcome> found = bankTx.execute(status -> jdbc.query(
+                FIND_CREDIT,
+                (rs, i) -> replayCredit(rs.getString("result"), rs.getString("bank_reference")),
+                externalRef));
+        if (found == null || found.isEmpty()) {
+            return new CreditInquiry.NotFound();
+        }
+        return switch (found.getFirst()) {
+            case BankCreditOutcome.Credited c -> new CreditInquiry.Credited(c.bankReference());
+            case BankCreditOutcome.Declined d -> new CreditInquiry.Declined(d.code(), d.message());
+            case BankCreditOutcome.Unknown u -> new CreditInquiry.InProgress();
+        };
+    }
+
+    private BankCreditOutcome creditInBankTransaction(CreditInstruction in) {
+        Optional<Account> locked = lockAccount(in.accountRef());
+        if (locked.isEmpty()) {
+            return new BankCreditOutcome.Declined("ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản nhận tiền");
+        }
+        Account account = locked.get();
+
+        // Đã khóa tài khoản rồi mới kiểm tra external_ref: lệnh trùng chạy song song cũng chỉ ghi có một lần
+        List<BankCreditOutcome> previous = jdbc.query(
+                FIND_CREDIT, (rs, i) -> replayCredit(rs.getString("result"), rs.getString("bank_reference")),
+                in.externalRef());
+        if (!previous.isEmpty()) {
+            log.info("Mock bank: lệnh ghi có {} đã xử lý, trả lại kết quả cũ", in.externalRef());
+            return previous.getFirst();
+        }
+
+        Instant now = clock.instant();
+        if (now.isAfter(in.expiresAt())) {
+            log.warn("Mock bank: lệnh ghi có {} đến sau hạn {}, từ chối", in.externalRef(), in.expiresAt());
+            return new BankCreditOutcome.Declined("INSTRUCTION_EXPIRED", "Lệnh ghi có đã hết hiệu lực");
+        }
+        if (!account.currency().equals(in.amount().currencyCode())) {
+            return new BankCreditOutcome.Declined("CURRENCY_MISMATCH", "Tài khoản khác loại tiền");
+        }
+        BigDecimal amount = in.amount().amount();
+        if (!"ACTIVE".equals(account.status())) {
+            recordCredit(in, account, "ACCOUNT_BLOCKED", null, now);
+            return new BankCreditOutcome.Declined("ACCOUNT_BLOCKED", "Tài khoản " + account.status());
+        }
+
+        BigDecimal newBalance =
+                jdbc.queryForObject(CREDIT_BALANCE, BigDecimal.class, amount, Timestamp.from(now), account.id());
+        String bankReference = "MCB-" + ids.newId();
+        jdbc.update(INSERT_CREDIT_LEDGER, account.id(), amount, newBalance, in.externalRef(), Timestamp.from(now));
+        recordCredit(in, account, "SUCCEEDED", bankReference, now);
+        return new BankCreditOutcome.Credited(bankReference);
+    }
+
+    private void recordCredit(CreditInstruction in, Account account, String result, String bankReference, Instant now) {
+        jdbc.update(
+                INSERT_CREDIT,
+                in.externalRef(),
+                account.id(),
+                in.amount().amount(),
+                result,
+                bankReference,
+                Timestamp.from(now));
+    }
+
+    private static BankCreditOutcome replayCredit(String result, String bankReference) {
+        return switch (result) {
+            case "SUCCEEDED" -> new BankCreditOutcome.Credited(bankReference);
+            case "ACCOUNT_BLOCKED" -> new BankCreditOutcome.Declined(result, "Tài khoản bị khóa");
+            default -> new BankCreditOutcome.Unknown("Lệnh ghi có đang xử lý: " + result);
+        };
+    }
+
+    private Optional<Account> lockAccount(String accountRef) {
         List<Account> accounts = jdbc.query(
                 LOCK_ACCOUNT,
                 (rs, i) -> new Account(
@@ -136,11 +246,16 @@ class MockCoreBankAdapter implements CoreBankPort {
                         rs.getString("currency"),
                         rs.getBigDecimal("balance"),
                         rs.getString("status")),
-                in.accountRef());
-        if (accounts.isEmpty()) {
+                accountRef);
+        return accounts.stream().findFirst();
+    }
+
+    private BankDebitOutcome debitInBankTransaction(DebitInstruction in) {
+        Optional<Account> locked = lockAccount(in.accountRef());
+        if (locked.isEmpty()) {
             return new BankDebitOutcome.Declined("ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản trích nợ", false);
         }
-        Account account = accounts.getFirst();
+        Account account = locked.get();
 
         // Đã khóa tài khoản rồi mới kiểm tra external_ref: lệnh trùng chạy song song cũng thấy kết quả của nhau
         List<BankDebitOutcome> previous = jdbc.query(
