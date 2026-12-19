@@ -17,9 +17,11 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Payment | [`V4__processed_event.sql`](../services/payment-service/src/main/resources/db/migration/V4__processed_event.sql) | Inbox nhận `PremiumDue` |
 | Payment | [`V6__housekeeping_indexes.sql`](../services/payment-service/src/main/resources/db/migration/V6__housekeeping_indexes.sql) | Index cho job dọn outbox `SENT` / inbox (`CREATE INDEX CONCURRENTLY`, chạy ngoài transaction) |
 | Payment | [`V7__payment_schedule_index.sql`](../services/payment-service/src/main/resources/db/migration/V7__payment_schedule_index.sql) | `ix_payment_schedule (premium_schedule_id, created_at DESC)`: MANUAL_API tìm payment mới nhất của kỳ (ADR-0013) |
+| Payment | [`V8__disbursement.sql`](../services/payment-service/src/main/resources/db/migration/V8__disbursement.sql) | `disbursement` (lệnh chi bồi thường từ `ClaimApproved`), unique `claim:{claimId}`, lịch sử trạng thái |
 | Payment (local/test) | [`V5__mock_core_bank.sql`](../services/payment-service/src/main/resources/db/migration-local/V5__mock_core_bank.sql) | Ngân hàng giả lập: tài khoản, `debit_request`, sổ cái partition theo tháng |
+| Payment (local/test) | [`V9__mock_core_bank_credit.sql`](../services/payment-service/src/main/resources/db/migration-local/V9__mock_core_bank_credit.sql) | Ngân hàng giả lập nhận lệnh ghi có: `credit_request` idempotent theo `external_ref` |
 
-`V5` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`.
+`V5` và `V9` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`.
 
 ## Mô hình dữ liệu
 
@@ -36,6 +38,10 @@ erDiagram
     ACCOUNT ||--o{ DEBIT_REQUEST : "account_id"
     ACCOUNT ||--o{ LEDGER_ENTRY : "account_id"
     PAYMENT ||..|| DEBIT_REQUEST : "id = external_ref (logic)"
+    DISBURSEMENT ||--o{ DISBURSEMENT_STATUS_HISTORY : "disbursement_id"
+    CLAIM ||..o| DISBURSEMENT : "claim_id (logic, khác DB)"
+    ACCOUNT ||--o{ CREDIT_REQUEST : "account_id"
+    DISBURSEMENT ||..|| CREDIT_REQUEST : "id = external_ref (logic)"
 ```
 
 Đường nét đứt là tham chiếu logic bằng UUID, **không có foreign key** vì nằm ở database khác (Database-per-Service).
@@ -56,6 +62,8 @@ erDiagram
 | `ck_claim_limit_used`: `used_amount <= limit_amount` | Trừ hạn mức bồi thường quá mức khi code sai (lưới cuối sau khóa dòng `policy`) |
 | `uq_claim_claim_id`, `uq_claim_request_key (client_id, idempotency_key)` | Một hồ sơ bồi thường được quyết định (và chi) hai lần |
 | `ck_claim_amounts`, `ck_claim_full_approve`, `ck_claim_fraud_score` | Duyệt quá số AI đề xuất; ghi `APPROVE` khi đã bị cắt; duyệt chi hồ sơ SIU (Fraud Score >= 60) |
+| `uq_disbursement_idempotency` + `ck_disbursement_key` (`idempotency_key = 'claim:' \|\| claim_id`) | Một claim được chi hai lần, kể cả khi `ClaimApproved` bị giao lặp hoặc phát lại với `eventId` khác |
+| `ck_disbursement_succeeded_ref`, `ck_disbursement_failed_code`, `ck_disbursement_terminal` | Lệnh chi "thành công" không có mã giao dịch ngân hàng; lệnh `UNKNOWN` bị coi là đã chốt |
 | `debit_request` tách khỏi `ledger_entry` | UNIQUE trên bảng partition phải chứa cột partition, nên idempotency phía ngân hàng đặt ở bảng nhỏ riêng |
 
 ## Chọn cơ chế khóa

@@ -60,7 +60,7 @@ make e2e                                        # đóng gói jar Payment + Poli
 ## Quy ước dữ liệu (ADR-0008, G1-G7)
 
 - **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
-- Payment: `V5` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`). Migration production tiếp theo của Payment là **`V8`** (V6, V7 là index tạo bằng `CONCURRENTLY`); không dùng lại V5 vì Flyway gộp hai location nên version không được trùng.
+- Payment: `V5` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`). `V9` cũng ở `db/migration-local` (ngân hàng giả lập nhận lệnh ghi có). Migration production tiếp theo của Payment là **`V10`** (V6, V7 là index tạo bằng `CONCURRENTLY`, V8 là bảng `disbursement`); không dùng lại V5, V9 vì Flyway gộp hai location nên version không được trùng.
 - Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
 - Tiền: `NUMERIC(19,2)` + `currency CHAR(3)`; Java `BigDecimal` (so sánh bằng `compareTo`, không `equals`); Avro `decimal(19,2)`. Không bao giờ `double/float`.
 - Thời điểm `TIMESTAMPTZ` / `Instant` (UTC), ngày nghiệp vụ `DATE` / `LocalDate`. Lấy giờ qua `java.time.Clock` được inject, không gọi `Instant.now()` trực tiếp trong domain/application.
