@@ -23,4 +23,9 @@ public enum PolicyStatus {
     public boolean collectsPremium() {
         return this == ACTIVE || this == GRACE;
     }
+
+    /** Còn hiệu lực bảo hiểm, được bồi thường: thời gian ân hạn vẫn được bảo vệ (ADR-0014). */
+    public boolean inForce() {
+        return this == ACTIVE || this == GRACE;
+    }
 }

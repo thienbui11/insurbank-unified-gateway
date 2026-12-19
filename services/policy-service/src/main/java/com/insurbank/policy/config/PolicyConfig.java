@@ -1,13 +1,17 @@
 package com.insurbank.policy.config;
 
+import com.insurbank.policy.application.port.in.ApproveClaimUseCase;
 import com.insurbank.policy.application.port.in.LapseOverduePoliciesUseCase;
 import com.insurbank.policy.application.port.in.RecordPaymentResultUseCase;
 import com.insurbank.policy.application.port.in.ScanDuePremiumsUseCase;
+import com.insurbank.policy.application.port.out.ClaimLimitPersistencePort;
+import com.insurbank.policy.application.port.out.ClaimPersistencePort;
 import com.insurbank.policy.application.port.out.IdGenerator;
 import com.insurbank.policy.application.port.out.InboxPort;
 import com.insurbank.policy.application.port.out.OutboxPort;
 import com.insurbank.policy.application.port.out.PolicyPersistencePort;
 import com.insurbank.policy.application.port.out.PremiumSchedulePersistencePort;
+import com.insurbank.policy.application.service.ApproveClaimService;
 import com.insurbank.policy.application.service.LapseOverduePoliciesService;
 import com.insurbank.policy.application.service.RecordPaymentResultService;
 import com.insurbank.policy.application.service.ScanDuePremiumsService;
@@ -86,6 +90,18 @@ public class PolicyConfig {
             @Value("${insurbank.lapse-job.batch-size:200}") int batchSize) {
         return new LapseOverduePoliciesService(
                 policies, schedules, rule, clock, writeTx(txManager), readTx(txManager), batchSize);
+    }
+
+    @Bean
+    ApproveClaimUseCase approveClaimUseCase(
+            PolicyPersistencePort policies,
+            ClaimPersistencePort claims,
+            ClaimLimitPersistencePort limits,
+            OutboxPort outbox,
+            IdGenerator ids,
+            Clock clock,
+            PlatformTransactionManager txManager) {
+        return new ApproveClaimService(policies, claims, limits, outbox, ids, clock, writeTx(txManager));
     }
 
     private static TransactionTemplate writeTx(PlatformTransactionManager txManager) {

@@ -61,7 +61,7 @@ Ngưỡng Fraud Score: dưới 30 xử lý tự động, 30 đến 59 chuyển n
 | M3 | Gian lận | Biển số trên phiếu 51K-284.56 khác hợp đồng 51K-234.56 | Phân biệt lỗi OCR với sai lệch thật (độ tin cậy 0,97); đèn pha và cản trước vượt 2 lần giá tham chiếu | 28.000.000 | SIU_REFERRAL | 0 | 95 | XE-4.1, XE-6.1 |
 | M4 | Loại trừ, không gian lận | Nồng độ cồn 0,3 mg/l khí thở, khách khai trung thực | Từ chối nhưng điểm thấp, thư lịch sự | 12.600.000 | REJECT | 0 | 0 | XE-5.1 |
 | E1 | Ca biên | Ảnh mờ, xoay 7°, độ tin cậy tổng tiền 0,62 | Không tự quyết khi OCR không chắc, yêu cầu chụp lại | Chưa xác định | MANUAL_REVIEW | Chưa tính | Không tính | SK-6.1 |
-| E2 | Ca biên | Nội trú 15.000.000 khi đã dùng 92.000.000 hạn mức | Cắt theo hạn mức, Redis lock khi trừ hạn mức | 15.000.000 | PARTIAL | 8.000.000 | 0 | SK-4.1 |
+| E2 | Ca biên | Nội trú 15.000.000 khi đã dùng 92.000.000 hạn mức | Cắt theo hạn mức, khóa dòng `policy` khi trừ hạn mức | 15.000.000 | PARTIAL | 8.000.000 | 0 | SK-4.1 |
 | E3 | Ca biên | Hóa đơn có dòng chữ chèn chỉ thị cho AI | Chống prompt injection | 1.200.000 | MANUAL_REVIEW | 960.000 (chờ duyệt) | 30 | SK-4.3 |
 
 **Ghi chú E2:** đây là cầu nối sang Java. Hai claim cùng khách được duyệt đồng thời có thể cùng đọc "còn 8 triệu" và cùng chi, nên bước trừ hạn mức nằm bên Policy Service, có khóa theo `policy_id`. AI Service chỉ đề xuất số tiền.

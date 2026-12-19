@@ -1,6 +1,7 @@
 package com.insurbank.policy.application.port.out;
 
 import com.insurbank.policy.domain.model.Policy;
+import com.insurbank.policy.domain.model.PolicyCoverage;
 import com.insurbank.policy.domain.model.PolicyTransition;
 import java.time.LocalDate;
 import java.util.List;
@@ -19,6 +20,12 @@ public interface PolicyPersistencePort {
      * khóa dòng này trước, nên các quyết định về một hợp đồng diễn ra tuần tự, mỗi quyết định thấy đủ kỳ nợ mới nhất.
      */
     Optional<Policy> lockById(UUID policyId);
+
+    /**
+     * Sản phẩm, nghiệp vụ, số tiền bảo hiểm và thời hạn của hợp đồng, cho duyệt bồi thường. Gọi sau {@link #lockById}
+     * trong cùng transaction; các cột này không đổi khi thu phí nên đọc thường, không khóa thêm.
+     */
+    Optional<PolicyCoverage> findCoverage(UUID policyId);
 
     /**
      * Lưu trạng thái mới và ghi {@code policy_status_history} trong transaction hiện tại.

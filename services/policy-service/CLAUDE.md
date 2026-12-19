@@ -29,18 +29,35 @@
 4. **`PolicyLapseJob`** (00:15 giờ Việt Nam) → `LapseOverduePoliciesService`: hợp đồng `GRACE` có kỳ nợ cũ nhất đã qua `due_date + grace_period_days` → `LAPSED`. Một transaction cho mỗi hợp đồng, khóa dòng `policy` như consumer.
 5. **Kafka lỗi** (`KafkaConsumerConfig`, ADR-0011): retry vô hạn có backoff; `InvalidMessageException`, `InconsistentPaymentResultException`, lỗi deserialize → `<topic>.DLT`.
 
+## Duyệt bồi thường (Tuần 9, PR 9a)
+
+Thiết kế: [`docs/plans/2026-12-18-claim-payout-week9-design.md`](../../docs/plans/2026-12-18-claim-payout-week9-design.md).
+
+- `POST /v1/claims/{claimId}/approval` (`ClaimController`) → `ApproveClaimService`, một transaction:
+  1. tìm claim theo (`client_id`, `Idempotency-Key`) ngoài transaction (đường nhanh cho gửi lại);
+  2. kiểm quyền theo Fraud Score (`ApprovalChannel`): `claims:approve:auto` < 30, `claims:approve` < 60;
+  3. **khóa dòng `policy`**, tìm lại theo `claimId` và khóa idempotency;
+  4. hợp đồng `ACTIVE`/`GRACE`, ngày sự kiện trong thời hạn, quyền lợi đúng nghiệp vụ, có cấu hình hạn mức;
+  5. `claim_limit` của năm hợp đồng chứa ngày sự kiện (mở lười), `approved = min(đề xuất, còn lại)`;
+  6. INSERT `claim`, outbox `ClaimApproved` nếu `APPROVED`.
+- Hết hạn mức: claim `REJECTED` (`LIMIT_EXHAUSTED`), trả 201, không có sự kiện. Từ chối vì quyền, hợp đồng, quyền lợi (`ClaimRefusal`): không ghi gì.
+- Năm hợp đồng tính theo mốc kỷ niệm `effective_date` (`PolicyCoverage.policyYearOf`, xử lý 29/02).
+- Tài khoản nhận tiền = `policy.debit_account_ref`; `approvedBy` = `system:auto` hoặc `sub` của JWT.
+- `decidedAt` cắt về micro giây trước khi lưu để lần gửi lại trả đúng giá trị lần đầu.
+
 Ngày nghiệp vụ (ân hạn, cron) theo `insurbank.premium-collection.business-zone` = Asia/Ho_Chi_Minh, không theo UTC.
 
 ## Thứ tự khóa (đừng đổi nếu chưa nghĩ kỹ)
 
 - Consumer và job mất hiệu lực: khóa `policy` (chờ) → đọc/ghi `premium_schedule` (optimistic lock).
+- Duyệt claim: khóa `policy` (chờ) → đọc/ghi `claim_limit` (version) → INSERT `claim`, `outbox_event`.
 - `DuePremiumJob`: khóa `premium_schedule` rồi `policy`, nhưng **cả hai đều SKIP LOCKED**, không bao giờ chờ, nên không deadlock dù ngược thứ tự.
 - Job và consumer cùng đổi một kỳ: bên commit sau bị optimistic lock từ chối, consumer giao lại và đọc trạng thái mới.
 
 ## Còn lại
 
-- Duyệt bồi thường (Tuần 6): trừ hạn mức còn lại có khóa theo `policyId` (ca E2 trong `docs/claim-mock-data.md`), ghi outbox `ClaimApproved` cùng transaction. `approvedAmount` = min(đề xuất AI, hạn mức còn lại).
-- Phát hành hợp đồng, sinh lịch kỳ phí, API tra cứu (`contracts/openapi/policy.yaml`), job dọn outbox/inbox (giống `HousekeepingJob` của Payment).
+- Phát hành hợp đồng, sinh lịch kỳ phí, API tra cứu (`contracts/openapi/policy.yaml`, gồm `remaining-limit` cho tuần 10), job dọn outbox/inbox (giống `HousekeepingJob` của Payment).
+- Hoàn hạn mức khi chi tiền thất bại hẳn (ngoài phạm vi tuần 9).
 - Câu hỏi mở Q3 (hoàn tiền) và Q4 (kỳ đầu của `PENDING_ISSUE`) trong `docs/architecture.md`.
 
 ## Không làm
@@ -51,11 +68,11 @@ Ngày nghiệp vụ (ân hạn, cron) theo `insurbank.premium-collection.busines
 
 ## Migration
 
-V1-V4 trong `db/migration` là bất biến. Migration tiếp theo: **V5**. Policy không có `db/migration-local`.
+V1-V5 trong `db/migration` là bất biến. Migration tiếp theo: **V6**. Policy không có `db/migration-local`. Bảng `product_benefit_limit` là dữ liệu tham chiếu, nạp bằng `mock-data/seed/policy_seed.sql` (IT tự chèn qua `AbstractPolicyIT.insertHealthBenefitLimits`).
 
 ## Kafka
 
-- Produce qua outbox: `insurbank.policy.premium-due.v1` (đã làm), `insurbank.claim.approved.v1` (Tuần 6), key `policyId`.
+- Produce qua outbox: `insurbank.policy.premium-due.v1`, `insurbank.claim.approved.v1` (aggregate `Claim`), key `policyId`.
 - Consume: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, group `policy-service`. DLT: `<topic>.DLT`. Header `kafka_dlt-original-consumer-group` phân biệt khi AI Service cũng consume `payment.succeeded`.
 
 ## Test
@@ -64,5 +81,6 @@ V1-V4 trong `db/migration` là bất biến. Migration tiếp theo: **V5**. Poli
 - IT (`mvn verify`):
   - `DuePremiumScanIT`: 8 pod × 40 kỳ → mỗi kỳ đúng 1 `PremiumDue`; bỏ qua ngay khi hợp đồng đang bị khóa.
   - `PaymentResultIT`: GRACE → ACTIVE; 10 lần giao lặp đồng thời được xử lý 1 lần; inbox rollback khi lệch dữ liệu; job mất hiệu lực.
-  - `PolicyKafkaIT`: outbox → Kafka, consumer, DLT.
+  - `PolicyKafkaIT`: outbox → Kafka (`PremiumDue`, `ClaimApproved`), consumer, DLT.
+  - `ClaimApprovalApiIT`: E2 50 luồng × 2 claim → tổng chi đúng 8 triệu; idempotency; quyền theo scope và Fraud Score; CHECK hạn mức.
 - End-to-end với Payment thật: `tests/e2e` (`make e2e`), xem README ở đó.

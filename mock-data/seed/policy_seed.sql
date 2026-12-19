@@ -1,5 +1,5 @@
 -- =====================================================================
--- Seed policy_db (LOCAL/DEMO). Chạy SAU khi Policy Service đã migrate Flyway V1-V4.
+-- Seed policy_db (LOCAL/DEMO). Chạy SAU khi Policy Service đã migrate Flyway V1-V5.
 -- Dữ liệu hư cấu. Ngày demo cố định: 2026-11-15.
 -- Idempotent: chạy lại không lỗi (ON CONFLICT DO NOTHING).
 -- =====================================================================
@@ -30,7 +30,7 @@ VALUES
      1000000000, 34800000, 'VND', 'ANNUAL', 30, '2026-09-20', '2027-09-20'),
     ('0193f000-0000-7000-8000-000000000106', 'SK-2026-000402', 'HEALTH_GOLD', 'CUS-00402', 'ACCTKN-00402-01', 'ACTIVE',
      200000000, 6000000,  'VND', 'ANNUAL',  30, '2026-05-01', '2027-05-01'),
-    -- E2: đã dùng 92/100 triệu hạn mức nội trú (Policy cung cấp qua /remaining-limit)
+    -- E2: đã dùng 92/100 triệu hạn mức nội trú năm 2026 (xem policy.claim_limit bên dưới)
     ('0193f000-0000-7000-8000-000000000107', 'SK-2026-000415', 'HEALTH_GOLD', 'CUS-00415', 'ACCTKN-00415-01', 'ACTIVE',
      200000000, 6000000,  'VND', 'ANNUAL',  30, '2026-01-05', '2027-01-05'),
     ('0193f000-0000-7000-8000-000000000108', 'SK-2026-000488', 'HEALTH_GOLD', 'CUS-00488', 'ACCTKN-00488-01', 'ACTIVE',
@@ -64,6 +64,21 @@ VALUES
     ('0193f000-0000-7000-8000-000000000405', '0193f000-0000-7000-8000-000000000105', 1,  '2026-09-20', 34800000, 'VND', 'PAID',
      1, NULL, '0193f000-0000-7000-8000-000000000303', '2026-09-20 09:15:12+07')
 ON CONFLICT (id) DO NOTHING;
+
+-- Hạn mức năm theo quyền lợi (V5). Khớp bảng quyền lợi bên AI Service (benefits.py): SK-4.1 nội trú 100 triệu/năm,
+-- SK-4.3 ngoại trú chỉ có trần theo lần (AI áp), xe theo số tiền bảo hiểm của hợp đồng.
+INSERT INTO policy.product_benefit_limit (product_code, benefit, limit_basis, annual_limit, currency) VALUES
+    ('HEALTH_GOLD', 'INPATIENT',  'FIXED',       100000000, 'VND'),
+    ('HEALTH_GOLD', 'OUTPATIENT', 'NONE',        NULL,      'VND'),
+    ('MOTOR_BASIC', 'MOTOR',      'SUM_INSURED', NULL,      'VND')
+ON CONFLICT (product_code, benefit) DO NOTHING;
+
+-- E2: năm hợp đồng 05/01/2026 - 05/01/2027 đã dùng 92.000.000 nội trú; claim 15 triệu chỉ được 8 triệu (PARTIAL)
+INSERT INTO policy.claim_limit
+    (policy_id, benefit, period_start, period_end, limit_amount, used_amount, currency)
+VALUES
+    ('0193f000-0000-7000-8000-000000000107', 'INPATIENT', '2026-01-05', '2027-01-05', 100000000, 92000000, 'VND')
+ON CONFLICT (policy_id, benefit, period_start) DO NOTHING;
 
 INSERT INTO policy.policy_status_history (policy_id, from_status, to_status, reason, changed_by, changed_at)
 SELECT v.policy_id::uuid, v.from_status, v.to_status, v.reason, v.changed_by, v.changed_at::timestamptz

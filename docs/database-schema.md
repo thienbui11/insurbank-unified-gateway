@@ -10,6 +10,7 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Policy | [`V2__premium_schedule.sql`](../services/policy-service/src/main/resources/db/migration/V2__premium_schedule.sql) | Lịch kỳ phí, partial index cho job quét |
 | Policy | [`V3__outbox.sql`](../services/policy-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát `PremiumDue` |
 | Policy | [`V4__processed_event.sql`](../services/policy-service/src/main/resources/db/migration/V4__processed_event.sql) | Inbox nhận `PaymentSucceeded/Failed` |
+| Policy | [`V5__claim.sql`](../services/policy-service/src/main/resources/db/migration/V5__claim.sql) | Hạn mức bồi thường (`product_benefit_limit`, `claim_limit`) và claim đã quyết định (`claim`) |
 | Payment | [`V1__payment.sql`](../services/payment-service/src/main/resources/db/migration/V1__payment.sql) | `payment`, partial unique index chống trừ trùng, lịch sử trạng thái |
 | Payment | [`V2__idempotency_key.sql`](../services/payment-service/src/main/resources/db/migration/V2__idempotency_key.sql) | Idempotency-Key với lease |
 | Payment | [`V3__outbox.sql`](../services/payment-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát kết quả thanh toán |
@@ -27,6 +28,9 @@ erDiagram
     PRODUCT ||--o{ POLICY : "product_code"
     POLICY ||--o{ PREMIUM_SCHEDULE : "policy_id"
     POLICY ||--o{ POLICY_STATUS_HISTORY : "policy_id"
+    PRODUCT ||--o{ PRODUCT_BENEFIT_LIMIT : "product_code"
+    POLICY ||--o{ CLAIM_LIMIT : "policy_id"
+    POLICY ||--o{ CLAIM : "policy_id"
     PAYMENT ||--o{ PAYMENT_STATUS_HISTORY : "payment_id"
     PREMIUM_SCHEDULE ||..o{ PAYMENT : "premium_schedule_id (logic, khác DB)"
     ACCOUNT ||--o{ DEBIT_REQUEST : "account_id"
@@ -49,6 +53,9 @@ erDiagram
 | `idempotency_key` PK `(client_id, idem_key)` + `request_hash` | Client retry trừ tiền lần hai; dùng lại key cho request khác |
 | `processed_event` PK `(consumer_group, event_id)` | Kafka giao lặp làm xử lý hai lần |
 | `ledger_entry` partition theo tháng | Truy vấn 3 tháng quét toàn bảng; PK phải chứa `booked_at` |
+| `ck_claim_limit_used`: `used_amount <= limit_amount` | Trừ hạn mức bồi thường quá mức khi code sai (lưới cuối sau khóa dòng `policy`) |
+| `uq_claim_claim_id`, `uq_claim_request_key (client_id, idempotency_key)` | Một hồ sơ bồi thường được quyết định (và chi) hai lần |
+| `ck_claim_amounts`, `ck_claim_full_approve`, `ck_claim_fraud_score` | Duyệt quá số AI đề xuất; ghi `APPROVE` khi đã bị cắt; duyệt chi hồ sơ SIU (Fraud Score >= 60) |
 | `debit_request` tách khỏi `ledger_entry` | UNIQUE trên bảng partition phải chứa cột partition, nên idempotency phía ngân hàng đặt ở bảng nhỏ riêng |
 
 ## Chọn cơ chế khóa
@@ -56,6 +63,7 @@ erDiagram
 | Kỹ thuật | Dùng ở đâu | Vì sao |
 | --- | --- | --- |
 | Optimistic (`@Version`) | Trạng thái `payment`, `premium_schedule`, `policy` | Ít xung đột, không giữ khóa |
+| Pessimistic (`SELECT ... FOR NO KEY UPDATE`) | Dòng `policy` khi duyệt claim (ca E2), khi nhận kết quả thu phí, khi xét mất hiệu lực | Mọi quyết định về một hợp đồng đi tuần tự; claim thứ hai đọc hạn mức đã trừ của claim thứ nhất, không phải retry |
 | Pessimistic (`SELECT ... FOR UPDATE`) | Số dư `mock_core_bank.account` | Dòng "nóng": nhiều khoản trích cùng một tài khoản; optimistic sẽ thất bại và retry hàng loạt |
 | `FOR UPDATE SKIP LOCKED` | `DuePremiumJob`, `OutboxRelay` | Chia việc cho nhiều pod như một hàng đợi |
 | Conditional UPDATE | `... SET balance = balance - :amt WHERE id = :id AND balance >= :amt` | Một câu lệnh, không race, khi chỉ cần kiểm tra số dư |

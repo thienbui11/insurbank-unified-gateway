@@ -3,6 +3,7 @@ package com.insurbank.policy.infrastructure.outbox;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insurbank.events.v1.ClaimApproved;
 import com.insurbank.events.v1.PremiumDue;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -30,7 +31,9 @@ import org.apache.avro.generic.GenericRecord;
 final class OutboxAvroConverter {
 
     /** {@code outbox_event.event_type} → schema Avro của hợp đồng. */
-    private static final Map<String, Schema> SCHEMAS = Map.of("PremiumDue", PremiumDue.getClassSchema());
+    private static final Map<String, Schema> SCHEMAS = Map.of(
+            "PremiumDue", PremiumDue.getClassSchema(),
+            "ClaimApproved", ClaimApproved.getClassSchema());
 
     private static final Conversions.DecimalConversion DECIMAL = new Conversions.DecimalConversion();
 
@@ -81,6 +84,7 @@ final class OutboxAvroConverter {
         LogicalType logical = schema.getLogicalType();
         return switch (schema.getType()) {
             case UNION -> union(field, schema, node);
+            case ARRAY -> array(field, schema, node);
             case NULL -> {
                 require(node.isNull(), field, "null");
                 yield null;
@@ -113,6 +117,16 @@ final class OutboxAvroConverter {
             default -> throw new OutboxPayloadException(
                     "Field " + field + ": kiểu Avro " + schema.getType() + " chưa được hỗ trợ");
         };
+    }
+
+    /** Mảng JSON → {@link GenericData.Array}, từng phần tử đổi kiểu theo schema phần tử (VD {@code citedClauses}). */
+    private static Object array(String field, Schema schema, JsonNode node) {
+        require(node.isArray(), field, "mảng");
+        GenericData.Array<Object> array = new GenericData.Array<>(node.size(), schema);
+        for (JsonNode item : node) {
+            array.add(value(field + "[]", schema.getElementType(), item));
+        }
+        return array;
     }
 
     /** Chỉ hỗ trợ union dạng {@code ["null", X]}: đủ cho field tùy chọn của hợp đồng. */

@@ -15,7 +15,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 /**
- * Nền cho integration test: PostgreSQL 16 thật (Flyway chạy V1-V4), khởi động một lần cho mọi class (singleton
+ * Nền cho integration test: PostgreSQL 16 thật (Flyway chạy mọi migration), khởi động một lần cho mọi class (singleton
  * container) để Spring tái dùng context giữa các test. Mỗi test tự tạo hợp đồng với id ngẫu nhiên nên không cần dọn.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
@@ -88,6 +88,38 @@ public abstract class AbstractPolicyIT {
                 attempts,
                 nextAttemptAt == null ? null : Timestamp.from(nextAttemptAt));
         return id;
+    }
+
+    /**
+     * Hạn mức của sản phẩm {@code HEALTH_IT} (giống HEALTH_GOLD): nội trú 100 triệu/năm, ngoại trú không hạn mức năm.
+     * Hợp đồng của {@link #insertPolicy} có năm hợp đồng 2026-01-01 .. 2027-01-01.
+     */
+    protected void insertHealthBenefitLimits() {
+        jdbc.update("""
+                INSERT INTO policy.product_benefit_limit (product_code, benefit, limit_basis, annual_limit, currency)
+                VALUES ('HEALTH_IT', 'INPATIENT', 'FIXED', 100000000, 'VND'),
+                       ('HEALTH_IT', 'OUTPATIENT', 'NONE', NULL, 'VND')
+                ON CONFLICT DO NOTHING
+                """);
+    }
+
+    /** Hạn mức nội trú năm 2026 đã dùng {@code used} (VD 92 triệu cho ca E2). */
+    protected void insertInpatientUsage(UUID policyId, String used) {
+        jdbc.update(
+                """
+                INSERT INTO policy.claim_limit
+                    (policy_id, benefit, period_start, period_end, limit_amount, used_amount, currency)
+                VALUES (?, 'INPATIENT', DATE '2026-01-01', DATE '2027-01-01', 100000000, ?, 'VND')
+                """,
+                policyId,
+                new BigDecimal(used));
+    }
+
+    protected BigDecimal inpatientUsed(UUID policyId) {
+        return jdbc.queryForObject(
+                "SELECT used_amount FROM policy.claim_limit WHERE policy_id = ? AND benefit = 'INPATIENT'",
+                BigDecimal.class,
+                policyId);
     }
 
     protected String scheduleStatus(UUID scheduleId) {
