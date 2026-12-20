@@ -12,6 +12,7 @@ import com.insurbank.policy.application.port.out.OutboxPort;
 import com.insurbank.policy.application.port.out.PolicyPersistencePort;
 import com.insurbank.policy.application.port.out.PremiumSchedulePersistencePort;
 import com.insurbank.policy.application.service.ApproveClaimService;
+import com.insurbank.policy.application.service.ClaimDecisionCore;
 import com.insurbank.policy.application.service.LapseOverduePoliciesService;
 import com.insurbank.policy.application.service.RecordPaymentResultService;
 import com.insurbank.policy.application.service.ScanDuePremiumsService;
@@ -92,16 +93,22 @@ public class PolicyConfig {
                 policies, schedules, rule, clock, writeTx(txManager), readTx(txManager), batchSize);
     }
 
+    /** Lõi quyết định tiền của claim, dùng chung cho API duyệt 9a, job hồ sơ nộp qua web và người duyệt. */
     @Bean
-    ApproveClaimUseCase approveClaimUseCase(
+    ClaimDecisionCore claimDecisionCore(
             PolicyPersistencePort policies,
             ClaimPersistencePort claims,
             ClaimLimitPersistencePort limits,
             OutboxPort outbox,
             IdGenerator ids,
-            Clock clock,
-            PlatformTransactionManager txManager) {
-        return new ApproveClaimService(policies, claims, limits, outbox, ids, clock, writeTx(txManager));
+            Clock clock) {
+        return new ClaimDecisionCore(policies, claims, limits, outbox, ids, clock);
+    }
+
+    @Bean
+    ApproveClaimUseCase approveClaimUseCase(
+            ClaimPersistencePort claims, ClaimDecisionCore core, PlatformTransactionManager txManager) {
+        return new ApproveClaimService(claims, core, writeTx(txManager));
     }
 
     private static TransactionTemplate writeTx(PlatformTransactionManager txManager) {

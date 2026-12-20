@@ -31,6 +31,14 @@ class SecurityConfig {
                         // Duyệt chi: chỉ người duyệt hoặc tài khoản dịch vụ được cấp scope; controller chọn kênh
                         .requestMatchers(HttpMethod.POST, "/v1/claims/*/approval")
                         .hasAnyAuthority("SCOPE_claims:approve", "SCOPE_claims:approve:auto")
+                        // Hồ sơ nộp qua web (Tuần 10): người nhập nộp, người duyệt quyết định
+                        .requestMatchers(HttpMethod.POST, "/v1/claims")
+                        .hasAuthority("SCOPE_claims:submit")
+                        .requestMatchers(HttpMethod.POST, "/v1/claims/*/review")
+                        .hasAuthority("SCOPE_claims:approve")
+                        // Công cụ nội bộ: nhân viên có một trong hai quyền xem được mọi hồ sơ (chưa giới hạn người nộp)
+                        .requestMatchers(HttpMethod.GET, "/v1/claims/*", "/v1/claims/*/ocr")
+                        .hasAnyAuthority("SCOPE_claims:submit", "SCOPE_claims:approve")
                         .anyRequest()
                         .authenticated())
                 .oauth2ResourceServer(o -> o.jwt(withDefaults()))

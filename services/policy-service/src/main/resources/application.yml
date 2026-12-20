@@ -60,6 +60,21 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: ${JWT_ISSUER_URI:http://localhost:9000/realms/insurbank}
+      client:                             # token của chính Policy khi gọi AI và Payment (Tuần 10)
+        registration:
+          policy-service:
+            provider: insurbank
+            client-id: ${POLICY_SERVICE_CLIENT_ID:policy-service}
+            client-secret: ${POLICY_SERVICE_CLIENT_SECRET:}   # từ .env / secret, không commit
+            authorization-grant-type: client_credentials
+            scope: accounts:behavior:read      # Payment kiểm scope; AI chỉ cần token hợp lệ (chủ sở hữu = client)
+        provider:
+          insurbank:
+            token-uri: ${SERVICE_TOKEN_URI:http://localhost:9000/realms/insurbank/protocol/openid-connect/token}
+  servlet:
+    multipart:
+      max-file-size: 5MB                  # ảnh hóa đơn (POST /v1/claims)
+      max-request-size: 6MB
   mvc:
     problemdetails:
       enabled: true                       # RFC 9457
@@ -91,6 +106,26 @@ insurbank:
     initial-delay-ms: 10000
     batch-size: 200
     max-batches-per-run: 50
+  claim-submission:                       # ClaimSubmissionJob: OCR → thẩm định → quyết định (thiết kế Tuần 10, 5.3)
+    enabled: true
+    poll-interval-ms: 1000
+    initial-delay-ms: 5000
+    max-per-run: 20
+    lease: 3m                             # > CLAIM_AUDIT_TIMEOUT_SECONDS (90 s) của AI + biên
+    backoff: 10s,30s,2m,10m               # AI/Payment không trả lời; lần thứ 5 trở đi dùng khoảng cuối
+    max-attempts: 8                       # quá thì FAILED (AI_UNAVAILABLE)
+    behavior-max-attempts: 3              # hỏi Payment trong một lượt, chờ 1 s rồi 2 s
+  ai:
+    base-url: ${AI_SERVICE_URL:http://localhost:8083}
+    connect-timeout: 2s
+    read-timeout: 10s                     # OCR: nộp ảnh, hỏi trạng thái job
+    assess-timeout: 120s                  # POST /v1/claims/assess: AI tự cắt bước LLM ở 90 s
+  payment:
+    base-url: ${PAYMENT_SERVICE_URL:http://localhost:8082}
+    connect-timeout: 2s
+    read-timeout: 5s
+  service-client:
+    token-timeout: 5s
   lapse-job:                              # PolicyLapseJob: GRACE quá ân hạn → LAPSED
     enabled: true
     cron: "0 15 0 * * *"                  # 00:15 mỗi ngày theo business-zone

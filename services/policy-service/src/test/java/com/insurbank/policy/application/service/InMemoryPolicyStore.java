@@ -2,6 +2,7 @@ package com.insurbank.policy.application.service;
 
 import com.insurbank.policy.application.port.out.ClaimLimitPersistencePort;
 import com.insurbank.policy.application.port.out.ClaimPersistencePort;
+import com.insurbank.policy.application.port.out.ClaimSubmissionPersistencePort;
 import com.insurbank.policy.application.port.out.InboxPort;
 import com.insurbank.policy.application.port.out.OutboxPort;
 import com.insurbank.policy.application.port.out.PolicyPersistencePort;
@@ -11,7 +12,10 @@ import com.insurbank.policy.domain.event.PremiumDue;
 import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.BenefitLimitRule;
 import com.insurbank.policy.domain.model.Claim;
+import com.insurbank.policy.domain.model.ClaimIntake;
 import com.insurbank.policy.domain.model.ClaimLimit;
+import com.insurbank.policy.domain.model.ClaimSubmission;
+import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
 import com.insurbank.policy.domain.model.GracePeriodRule;
 import com.insurbank.policy.domain.model.Policy;
 import com.insurbank.policy.domain.model.PolicyCoverage;
@@ -27,6 +31,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -43,6 +48,7 @@ final class InMemoryPolicyStore
                 PremiumSchedulePersistencePort,
                 ClaimPersistencePort,
                 ClaimLimitPersistencePort,
+                ClaimSubmissionPersistencePort,
                 OutboxPort,
                 InboxPort,
                 TransactionOperations {
@@ -59,6 +65,14 @@ final class InMemoryPolicyStore
     final Map<String, ClaimLimit> claimLimits = new LinkedHashMap<>();
     final List<Claim> claims = new ArrayList<>();
     final List<ClaimApproved> claimEvents = new ArrayList<>();
+    /** {@code policyId} → {@code product.rules_version} (không có = sản phẩm chưa có bộ điều khoản). */
+    final Map<UUID, String> rulesVersions = new LinkedHashMap<>();
+    /** Hồ sơ nộp qua web theo id, kèm token giữ của job (nếu có). */
+    final Map<UUID, ClaimSubmission> submissions = new LinkedHashMap<>();
+    final Map<UUID, UUID> leases = new LinkedHashMap<>();
+    final Map<UUID, Instant> leaseUntil = new LinkedHashMap<>();
+    /** Lịch sử hồ sơ: {@code claimId from→to by reason}. */
+    final List<String> submissionHistory = new ArrayList<>();
     /** Đặt để giả lập INSERT claim lỗi (VD trùng unique do request đồng thời). */
     RuntimeException claimInsertFailure;
     /** Thao tác ghi → số transaction chứa nó. */
@@ -129,6 +143,17 @@ final class InMemoryPolicyStore
     @Override
     public Optional<PolicyCoverage> findCoverage(UUID policyId) {
         return Optional.ofNullable(coverages.get(policyId));
+    }
+
+    @Override
+    public Optional<ClaimIntake> findClaimIntake(UUID policyId) {
+        Policy policy = policies.get(policyId);
+        PolicyCoverage coverage = coverages.get(policyId);
+        if (policy == null || coverage == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new ClaimIntake(coverage, policy.status(), policy.debitAccountRef(),
+                rulesVersions.get(policyId)));
     }
 
     @Override
@@ -270,6 +295,99 @@ final class InMemoryPolicyStore
         return saved;
     }
 
+    @Override
+    public Optional<ClaimLimit> findLimit(UUID policyId, Benefit benefit, LocalDate periodStart) {
+        return Optional.ofNullable(claimLimits.get(policyId + "/" + benefit + "/" + periodStart));
+    }
+
+    // ------------------------------------------------------------------ ClaimSubmissionPersistencePort
+
+    @Override
+    public Optional<ClaimSubmission> findSubmissionByRequestKey(String clientId, String idempotencyKey) {
+        return submissions.values().stream()
+                .filter(s -> s.requestKey().clientId().equals(clientId)
+                        && s.requestKey().idempotencyKey().equals(idempotencyKey))
+                .findFirst();
+    }
+
+    @Override
+    public Optional<ClaimSubmission> findSubmission(String claimId) {
+        return submissions.values().stream().filter(s -> s.claimId().equals(claimId)).findFirst();
+    }
+
+    @Override
+    public Optional<ClaimSubmission> findSubmissionByReviewKey(String clientId, String idempotencyKey) {
+        return submissions.values().stream()
+                .filter(s -> s.reviewKey() != null && s.reviewKey().clientId().equals(clientId)
+                        && s.reviewKey().idempotencyKey().equals(idempotencyKey))
+                .findFirst();
+    }
+
+    @Override
+    public Optional<ClaimSubmission> lockSubmission(String claimId) {
+        if (currentTx == 0) {
+            throw new IllegalStateException("Khóa hồ sơ ngoài transaction");
+        }
+        return findSubmission(claimId);
+    }
+
+    @Override
+    public Optional<ClaimSubmission> insertIfAbsent(ClaimSubmission submission) {
+        if (findSubmissionByRequestKey(submission.requestKey().clientId(), submission.requestKey().idempotencyKey())
+                .isPresent()) {
+            return Optional.empty();
+        }
+        ClaimSubmission saved = submission.withVersion(0L);
+        submissions.put(saved.id(), saved);
+        recordWrite("submission insert " + saved.claimId());
+        submissionHistory.add(saved.claimId() + " null→" + saved.status() + " by " + saved.submittedBy());
+        return Optional.of(saved);
+    }
+
+    @Override
+    public Optional<Leased> leaseNextDue(Instant now, UUID leaseToken, Instant until) {
+        Optional<ClaimSubmission> due = submissions.values().stream()
+                .filter(s -> s.status().isDue() && !s.nextAttemptAt().isAfter(now))
+                .filter(s -> !leaseUntil.containsKey(s.id()) || !leaseUntil.get(s.id()).isAfter(now))
+                .min(Comparator.comparing(ClaimSubmission::nextAttemptAt));
+        due.ifPresent(s -> {
+            leases.put(s.id(), leaseToken);
+            leaseUntil.put(s.id(), until);
+        });
+        return due.map(s -> new Leased(s, leaseToken));
+    }
+
+    @Override
+    public Optional<ClaimSubmission> saveLeased(
+            ClaimSubmission updated, ClaimSubmissionStatus from, UUID leaseToken, Change change) {
+        if (!Objects.equals(leases.get(updated.id()), leaseToken)) {
+            return Optional.empty();
+        }
+        leases.remove(updated.id());
+        leaseUntil.remove(updated.id());
+        return Optional.of(store(updated, from, change));
+    }
+
+    @Override
+    public ClaimSubmission save(ClaimSubmission updated, ClaimSubmissionStatus from, Change change) {
+        ClaimSubmission stored = submissions.get(updated.id());
+        if (stored == null || !Objects.equals(stored.version(), updated.version())) {
+            throw new IllegalStateException("optimistic lock: claim_submission " + updated.claimId());
+        }
+        return store(updated, from, change);
+    }
+
+    private ClaimSubmission store(ClaimSubmission updated, ClaimSubmissionStatus from, Change change) {
+        ClaimSubmission saved = updated.withVersion(updated.version() + 1);
+        submissions.put(saved.id(), saved);
+        recordWrite("submission " + saved.claimId() + " " + saved.status());
+        if (from != saved.status()) {
+            submissionHistory.add(saved.claimId() + " " + from + "→" + saved.status() + " by " + change.changedBy()
+                    + (change.reason() == null ? "" : " " + change.reason()));
+        }
+        return saved;
+    }
+
     static String limitKey(ClaimLimit limit) {
         return limit.policyId() + "/" + limit.benefit() + "/" + limit.period().start();
     }
@@ -306,12 +424,15 @@ final class InMemoryPolicyStore
             Set<UUID> inbox,
             Map<String, ClaimLimit> claimLimits,
             List<Claim> claims,
-            List<ClaimApproved> claimEvents) {
+            List<ClaimApproved> claimEvents,
+            Map<UUID, ClaimSubmission> submissions,
+            List<String> submissionHistory) {
 
         Snapshot(InMemoryPolicyStore s) {
             this(new LinkedHashMap<>(s.policies), new LinkedHashMap<>(s.schedules), new ArrayList<>(s.outbox),
                     new ArrayList<>(s.history), new HashSet<>(s.inbox), new LinkedHashMap<>(s.claimLimits),
-                    new ArrayList<>(s.claims), new ArrayList<>(s.claimEvents));
+                    new ArrayList<>(s.claims), new ArrayList<>(s.claimEvents), new LinkedHashMap<>(s.submissions),
+                    new ArrayList<>(s.submissionHistory));
         }
 
         void restore(InMemoryPolicyStore s) {
@@ -331,6 +452,10 @@ final class InMemoryPolicyStore
             s.claims.addAll(claims);
             s.claimEvents.clear();
             s.claimEvents.addAll(claimEvents);
+            s.submissions.clear();
+            s.submissions.putAll(submissions);
+            s.submissionHistory.clear();
+            s.submissionHistory.addAll(submissionHistory);
         }
     }
 }

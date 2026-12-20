@@ -1,10 +1,12 @@
 package com.insurbank.policy.adapter.out.persistence;
 
 import com.insurbank.policy.application.port.out.PolicyPersistencePort;
+import com.insurbank.policy.domain.model.ClaimIntake;
 import com.insurbank.policy.domain.model.LineOfBusiness;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.Policy;
 import com.insurbank.policy.domain.model.PolicyCoverage;
+import com.insurbank.policy.domain.model.PolicyStatus;
 import com.insurbank.policy.domain.model.PolicyStatusChange;
 import com.insurbank.policy.domain.model.PolicyTransition;
 import java.sql.Timestamp;
@@ -36,6 +38,13 @@ class PolicyPersistenceAdapter implements PolicyPersistencePort {
             WHERE p.id = ?
             """;
 
+    private static final String SELECT_CLAIM_INTAKE = """
+            SELECT p.id, p.product_code, pr.line_of_business, p.sum_insured, p.currency, p.effective_date,
+                   p.expiry_date, p.status, p.debit_account_ref, pr.rules_version
+            FROM policy.policy p JOIN policy.product pr ON pr.code = p.product_code
+            WHERE p.id = ?
+            """;
+
     private final PolicyJpaRepository repository;
     private final JdbcTemplate jdbc;
 
@@ -58,6 +67,24 @@ class PolicyPersistenceAdapter implements PolicyPersistencePort {
                                 Money.of(rs.getBigDecimal("sum_insured"), rs.getString("currency")),
                                 rs.getObject("effective_date", LocalDate.class),
                                 rs.getObject("expiry_date", LocalDate.class)),
+                        policyId)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public Optional<ClaimIntake> findClaimIntake(UUID policyId) {
+        return jdbc.query(SELECT_CLAIM_INTAKE, (rs, row) -> new ClaimIntake(
+                                new PolicyCoverage(
+                                        rs.getObject("id", UUID.class),
+                                        rs.getString("product_code"),
+                                        LineOfBusiness.valueOf(rs.getString("line_of_business")),
+                                        Money.of(rs.getBigDecimal("sum_insured"), rs.getString("currency")),
+                                        rs.getObject("effective_date", LocalDate.class),
+                                        rs.getObject("expiry_date", LocalDate.class)),
+                                PolicyStatus.valueOf(rs.getString("status")),
+                                rs.getString("debit_account_ref"),
+                                rs.getString("rules_version")),
                         policyId)
                 .stream()
                 .findFirst();

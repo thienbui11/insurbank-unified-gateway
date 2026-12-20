@@ -1,5 +1,6 @@
 package com.insurbank.policy.application.port.out;
 
+import com.insurbank.policy.domain.model.ClaimIntake;
 import com.insurbank.policy.domain.model.Policy;
 import com.insurbank.policy.domain.model.PolicyCoverage;
 import com.insurbank.policy.domain.model.PolicyTransition;
@@ -26,6 +27,12 @@ public interface PolicyPersistencePort {
      * trong cùng transaction; các cột này không đổi khi thu phí nên đọc thường, không khóa thêm.
      */
     Optional<PolicyCoverage> findCoverage(UUID policyId);
+
+    /**
+     * Thời hạn, sản phẩm, trạng thái, token tài khoản và {@code product.rules_version} để nhận và thẩm định hồ sơ nộp
+     * qua web. Đọc thường, không khóa: chỉ dùng kiểm sớm và dựng yêu cầu thẩm định; quyết định tiền vẫn khóa lại.
+     */
+    Optional<ClaimIntake> findClaimIntake(UUID policyId);
 
     /**
      * Lưu trạng thái mới và ghi {@code policy_status_history} trong transaction hiện tại.

@@ -1,0 +1,54 @@
+package com.insurbank.policy.application.service;
+
+import com.insurbank.policy.application.port.in.GetClaimOcrQuery;
+import com.insurbank.policy.application.port.in.GetClaimSubmissionQuery;
+import com.insurbank.policy.application.port.out.ClaimPersistencePort;
+import com.insurbank.policy.application.port.out.ClaimSubmissionPersistencePort;
+import com.insurbank.policy.application.port.out.ExternalServiceUnavailableException;
+import com.insurbank.policy.application.port.out.InvoiceOcrPort;
+import com.insurbank.policy.domain.model.ClaimSubmission;
+import java.time.Duration;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Tra cứu hồ sơ cho trang web: hồ sơ + dòng quyết định tiền, và kết quả OCR đọc thẳng từ AI (Policy không lưu JSON
+ * OCR). Đọc thường, không transaction: hai bảng được ghi cùng một transaction nên dòng {@code claim} luôn có khi hồ sơ
+ * đã {@code APPROVED}/{@code REJECTED} có trừ hạn mức.
+ */
+public class ClaimSubmissionQueryService implements GetClaimSubmissionQuery, GetClaimOcrQuery {
+
+    private static final Duration DEFAULT_RETRY_AFTER = Duration.ofSeconds(5);
+
+    private final ClaimSubmissionPersistencePort submissions;
+    private final ClaimPersistencePort claims;
+    private final InvoiceOcrPort ocr;
+
+    public ClaimSubmissionQueryService(
+            ClaimSubmissionPersistencePort submissions, ClaimPersistencePort claims, InvoiceOcrPort ocr) {
+        this.submissions = Objects.requireNonNull(submissions);
+        this.claims = Objects.requireNonNull(claims);
+        this.ocr = Objects.requireNonNull(ocr);
+    }
+
+    @Override
+    public Optional<View> findByClaimId(String claimId) {
+        return submissions.findSubmission(claimId)
+                .map(s -> new View(s, claims.findByClaimId(s.claimId()).orElse(null)));
+    }
+
+    @Override
+    public Result ocr(String claimId) {
+        Optional<ClaimSubmission> submission = submissions.findSubmission(claimId);
+        if (submission.isEmpty()) {
+            return new Result.ClaimNotFound();
+        }
+        try {
+            return ocr.document(submission.get().ocrJobId())
+                    .<Result>map(doc -> doc.purged() ? new Result.Purged() : new Result.Found(doc.json()))
+                    .orElseGet(Result.Purged::new);
+        } catch (ExternalServiceUnavailableException e) {
+            return new Result.Unavailable(e.retryAfter() != null ? e.retryAfter() : DEFAULT_RETRY_AFTER);
+        }
+    }
+}
