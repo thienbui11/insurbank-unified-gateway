@@ -3,9 +3,12 @@ package com.insurbank.payment.config;
 import com.insurbank.payment.application.port.in.CreateManualPaymentUseCase;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
 import com.insurbank.payment.application.port.in.ExecuteDisbursementUseCase;
+import com.insurbank.payment.application.port.in.GetBehaviorFeaturesQuery;
+import com.insurbank.payment.application.port.in.GetDisbursementQuery;
 import com.insurbank.payment.application.port.in.GetPaymentQuery;
 import com.insurbank.payment.application.port.in.ReconcileDisbursementsUseCase;
 import com.insurbank.payment.application.port.in.ReconcilePaymentsUseCase;
+import com.insurbank.payment.application.port.out.AccountActivityPort;
 import com.insurbank.payment.application.port.out.CoreBankPort;
 import com.insurbank.payment.application.port.out.DisbursementPersistencePort;
 import com.insurbank.payment.application.port.out.DistributedLockPort;
@@ -17,6 +20,8 @@ import com.insurbank.payment.application.port.out.PaymentPersistencePort;
 import com.insurbank.payment.application.service.CreateManualPaymentService;
 import com.insurbank.payment.application.service.ExecuteAutoDebitService;
 import com.insurbank.payment.application.service.ExecuteDisbursementService;
+import com.insurbank.payment.application.service.GetBehaviorFeaturesService;
+import com.insurbank.payment.application.service.GetDisbursementService;
 import com.insurbank.payment.application.service.GetPaymentService;
 import com.insurbank.payment.application.service.ReconcileDisbursementsService;
 import com.insurbank.payment.application.service.ReconcilePaymentsService;
@@ -135,6 +140,18 @@ public class PaymentConfig {
     @Bean
     GetPaymentQuery getPaymentQuery(PaymentPersistencePort payments, PlatformTransactionManager txManager) {
         return new GetPaymentService(payments, readTx(txManager));
+    }
+
+    @Bean
+    GetDisbursementQuery getDisbursementQuery(
+            DisbursementPersistencePort disbursements, PlatformTransactionManager txManager) {
+        return new GetDisbursementService(disbursements, readTx(txManager));
+    }
+
+    /** Như {@link CoreBankPort}: profile mặc định chưa có adapter ngân hàng thật nên bean này không tạo được. */
+    @Bean
+    GetBehaviorFeaturesQuery getBehaviorFeaturesQuery(AccountActivityPort accountActivity) {
+        return new GetBehaviorFeaturesService(accountActivity);
     }
 
     private static TransactionTemplate writeTx(PlatformTransactionManager txManager) {

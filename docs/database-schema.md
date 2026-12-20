@@ -11,6 +11,7 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Policy | [`V3__outbox.sql`](../services/policy-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát `PremiumDue` |
 | Policy | [`V4__processed_event.sql`](../services/policy-service/src/main/resources/db/migration/V4__processed_event.sql) | Inbox nhận `PaymentSucceeded/Failed` |
 | Policy | [`V5__claim.sql`](../services/policy-service/src/main/resources/db/migration/V5__claim.sql) | Hạn mức bồi thường (`product_benefit_limit`, `claim_limit`) và claim đã quyết định (`claim`) |
+| Policy | [`V6__claim_submission.sql`](../services/policy-service/src/main/resources/db/migration/V6__claim_submission.sql) | `product.rules_version`; hồ sơ nộp qua web `claim_submission` (OCR → thẩm định → quyết định, hạn giữ của job) và `claim_submission_history` |
 | Payment | [`V1__payment.sql`](../services/payment-service/src/main/resources/db/migration/V1__payment.sql) | `payment`, partial unique index chống trừ trùng, lịch sử trạng thái |
 | Payment | [`V2__idempotency_key.sql`](../services/payment-service/src/main/resources/db/migration/V2__idempotency_key.sql) | Idempotency-Key với lease |
 | Payment | [`V3__outbox.sql`](../services/payment-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát kết quả thanh toán |
@@ -20,8 +21,9 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Payment | [`V8__disbursement.sql`](../services/payment-service/src/main/resources/db/migration/V8__disbursement.sql) | `disbursement` (lệnh chi bồi thường từ `ClaimApproved`), unique `claim:{claimId}`, lịch sử trạng thái |
 | Payment (local/test) | [`V5__mock_core_bank.sql`](../services/payment-service/src/main/resources/db/migration-local/V5__mock_core_bank.sql) | Ngân hàng giả lập: tài khoản, `debit_request`, sổ cái partition theo tháng |
 | Payment (local/test) | [`V9__mock_core_bank_credit.sql`](../services/payment-service/src/main/resources/db/migration-local/V9__mock_core_bank_credit.sql) | Ngân hàng giả lập nhận lệnh ghi có: `credit_request` idempotent theo `external_ref` |
+| Payment (local/test) | [`V10__mock_core_bank_account_opened.sql`](../services/payment-service/src/main/resources/db/migration-local/V10__mock_core_bank_account_opened.sql) | `account.opened_on` (tuổi tài khoản cho đặc trưng hành vi) |
 
-`V5` và `V9` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`.
+`V5`, `V9`, `V10` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`. Migration production tiếp theo: Policy `V7`, Payment `V11`.
 
 ## Mô hình dữ liệu
 
@@ -33,6 +35,9 @@ erDiagram
     PRODUCT ||--o{ PRODUCT_BENEFIT_LIMIT : "product_code"
     POLICY ||--o{ CLAIM_LIMIT : "policy_id"
     POLICY ||--o{ CLAIM : "policy_id"
+    POLICY ||--o{ CLAIM_SUBMISSION : "policy_id"
+    CLAIM_SUBMISSION ||--o{ CLAIM_SUBMISSION_HISTORY : "submission_id"
+    CLAIM_SUBMISSION ||..o| CLAIM : "claim_id (logic, cùng DB)"
     PAYMENT ||--o{ PAYMENT_STATUS_HISTORY : "payment_id"
     PREMIUM_SCHEDULE ||..o{ PAYMENT : "premium_schedule_id (logic, khác DB)"
     ACCOUNT ||--o{ DEBIT_REQUEST : "account_id"
@@ -62,6 +67,8 @@ erDiagram
 | `ck_claim_limit_used`: `used_amount <= limit_amount` | Trừ hạn mức bồi thường quá mức khi code sai (lưới cuối sau khóa dòng `policy`) |
 | `uq_claim_claim_id`, `uq_claim_request_key (client_id, idempotency_key)` | Một hồ sơ bồi thường được quyết định (và chi) hai lần |
 | `ck_claim_amounts`, `ck_claim_full_approve`, `ck_claim_fraud_score` | Duyệt quá số AI đề xuất; ghi `APPROVE` khi đã bị cắt; duyệt chi hồ sơ SIU (Fraud Score >= 60) |
+| `uq_claim_submission_request_key`, `uq_claim_submission_review_key` | Nộp một hồ sơ hai lần khi client gửi lại; một lần bấm "Duyệt" được ghi cho hai hồ sơ |
+| `ck_claim_submission_due`, `ck_claim_submission_lease`, `ck_claim_submission_assessed`, `ck_claim_submission_decided` | Hồ sơ chờ xử lý mà không có hạn (job không bao giờ nhặt); hạn giữ nửa vời; duyệt khi chưa có báo cáo thẩm định |
 | `uq_disbursement_idempotency` + `ck_disbursement_key` (`idempotency_key = 'claim:' \|\| claim_id`) | Một claim được chi hai lần, kể cả khi `ClaimApproved` bị giao lặp hoặc phát lại với `eventId` khác |
 | `ck_disbursement_succeeded_ref`, `ck_disbursement_failed_code`, `ck_disbursement_terminal` | Lệnh chi "thành công" không có mã giao dịch ngân hàng; lệnh `UNKNOWN` bị coi là đã chốt |
 | `debit_request` tách khỏi `ledger_entry` | UNIQUE trên bảng partition phải chứa cột partition, nên idempotency phía ngân hàng đặt ở bảng nhỏ riêng |
@@ -74,6 +81,7 @@ erDiagram
 | Pessimistic (`SELECT ... FOR NO KEY UPDATE`) | Dòng `policy` khi duyệt claim (ca E2), khi nhận kết quả thu phí, khi xét mất hiệu lực | Mọi quyết định về một hợp đồng đi tuần tự; claim thứ hai đọc hạn mức đã trừ của claim thứ nhất, không phải retry |
 | Pessimistic (`SELECT ... FOR UPDATE`) | Số dư `mock_core_bank.account` | Dòng "nóng": nhiều khoản trích cùng một tài khoản; optimistic sẽ thất bại và retry hàng loạt |
 | `FOR UPDATE SKIP LOCKED` | `DuePremiumJob`, `OutboxRelay` | Chia việc cho nhiều pod như một hàng đợi |
+| `SKIP LOCKED` + hạn giữ (`lease_token`, `lease_until`) | `ClaimSubmissionJob` | Gọi AI tới 2 phút nên không giữ transaction/khóa dòng: nhận hồ sơ bằng một câu UPDATE tự commit, ghi kết quả bằng `WHERE lease_token = ?`; pod chết thì hạn giữ hết và pod khác nhận lại |
 | Conditional UPDATE | `... SET balance = balance - :amt WHERE id = :id AND balance >= :amt` | Một câu lệnh, không race, khi chỉ cần kiểm tra số dư |
 | Redis lock (Redisson) | Bao quanh use case auto-debit theo `policyId` | Giảm tranh chấp giữa pod; không phải cơ chế đảm bảo đúng đắn |
 

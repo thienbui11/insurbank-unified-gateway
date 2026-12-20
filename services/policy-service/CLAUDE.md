@@ -47,16 +47,36 @@ Thiết kế: [`docs/plans/2026-12-18-claim-payout-week9-design.md`](../../docs/
 
 Ngày nghiệp vụ (ân hạn, cron) theo `insurbank.premium-collection.business-zone` = Asia/Ho_Chi_Minh, không theo UTC.
 
+## Hồ sơ nộp qua web (Tuần 10, PR 10a)
+
+Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../docs/plans/2026-12-21-claim-submission-week10-design.md), mục 5.
+
+- Lõi quyết định tiền của 9a tách thành `ClaimDecisionCore` (chạy trong transaction của bên gọi). Ba đường dùng chung: API 9a (`ApproveClaimService`), job (kênh `AUTO`), người duyệt (kênh `MANUAL`). Dòng `claim` sinh từ hồ sơ có `client_id = policy:claim-submission`, `idempotency_key = submission:<id>` (`SubmissionClaimKeys`).
+- `POST /v1/claims` (`ClaimSubmissionController` → `SubmitClaimService`): replay theo khóa → kiểm hợp đồng (`ClaimIntake`) → gửi ảnh sang AI **ngoài transaction** → `INSERT ... ON CONFLICT DO NOTHING`. AI sập: 503 + `Retry-After`, chưa ghi gì.
+- `ClaimSubmissionJob` → `ProcessClaimSubmissionsService`, mọi pod:
+  1. nhận hồ sơ bằng một câu UPDATE tự commit (`SKIP LOCKED` + `lease_token`/`lease_until`);
+  2. ngoài transaction: hỏi job OCR (chỉ khi `OCR_PENDING`), lấy đặc trưng hành vi từ Payment (tối đa 3 lần, chờ 1 s, 2 s), `POST /v1/claims/assess`;
+  3. TX ghi: `saveLeased` (`WHERE lease_token = ?`, mất hạn giữ thì bỏ kết quả) rồi định tuyến `Assessment.route`: tự duyệt bằng `ClaimDecisionCore` **cùng transaction**, `REJECT` của AI → `REJECTED`, còn lại `AWAITING_REVIEW`.
+- Khóa idempotency của `assess` = `claim:<claimId>:assess:<16 hex SHA-256 đầu vào>`: cùng đầu vào thì AI trả bản đã lưu; đầu vào đổi (Payment lúc có lúc không, hạn mức đã dùng tăng) thì thẩm định lại, không kẹt 422 `idempotency-key-reused`.
+- Tự duyệt khi đồng thời: AI `APPROVE`/`PARTIAL`, Fraud Score < 30, số đề xuất dương, có điều khoản trích dẫn, `behavior_status = PROVIDED`. Thiếu dữ liệu ngân hàng không bao giờ được coi là "sạch".
+- Người duyệt (`ReviewClaimService`): khóa `claim_submission` FOR UPDATE rồi mới gọi lõi; số tiền chỉ hạ, trần `coveredAmount`; SIU (≥ 60) không duyệt được; `AWAITING_REVIEW` mới duyệt được (409 nếu khác).
+- Lỗi tạm thời (mạng, 5xx, 429, token, mạch mở) → `ExternalServiceUnavailableException` → backoff 10 s, 30 s, 2 phút, 10 phút; quá 8 lần `FAILED` (`AI_UNAVAILABLE`). AI 409 (OCR chưa xong) hẹn lại không tính lần; AI 400/422 → `FAILED` với mã của AI.
+- Client HTTP (`adapter.out.ai.AiServiceClient`, `adapter.out.payment.PaymentBehaviorClient`, nối ở `ClaimSubmissionConfig`): token client-credentials của chính Policy (registration `policy-service`, principal cố định, cache), `BufferingClientHttpRequestFactory` vì AI đòi `Content-Length` cho multipart, timeout riêng (OCR 10 s, assess 120 s, Payment 5 s), circuit breaker Resilience4j. Không dùng `MultipartBodyBuilder` (cần Reactive Streams).
+- Policy không lưu ảnh và JSON OCR; `GET /v1/claims/{id}/ocr` đọc thẳng từ AI (410 `OCR_RESULT_PURGED`). `assessment` (JSONB) là nguyên văn báo cáo AI để kiểm toán.
+- `claimId` = `CLM-<năm>-<12 hex cuối của UUIDv7>`. Job đặt `correlation_id` = claimId vào MDC và header `X-Correlation-Id` khi gọi AI/Payment.
+
 ## Thứ tự khóa (đừng đổi nếu chưa nghĩ kỹ)
 
 - Consumer và job mất hiệu lực: khóa `policy` (chờ) → đọc/ghi `premium_schedule` (optimistic lock).
 - Duyệt claim: khóa `policy` (chờ) → đọc/ghi `claim_limit` (version) → INSERT `claim`, `outbox_event`.
 - `DuePremiumJob`: khóa `premium_schedule` rồi `policy`, nhưng **cả hai đều SKIP LOCKED**, không bao giờ chờ, nên không deadlock dù ngược thứ tự.
+- Hồ sơ nộp qua web (job và người duyệt): `claim_submission` (UPDATE có điều kiện hạn giữ, hoặc FOR UPDATE) → rồi lõi duyệt (`policy` → `claim_limit` → `claim`, outbox). Cả hai đường cùng thứ tự nên không deadlock.
 - Job và consumer cùng đổi một kỳ: bên commit sau bị optimistic lock từ chối, consumer giao lại và đọc trạng thái mới.
 
 ## Còn lại
 
-- Phát hành hợp đồng, sinh lịch kỳ phí, API tra cứu (`contracts/openapi/policy.yaml`, gồm `remaining-limit` cho tuần 10), job dọn outbox/inbox (giống `HousekeepingJob` của Payment).
+- Phát hành hợp đồng, sinh lịch kỳ phí, API tra cứu (`contracts/openapi/policy.yaml`, gồm `remaining-limit`), job dọn outbox/inbox (giống `HousekeepingJob` của Payment).
+- Tuần 10 còn lại: Keycloak + Gateway BFF + trang web (10b), e2e hồ sơ H1/H5 với AI stub (10c).
 - Hoàn hạn mức khi chi tiền thất bại hẳn (ngoài phạm vi tuần 9).
 - Câu hỏi mở Q3 (hoàn tiền) và Q4 (kỳ đầu của `PENDING_ISSUE`) trong `docs/architecture.md`.
 
@@ -68,7 +88,7 @@ Ngày nghiệp vụ (ân hạn, cron) theo `insurbank.premium-collection.busines
 
 ## Migration
 
-V1-V5 trong `db/migration` là bất biến. Migration tiếp theo: **V6**. Policy không có `db/migration-local`. Bảng `product_benefit_limit` là dữ liệu tham chiếu, nạp bằng `mock-data/seed/policy_seed.sql` (IT tự chèn qua `AbstractPolicyIT.insertHealthBenefitLimits`).
+V1-V6 trong `db/migration` là bất biến khi đã lên `main`. Migration tiếp theo: **V7**. Policy không có `db/migration-local`. Bảng `product_benefit_limit` là dữ liệu tham chiếu, nạp bằng `mock-data/seed/policy_seed.sql` (IT tự chèn qua `AbstractPolicyIT.insertHealthBenefitLimits`).
 
 ## Kafka
 
@@ -77,10 +97,11 @@ V1-V5 trong `db/migration` là bất biến. Migration tiếp theo: **V6**. Poli
 
 ## Test
 
-- Unit: domain, service (kho giả `InMemoryPolicyStore` ghi số transaction cho từng lần ghi), consumer mapping, Avro converter.
+- Unit: domain, service (kho giả `InMemoryPolicyStore` ghi số transaction cho từng lần ghi; `FakeClaimServices` cho OCR, thẩm định, Payment), consumer mapping, Avro converter.
 - IT (`mvn verify`):
   - `DuePremiumScanIT`: 8 pod × 40 kỳ → mỗi kỳ đúng 1 `PremiumDue`; bỏ qua ngay khi hợp đồng đang bị khóa.
   - `PaymentResultIT`: GRACE → ACTIVE; 10 lần giao lặp đồng thời được xử lý 1 lần; inbox rollback khi lệch dữ liệu; job mất hiệu lực.
   - `PolicyKafkaIT`: outbox → Kafka (`PremiumDue`, `ClaimApproved`), consumer, DLT.
   - `ClaimApprovalApiIT`: E2 50 luồng × 2 claim → tổng chi đúng 8 triệu; idempotency; quyền theo scope và Fraud Score; CHECK hạn mức.
+  - `ClaimSubmissionIT` (AI, Payment, endpoint token giả bằng `support/ServiceStubs`, JDK `HttpServer`): nộp → tự duyệt → `ClaimApproved`; hợp đồng client AI (token, `Content-Length`, body assess); 5 pod × 10 hồ sơ mỗi hồ sơ thẩm định và duyệt một lần; mất hạn giữ; AI 5xx rồi hồi; Payment 404 → `AWAITING_REVIEW`; người duyệt (thiếu số, quá trần, SIU, từ chối, replay, 409); proxy OCR và 410.
 - End-to-end với Payment thật: `tests/e2e` (`make e2e`), xem README ở đó.

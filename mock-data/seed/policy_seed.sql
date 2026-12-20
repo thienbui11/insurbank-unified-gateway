@@ -1,5 +1,5 @@
 -- =====================================================================
--- Seed policy_db (LOCAL/DEMO). Chạy SAU khi Policy Service đã migrate Flyway V1-V5.
+-- Seed policy_db (LOCAL/DEMO). Chạy SAU khi Policy Service đã migrate Flyway V1-V6.
 -- Dữ liệu hư cấu. Ngày demo cố định: 2026-11-15.
 -- Idempotent: chạy lại không lỗi (ON CONFLICT DO NOTHING).
 -- =====================================================================
@@ -9,6 +9,11 @@ INSERT INTO policy.product (code, name, line_of_business) VALUES
     ('HEALTH_GOLD', 'An Tâm Sức Khỏe (SK-2026.1)', 'HEALTH'),
     ('MOTOR_BASIC', 'An Tâm Xe (XE-2026.1)',       'MOTOR')
 ON CONFLICT (code) DO NOTHING;
+
+-- Bộ điều khoản AI dùng để thẩm định (V6, productVersion của POST /v1/claims/assess). V6 cũng UPDATE hai dòng này,
+-- nhưng chỉ có tác dụng khi seed chạy trước V6; seed chạy sau thì cần dòng dưới.
+UPDATE policy.product SET rules_version = 'SK-2026.1' WHERE code = 'HEALTH_GOLD' AND rules_version IS NULL;
+UPDATE policy.product SET rules_version = 'XE-2026.1' WHERE code = 'MOTOR_BASIC' AND rules_version IS NULL;
 
 -- 12 hợp đồng ứng với 12 ca trong mock-data/claims/golden_cases.json
 INSERT INTO policy.policy

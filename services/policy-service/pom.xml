@@ -24,6 +24,7 @@
         <confluent.version>7.9.1</confluent.version>
         <springdoc.version>2.8.9</springdoc.version>
         <archunit.version>1.4.1</archunit.version>
+        <resilience4j.version>2.3.0</resilience4j.version>
         <!-- 1.21.4: tương thích Docker Engine 29 (API tối thiểu 1.44) trên runner CI mới -->
         <testcontainers.version>1.21.4</testcontainers.version>
         <!-- Hợp đồng sự kiện dùng chung (ADR-0004) -->
@@ -55,6 +56,17 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+        <!-- Token dịch vụ (client credentials) khi gọi AI Service và Payment Service (Tuần 10) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-client</artifactId>
+        </dependency>
+        <!-- Circuit breaker cho client AI/Payment: dịch vụ sập thì hồ sơ hẹn lại ngay, không chờ timeout từng cái -->
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-circuitbreaker</artifactId>
+            <version>${resilience4j.version}</version>
         </dependency>
 
         <!-- Persistence: PostgreSQL + Flyway (ddl-auto=validate) -->

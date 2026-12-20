@@ -175,6 +175,13 @@ class JdbcClaimPersistenceAdapter implements ClaimPersistencePort, ClaimLimitPer
     }
 
     @Override
+    public Optional<ClaimLimit> findLimit(UUID policyId, Benefit benefit, LocalDate periodStart) {
+        return jdbc.query(SELECT_LIMIT, JdbcClaimPersistenceAdapter::toLimit, policyId, benefit.name(), periodStart)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
     public ClaimLimit openIfAbsent(ClaimLimit fresh) {
         jdbc.update(
                 OPEN_LIMIT,

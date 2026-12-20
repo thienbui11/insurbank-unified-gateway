@@ -1,8 +1,10 @@
 openapi: 3.1.0
 info:
   title: InsurBank Policy Service API
-  version: 0.2.0
-  description: Tra cứu hợp đồng và lịch kỳ phí, duyệt chi bồi thường. Lỗi theo RFC 9457.
+  version: 0.3.0
+  description: |
+    Tra cứu hợp đồng và lịch kỳ phí, hồ sơ bồi thường nộp qua web (OCR → thẩm định AI → tự duyệt hoặc người duyệt),
+    duyệt chi bồi thường. Lỗi theo RFC 9457.
 servers:
   - url: http://localhost:8080/policy
     description: Qua API Gateway (local)
@@ -67,6 +69,164 @@ paths:
                   annualLimit: { $ref: '#/components/schemas/Money' }
                   used: { $ref: '#/components/schemas/Money' }
                   remaining: { $ref: '#/components/schemas/Money' }
+  /v1/claims:
+    post:
+      operationId: submitClaim
+      summary: Nộp hồ sơ bồi thường kèm ảnh hóa đơn (xử lý bất đồng bộ)
+      description: |
+        Kiểm hợp đồng trước (ACTIVE/GRACE, ngày sự kiện trong hiệu lực, quyền lợi đúng nghiệp vụ, sản phẩm có bộ điều
+        khoản), rồi gửi ảnh sang AI Service (`POST /v1/ocr/invoices`) và lưu hồ sơ `OCR_PENDING`. Job nền của Policy
+        đưa hồ sơ qua OCR → thẩm định → quyết định; theo dõi bằng `GET /v1/claims/{claimId}`.
+
+        - Tự duyệt khi đồng thời: AI đề xuất APPROVE/PARTIAL, Fraud Score < 30, có số đề xuất dương và có điều khoản
+          trích dẫn, Payment trả được đặc trưng hành vi tài khoản. Còn lại: `AWAITING_REVIEW`.
+        - Định dạng ảnh xác định bằng magic bytes (PNG, JPEG), tối đa 5 MB. Policy không lưu ảnh.
+        - Idempotency theo (`azp` của JWT, `Idempotency-Key`); `request_hash` gồm các trường đã chuẩn hóa và SHA-256
+          của ảnh. Cùng khóa cùng nội dung: trả lại `202` cũ với `Idempotent-Replayed: true`.
+
+        Quyền: scope `claims:submit`; người nộp = `sub` của JWT.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image, policyId, benefit, eventDate]
+              properties:
+                image: { type: string, contentMediaType: application/octet-stream, description: PNG hoặc JPEG, tối đa 5 MB }
+                policyId: { type: string, format: uuid }
+                benefit: { type: string, enum: [INPATIENT, OUTPATIENT, MOTOR] }
+                eventDate: { type: string, format: date, description: Ngày nhập viện hoặc tai nạn }
+                incident:
+                  type: string
+                  contentMediaType: application/json
+                  description: JSON tùy chọn theo schema `IncidentFacts` (dữ kiện sự cố xe người nhập khai)
+      responses:
+        '202':
+          description: Đã nhận (hoặc trả lại hồ sơ của lần gửi trước cùng khóa)
+          headers:
+            Location: { schema: { type: string, examples: [/v1/claims/CLM-2026-0123456789AB] } }
+            Idempotent-Replayed: { schema: { type: boolean } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [claimId, status]
+                properties:
+                  claimId: { type: string, pattern: '^CLM-\d{4}-[0-9A-F]{12}$' }
+                  status: { type: string, enum: [OCR_PENDING, ASSESSING, AWAITING_REVIEW, APPROVED, REJECTED, FAILED] }
+        '400':
+          description: INVALID_POLICY_ID, INVALID_BENEFIT, INVALID_EVENT_DATE, INVALID_INCIDENT, INVALID_IDEMPOTENCY_KEY, MISSING_REQUIRED_INPUT
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403': { description: Thiếu scope claims:submit }
+        '404':
+          description: POLICY_NOT_FOUND
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '413':
+          description: IMAGE_TOO_LARGE (hoặc mã OCR_IMAGE_TOO_LARGE do AI Service trả)
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '415':
+          description: UNSUPPORTED_IMAGE_TYPE (không phải PNG/JPEG)
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: |
+            IDEMPOTENCY_KEY_REUSED, POLICY_NOT_IN_FORCE, EVENT_IN_FUTURE, EVENT_OUTSIDE_COVERAGE, BENEFIT_NOT_COVERED,
+            PRODUCT_RULES_UNKNOWN (sản phẩm chưa có bộ điều khoản); hoặc mã AI Service trả khi từ chối ảnh
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '503':
+          description: AI_UNAVAILABLE. Chưa ghi gì; gửi lại cùng Idempotency-Key sau Retry-After
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /v1/claims/{claimId}:
+    get:
+      operationId: getClaimSubmission
+      summary: Trạng thái hồ sơ, báo cáo thẩm định AI và quyết định tiền
+      description: |
+        Công cụ nội bộ: nhân viên có scope `claims:submit` hoặc `claims:approve` xem được mọi hồ sơ. Không trả ảnh,
+        JSON OCR (xem `/ocr`) hay tài khoản nhận tiền.
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimSubmission' }
+        '403': { description: Thiếu scope }
+        '404':
+          description: CLAIM_NOT_FOUND
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /v1/claims/{claimId}/ocr:
+    get:
+      operationId: getClaimOcr
+      summary: Kết quả OCR của hồ sơ, đọc thẳng từ AI Service (Policy không lưu)
+      description: |
+        Proxy `GET /v1/ocr/jobs/{jobId}` của AI Service bằng token dịch vụ của Policy; body là `OcrJob` của
+        `ai-service.yaml`. JSON OCR có tên người mua, địa chỉ: Policy không lưu, chỉ chuyển tiếp khi được hỏi.
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      responses:
+        '200':
+          description: OcrJob nguyên văn từ AI Service
+          content: { application/json: { schema: { type: object } } }
+        '403': { description: Thiếu scope }
+        '404':
+          description: CLAIM_NOT_FOUND
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '410':
+          description: OCR_RESULT_PURGED (AI Service đã dọn theo OCR_RESULT_RETENTION_DAYS; báo cáo thẩm định vẫn còn)
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '503':
+          description: AI_UNAVAILABLE
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /v1/claims/{claimId}/review:
+    post:
+      operationId: reviewClaim
+      summary: Người duyệt quyết định hồ sơ AWAITING_REVIEW
+      description: |
+        - `REJECT`: hồ sơ REJECTED (REVIEWER_REJECTED), không trừ hạn mức.
+        - `APPROVE`: số tiền = `approvedAmount` nếu có, không thì số AI đề xuất. Phải > 0 và <= `coveredAmount` của
+          báo cáo thẩm định (người duyệt hạ được, không nâng được). Fraud Score >= 60 không duyệt được. Java vẫn cắt
+          theo hạn mức còn lại dưới khóa `policyId`, cùng transaction đổi hồ sơ sang APPROVED (hoặc REJECTED
+          LIMIT_EXHAUSTED) và ghi outbox ClaimApproved.
+
+        Quyền: scope `claims:approve`; người duyệt = `sub` của JWT.
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClaimRequest' }
+      responses:
+        '200':
+          description: Đã quyết định (hoặc trả lại kết quả lần gửi trước cùng khóa)
+          headers:
+            Idempotent-Replayed: { schema: { type: boolean } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimSubmission' }
+        '400':
+          description: VALIDATION_FAILED, INVALID_AMOUNT, INVALID_CLAIM_ID, INVALID_IDEMPOTENCY_KEY
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403': { description: Thiếu scope claims:approve }
+        '404':
+          description: CLAIM_NOT_FOUND
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '409':
+          description: CLAIM_NOT_AWAITING_REVIEW (thuộc tính `status` là trạng thái hiện tại), CONCURRENT_REQUEST
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: |
+            IDEMPOTENCY_KEY_REUSED, CLAIM_SIU_REFERRAL, CLAIM_AMOUNT_REQUIRED, CLAIM_AMOUNT_NOT_POSITIVE,
+            CLAIM_AMOUNT_ABOVE_CAP, CLAIM_NOT_APPROVABLE; hoặc POLICY_NOT_IN_FORCE... khi hợp đồng đổi trạng thái
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
   /v1/claims/{claimId}/approval:
     post:
       operationId: approveClaim
@@ -134,6 +294,18 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 components:
+  parameters:
+    ClaimId:
+      name: claimId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Z0-9][A-Z0-9-]{2,39}$', examples: [CLM-2026-0123456789AB] }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 8-128 ký tự ASCII in được, không khoảng trắng.
+      schema: { type: string, pattern: '^[\x21-\x7E]{8,128}$' }
   securitySchemes:
     bearerAuth:
       type: http
@@ -196,6 +368,72 @@ components:
         assessmentId: { type: [string, 'null'], format: uuid }
         approvedBy: { type: string, examples: [system:auto] }
         decidedAt: { type: string, format: date-time }
+    IncidentFacts:
+      type: object
+      additionalProperties: false
+      description: Dữ kiện sự cố xe người nhập khai (không PII); chuyển nguyên cho AI Service.
+      properties:
+        declaredDate: { type: [string, 'null'], format: date }
+        photoExifDate: { type: [string, 'null'], format: date }
+        alcoholMgPerL: { type: [number, 'null'], minimum: 0, maximum: 10 }
+        driverLicenceValid: { type: [boolean, 'null'] }
+        garageIsPartner: { type: [boolean, 'null'] }
+        preRepairSurvey: { type: [boolean, 'null'] }
+    ReviewClaimRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        approvedAmount:
+          $ref: '#/components/schemas/Money'
+          description: Chỉ với APPROVE; bỏ trống = dùng số AI đề xuất
+        note: { type: [string, 'null'], maxLength: 500 }
+    ClaimSubmission:
+      type: object
+      required: [claimId, policyId, benefit, eventDate, invoiceType, status, submittedBy, attempts, createdAt, updatedAt]
+      properties:
+        claimId: { type: string }
+        policyId: { type: string, format: uuid }
+        benefit: { type: string, enum: [INPATIENT, OUTPATIENT, MOTOR] }
+        eventDate: { type: string, format: date }
+        invoiceType: { type: string, enum: [HOSPITAL, GARAGE] }
+        status:
+          type: string
+          enum: [OCR_PENDING, ASSESSING, AWAITING_REVIEW, APPROVED, REJECTED, FAILED]
+          description: |
+            OCR_PENDING: chờ OCR; ASSESSING: OCR xong, thẩm định đang thử lại; AWAITING_REVIEW: chờ người duyệt;
+            FAILED: không xử lý tiếp được (failureCode), nộp lại hồ sơ mới.
+        submittedBy: { type: string }
+        attempts: { type: integer, description: Số lần AI/Payment không trả lời }
+        nextAttemptAt: { type: [string, 'null'], format: date-time }
+        failureCode: { type: [string, 'null'], examples: [AI_UNAVAILABLE, OCR_EXTRACTION_UNPARSEABLE, claim-ocr-result-purged] }
+        rejectionReason: { type: [string, 'null'], enum: [AI_REJECTED, LIMIT_EXHAUSTED, REVIEWER_REJECTED, null] }
+        behaviorStatus:
+          type: [string, 'null']
+          enum: [PROVIDED, UNAVAILABLE, null]
+          description: UNAVAILABLE = thẩm định không có dữ liệu ngân hàng, hồ sơ không được tự duyệt
+        assessment:
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                assessmentId: { type: string, format: uuid }
+                decision: { type: string, enum: [APPROVE, PARTIAL, REJECT, MANUAL_REVIEW, SIU_REFERRAL] }
+                claimedAmount: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+                coveredAmount:
+                  description: Trần số người duyệt được chốt
+                  oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                approvedAmount: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+                fraudScore: { type: [integer, 'null'] }
+                citedClauses: { type: array, items: { type: string } }
+                report: { type: object, description: Nguyên văn ClaimAssessment của AI Service (ai-service.yaml) }
+        reviewedBy: { type: [string, 'null'], description: system:auto khi tự duyệt }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        decision:
+          description: Dòng quyết định tiền (claim) khi đã có
+          oneOf: [{ $ref: '#/components/schemas/ClaimDecision' }, { type: 'null' }]
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     Policy:
       type: object
       required: [id, policyNumber, productCode, status, sumInsured, premium, paymentFrequency, effectiveDate, expiryDate]

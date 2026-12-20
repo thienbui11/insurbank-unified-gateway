@@ -3,8 +3,12 @@ info:
   title: InsurBank Payment Service API
   version: 0.1.0
   description: |
-    Thu phí bảo hiểm. Mọi lệnh tạo giao dịch bắt buộc header `Idempotency-Key` (ADR-0006).
+    Thu phí bảo hiểm và chi bồi thường. Mọi lệnh tạo giao dịch bắt buộc header `Idempotency-Key` (ADR-0006).
     Lỗi trả về theo RFC 9457 (`application/problem+json`).
+
+    Phân quyền: `/v1/accounts/{accountRef}/behavior-features` cần scope `accounts:behavior:read` (chỉ client
+    `policy-service`); `GET /v1/disbursements` cần `claims:submit` hoặc `claims:approve`; endpoint khác chỉ cần JWT
+    hợp lệ.
 servers:
   - url: http://localhost:8080/payment
     description: Qua API Gateway (local)
@@ -107,6 +111,84 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+  /v1/accounts/{accountRef}/behavior-features:
+    get:
+      operationId: getBehaviorFeatures
+      summary: Ba đặc trưng hành vi tài khoản cho thẩm định bồi thường (tín hiệu BEHAVIOR_ANOMALY, ca H5)
+      description: |
+        Chỉ trả ba số AI cần, không trả giao dịch thô. Cửa sổ là `[asOf - 3 tháng, asOf]` theo ngày nghiệp vụ giờ
+        Việt Nam, gồm cả hai đầu.
+
+        - `accountAgeDays`: số ngày từ ngày mở tài khoản tới `asOf` (mở sau `asOf` tính 0); `null` khi ngân hàng
+          không cho biết ngày mở.
+        - `salaryCredits3m`: số bút toán lương vào tài khoản trong cửa sổ.
+        - `thirdPartyCreditBeforePremium`: có tiền cá nhân khác chuyển vào trong 7 ngày trước (hoặc cùng ngày) một
+          lần trừ phí, cả hai trong cửa sổ.
+      parameters:
+        - name: accountRef
+          in: path
+          required: true
+          description: Token tài khoản (`debit_account_ref`), không phải số tài khoản thật.
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,63}$' }
+        - name: asOf
+          in: query
+          required: true
+          description: Ngày tính đặc trưng; Policy Service gửi ngày sự kiện của hồ sơ.
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BehaviorFeatures' }
+        '400':
+          description: '`accountRef` sai định dạng (`INVALID_ACCOUNT_REF`), thiếu hoặc sai `asOf`'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          description: Thiếu hoặc sai JWT
+        '403':
+          description: Token không có scope `accounts:behavior:read`
+        '404':
+          description: Ngân hàng không có tài khoản này (`ACCOUNT_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/disbursements:
+    get:
+      operationId: listDisbursements
+      summary: Lệnh chi bồi thường của một hồ sơ (0 hoặc 1 phần tử)
+      description: |
+        "Chưa có lệnh chi" là trạng thái bình thường (chưa duyệt, hoặc `ClaimApproved` đang trên Kafka) nên trả
+        `items` rỗng thay vì 404. Không có tài khoản nhận.
+      parameters:
+        - name: claimId
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[A-Z0-9][A-Z0-9-]{2,39}$' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 1
+                    items: { $ref: '#/components/schemas/Disbursement' }
+        '400':
+          description: Thiếu hoặc sai `claimId` (`INVALID_CLAIM_ID`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          description: Thiếu hoặc sai JWT
+        '403':
+          description: Token không có scope `claims:submit` hay `claims:approve`
   /v1/customers/{customerRef}/transaction-summary:
     get:
       operationId: getTransactionSummary
@@ -179,6 +261,29 @@ components:
         amount: { $ref: '#/components/schemas/Money' }
         bankReference: { type: [string, 'null'] }
         failureCode: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: [string, 'null'], format: date-time }
+    BehaviorFeatures:
+      type: object
+      required: [asOf, accountAgeDays, salaryCredits3m, thirdPartyCreditBeforePremium]
+      properties:
+        asOf: { type: string, format: date }
+        accountAgeDays: { type: [integer, 'null'], minimum: 0, examples: [39] }
+        salaryCredits3m: { type: integer, minimum: 0, examples: [0] }
+        thirdPartyCreditBeforePremium: { type: boolean, examples: [true] }
+    Disbursement:
+      type: object
+      required: [id, claimId, policyId, status, amount, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        claimId: { type: string, examples: ['CLM-2026-0193A9E2'] }
+        policyId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [PENDING, PROCESSING, SUCCEEDED, FAILED, UNKNOWN]
+        amount: { $ref: '#/components/schemas/Money' }
+        bankReference: { type: [string, 'null'], description: Có khi `SUCCEEDED`. }
+        failureCode: { type: [string, 'null'], examples: [ACCOUNT_BLOCKED, BANK_NOT_RECEIVED] }
         createdAt: { type: string, format: date-time }
         completedAt: { type: [string, 'null'], format: date-time }
     TransactionSummary:

@@ -12,6 +12,8 @@ insurbank:
     enabled: false
   lapse-job:
     enabled: false
+  claim-submission:
+    enabled: false
 
 logging:
   level:
