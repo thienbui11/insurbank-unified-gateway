@@ -16,14 +16,15 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 | Manual re-collection of a failed installment | `POST /v1/payments` → `CreateManualPaymentService` | [0013](../../docs/adr/0013-manual-api-recollects-failed-installments.md) |
 | Payment lookup | `GET /v1/payments/{paymentId}` | |
 | Event publishing | `OutboxRelay` (Avro, Schema Registry) | [0005](../../docs/adr/0005-transactional-outbox-inbox.md) |
-| Reconciliation of `UNKNOWN` / stuck `PROCESSING` | `PaymentReconciliationJob` → `ReconcilePaymentsService` | [0012](../../docs/adr/0012-payment-reconciliation.md) |
+| Reconciliation of `UNKNOWN` / stuck `PROCESSING` | `PaymentReconciliationJob` → `ReconcilePaymentsService`, `ReconcileDisbursementsService` | [0012](../../docs/adr/0012-payment-reconciliation.md) |
 | Retention of outbox, inbox and idempotency keys | `HousekeepingJob` | |
 | Claim payout on `ClaimApproved` | `ClaimApprovedConsumer` → `ExecuteDisbursementService` | [0006](../../docs/adr/0006-idempotency-and-locking.md), [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md) |
 
 ### Claim payout (week 9)
 
 - Same two-short-transactions pattern as auto-debit: TX1 records the inbox row and the `disbursement` (`PENDING → PROCESSING`), the bank credit runs outside any transaction with `external_ref = disbursement.id`, TX2 stores `SUCCEEDED`, `FAILED` or `UNKNOWN`.
-- A timeout leaves the payout `UNKNOWN` and it is never sent again; reconciliation of stuck payouts comes in PR 9c.
+- A timeout leaves the payout `UNKNOWN` and it is never sent again. The reconciliation job settles `UNKNOWN` and stuck `PROCESSING` payouts by asking the bank (`inquireCredit`), never by sending the credit again. "The bank has no such instruction" becomes `FAILED` (`BANK_NOT_RECEIVED`) only after the instruction's expiry plus a grace period, because until then the instruction may still be on its way. Many pods can reconcile at once: an optimistic lock on `version` lets exactly one of them settle each payout, so no Redis lock is needed.
+- Metrics: `payment.reconciliation.disbursements{outcome}` per run and the gauge `payment.disbursement.awaiting.reconciliation.oldest.age` (seconds). A gauge that keeps growing means a customer is still waiting for a payout and someone needs to look.
 - Three layers stop a double payout: the inbox (same message delivered twice), the unique key `claim:{claimId}` (another event for the same claim), and a bank that is idempotent on `external_ref`. There is no Redis lock: a credit has no hot balance row to protect on the Payment side.
 - Payment pays exactly the `approvedAmount` Policy decided and does not recompute it. As a second line of defence it rejects events that should never be paid (decision other than `APPROVE`/`PARTIAL`, Fraud Score of 60 or more) and sends them to the DLT.
 - No result event yet: the contracts do not have `ClaimPaid`.

@@ -2,12 +2,26 @@ package com.insurbank.payment.application.port.out;
 
 import com.insurbank.payment.domain.model.Disbursement;
 import com.insurbank.payment.domain.model.DisbursementStatus;
+import com.insurbank.payment.application.port.out.PaymentPersistencePort.UnresolvedCursor;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /** Lưu trữ lệnh chi bồi thường và lịch sử trạng thái. Mọi method phải được gọi trong transaction của use case. */
 public interface DisbursementPersistencePort {
 
     Optional<Disbursement> findByIdempotencyKey(String idempotencyKey);
+
+    Optional<Disbursement> findById(UUID id);
+
+    /**
+     * Lệnh chi chờ đối soát ({@code PROCESSING}/{@code UNKNOWN}) đứng yên từ trước {@code updatedBefore}, sau
+     * {@code after} theo thứ tự {@code (updated_at, id)} (index một phần {@code ix_disbursement_reconcile}, V8).
+     *
+     * <p>Keyset thay vì "lấy N dòng cũ nhất": lệnh chi ngân hàng mãi chưa trả lời không bỏ đói các lệnh sau nó.
+     */
+    List<Disbursement> findAwaitingReconciliation(Instant updatedBefore, UnresolvedCursor after, int limit);
 
     /**
      * INSERT lệnh chi mới và ghi lịch sử {@code null → PENDING}, trừ khi claim đã có lệnh chi (unique

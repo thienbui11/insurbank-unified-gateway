@@ -4,6 +4,7 @@ import com.insurbank.payment.application.port.in.CreateManualPaymentUseCase;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
 import com.insurbank.payment.application.port.in.ExecuteDisbursementUseCase;
 import com.insurbank.payment.application.port.in.GetPaymentQuery;
+import com.insurbank.payment.application.port.in.ReconcileDisbursementsUseCase;
 import com.insurbank.payment.application.port.in.ReconcilePaymentsUseCase;
 import com.insurbank.payment.application.port.out.CoreBankPort;
 import com.insurbank.payment.application.port.out.DisbursementPersistencePort;
@@ -17,6 +18,7 @@ import com.insurbank.payment.application.service.CreateManualPaymentService;
 import com.insurbank.payment.application.service.ExecuteAutoDebitService;
 import com.insurbank.payment.application.service.ExecuteDisbursementService;
 import com.insurbank.payment.application.service.GetPaymentService;
+import com.insurbank.payment.application.service.ReconcileDisbursementsService;
 import com.insurbank.payment.application.service.ReconcilePaymentsService;
 import com.insurbank.payment.application.service.ReconciliationSettings;
 import com.insurbank.payment.infrastructure.id.UuidV7Generator;
@@ -80,6 +82,16 @@ public class PaymentConfig {
                 disbursements, inbox, coreBank, ids, clock, writeTx(txManager), readTx(txManager));
     }
 
+    /** Cấu hình {@code insurbank.reconciliation.*}, dùng chung cho đối soát payment và đối soát lệnh chi. */
+    @Bean
+    ReconciliationSettings reconciliationSettings(
+            @Value("${insurbank.reconciliation.min-age:2m}") Duration minAge,
+            @Value("${insurbank.reconciliation.not-found-grace:5m}") Duration notFoundGrace,
+            @Value("${insurbank.reconciliation.batch-size:100}") int batchSize,
+            @Value("${insurbank.reconciliation.max-per-run:1000}") int maxPerRun) {
+        return new ReconciliationSettings(minAge, notFoundGrace, batchSize, maxPerRun);
+    }
+
     @Bean
     ReconcilePaymentsUseCase reconcilePaymentsUseCase(
             PaymentPersistencePort payments,
@@ -89,20 +101,21 @@ public class PaymentConfig {
             IdGenerator ids,
             Clock clock,
             PlatformTransactionManager txManager,
-            @Value("${insurbank.reconciliation.min-age:2m}") Duration minAge,
-            @Value("${insurbank.reconciliation.not-found-grace:5m}") Duration notFoundGrace,
-            @Value("${insurbank.reconciliation.batch-size:100}") int batchSize,
-            @Value("${insurbank.reconciliation.max-per-run:1000}") int maxPerRun) {
+            ReconciliationSettings settings) {
         return new ReconcilePaymentsService(
-                payments,
-                outbox,
-                coreBank,
-                locks,
-                ids,
-                clock,
-                writeTx(txManager),
-                readTx(txManager),
-                new ReconciliationSettings(minAge, notFoundGrace, batchSize, maxPerRun));
+                payments, outbox, coreBank, locks, ids, clock, writeTx(txManager), readTx(txManager), settings);
+    }
+
+    /** Không cần {@code DistributedLockPort}: luồng chi không dùng Redis lock, optimistic lock đủ cho đối soát. */
+    @Bean
+    ReconcileDisbursementsUseCase reconcileDisbursementsUseCase(
+            DisbursementPersistencePort disbursements,
+            CoreBankPort coreBank,
+            Clock clock,
+            PlatformTransactionManager txManager,
+            ReconciliationSettings settings) {
+        return new ReconcileDisbursementsService(
+                disbursements, coreBank, clock, writeTx(txManager), readTx(txManager), settings);
     }
 
     @Bean
