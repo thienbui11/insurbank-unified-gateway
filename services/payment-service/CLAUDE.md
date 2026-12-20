@@ -78,7 +78,22 @@ Thiết kế: [`docs/plans/2026-12-18-claim-payout-week9-design.md`](../../docs/
 - `insertIfAbsent` dùng `ON CONFLICT (idempotency_key) DO NOTHING` chứ không bắt lỗi trùng khóa: lỗi ràng buộc hủy cả TX1 (mất dòng inbox).
 - Lệnh chi đã có ở bất kỳ trạng thái nào (kể cả `PROCESSING`, `UNKNOWN`, `FAILED`) thì không gọi ngân hàng lại. `FAILED` không tự tạo lệnh mới (khác payment): chi lại là thủ tục có người duyệt.
 - Payment chi đúng `approvedAmount` Policy đã chốt. Command từ chối quyết định khác `APPROVE`/`PARTIAL` và Fraud Score ngoài `[0, 60)` → consumer ném `InvalidMessageException` → DLT.
-- Không phát sự kiện kết quả (chưa có `ClaimPaid`). Đối soát lệnh chi `UNKNOWN`/treo: PR 9c (index `ix_disbursement_reconcile` đã có ở V8).
+- Không phát sự kiện kết quả (chưa có `ClaimPaid`).
+
+### Đối soát lệnh chi (Tuần 9, PR 9c)
+
+| Thành phần | File |
+| --- | --- |
+| Use case | `application/port/in/ReconcileDisbursementsUseCase.java`, `application/service/ReconcileDisbursementsService.java` (dùng chung `ReconciliationSettings`, `ReconciliationSummary`) |
+| Persistence | `DisbursementPersistencePort.findById`, `findAwaitingReconciliation` (keyset `(updated_at, id)` trên `ix_disbursement_reconcile`, V8) |
+| Lịch chạy | `PaymentReconciliationJob` chạy hai lượt độc lập (payment rồi lệnh chi), counter `payment.reconciliation.disbursements{outcome}` |
+| Giám sát | `StuckPaymentMetrics`: gauge `payment.disbursement.awaiting.reconciliation.oldest.age` |
+| Test | `ReconcileDisbursementsServiceTest`, `PaymentReconciliationJobTest`, `DisbursementReconciliationIT` (mất phản hồi + 8 pod, pod chết trước khi gửi + lệnh đến trễ, PROCESSING còn mới), e2e `ClaimPayoutEndToEndIT` |
+
+- Job **chỉ gọi `inquireCredit`**, không bao giờ `credit`. Credited → `SUCCEEDED`; Declined → `FAILED` (mã của ngân hàng); InProgress → giữ nguyên; NotFound → giữ nguyên cho tới `creditInstructionExpiresAt + not-found-grace`, sau đó `FAILED` `BANK_NOT_RECEIVED`.
+- **Không Redis lock** (khác đối soát payment): luồng chi không dùng lock nên không có gì để phối hợp; optimistic lock theo `version` đủ để nhiều pod chỉ một pod chốt. Thua → `SKIPPED`.
+- Không ghi outbox (chưa có `ClaimPaid`); `FAILED` không tự chi lại.
+- `ReconciliationSettings` là một bean dùng chung (`PaymentConfig.reconciliationSettings`), cùng cấu hình `insurbank.reconciliation.*`.
 
 ## Máy trạng thái `payment.status`
 

@@ -1,7 +1,7 @@
 # Tuần 9: duyệt bồi thường có trừ hạn mức (Policy) và chi tiền idempotent (Payment)
 
 - **Ngày:** 18/12/2026
-- **Trạng thái:** Thien duyệt toàn bộ ngày 18/12/2026, kể cả các mục *Claude chọn*. 9a (Policy) đã merge (PR #33); 9b (Payment) đã hiện thực.
+- **Trạng thái:** Thien duyệt toàn bộ ngày 18/12/2026, kể cả các mục *Claude chọn*. 9a (Policy) đã merge (PR #33); 9b (Payment) đã merge (PR #34); 9c (đối soát lệnh chi, e2e) đã hiện thực.
 - **Đầu vào:**
   - [thiết kế tuần 7](2026-12-15-claim-assessment-design.md), mục 2: tuần 9 = Policy (claim, hạn mức, duyệt có khóa, outbox `ClaimApproved`, test đồng thời E2) và Payment (consume `ClaimApproved`, chi tiền idempotent);
   - [`ClaimApproved.avsc`](../../contracts/events/ClaimApproved.avsc), [ADR-0005](../adr/0005-transactional-outbox-inbox.md), [0006](../adr/0006-idempotency-and-locking.md), [0007](../adr/0007-auto-debit-two-short-transactions.md), [0011](../adr/0011-kafka-error-handling-and-relay.md), [0012](../adr/0012-payment-reconciliation.md);

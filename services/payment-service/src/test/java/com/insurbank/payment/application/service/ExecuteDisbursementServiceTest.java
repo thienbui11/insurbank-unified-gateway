@@ -296,6 +296,19 @@ class ExecuteDisbursementServiceTest {
         }
 
         @Override
+        public Optional<Disbursement> findById(UUID id) {
+            return byKey.values().stream().filter(d -> d.id().equals(id)).findFirst();
+        }
+
+        @Override
+        public List<Disbursement> findAwaitingReconciliation(
+                Instant updatedBefore,
+                com.insurbank.payment.application.port.out.PaymentPersistencePort.UnresolvedCursor after,
+                int limit) {
+            throw new UnsupportedOperationException("chi bồi thường không duyệt lệnh chờ đối soát");
+        }
+
+        @Override
         public Optional<Disbursement> insertIfAbsent(Disbursement pending) {
             assertThat(tx.active).isTrue();
             if (concurrentWinner != null) {

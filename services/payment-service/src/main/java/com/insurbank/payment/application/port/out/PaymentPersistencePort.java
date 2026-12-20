@@ -1,6 +1,7 @@
 package com.insurbank.payment.application.port.out;
 
 import com.insurbank.payment.domain.exception.ActivePaymentAlreadyExistsException;
+import com.insurbank.payment.domain.model.Disbursement;
 import com.insurbank.payment.domain.model.Payment;
 import com.insurbank.payment.domain.model.PaymentStatus;
 import java.time.Instant;
@@ -48,6 +49,11 @@ public interface PaymentPersistencePort {
 
         public static UnresolvedCursor after(Payment payment) {
             return new UnresolvedCursor(payment.updatedAt(), payment.id());
+        }
+
+        /** Cùng cách duyệt cho lệnh chi bồi thường ({@link DisbursementPersistencePort}). */
+        public static UnresolvedCursor after(Disbursement disbursement) {
+            return new UnresolvedCursor(disbursement.updatedAt(), disbursement.id());
         }
     }
 

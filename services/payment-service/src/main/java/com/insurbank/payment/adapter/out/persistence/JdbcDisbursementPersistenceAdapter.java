@@ -3,6 +3,7 @@ package com.insurbank.payment.adapter.out.persistence;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.insurbank.payment.application.port.out.DisbursementPersistencePort;
+import com.insurbank.payment.application.port.out.PaymentPersistencePort.UnresolvedCursor;
 import com.insurbank.payment.domain.model.ClaimPayout;
 import com.insurbank.payment.domain.model.Disbursement;
 import com.insurbank.payment.domain.model.DisbursementStatus;
@@ -39,6 +40,21 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
     private static final String FIND_BY_KEY =
             "SELECT " + COLUMNS + " FROM payment.disbursement WHERE idempotency_key = ?";
 
+    private static final String FIND_BY_ID = "SELECT " + COLUMNS + " FROM payment.disbursement WHERE id = ?";
+
+    /**
+     * Điều kiện khớp đúng index một phần {@code ix_disbursement_reconcile (updated_at, id) WHERE status IN (...)}: so
+     * sánh hàng {@code (updated_at, id) > (?, ?)} cho phép PostgreSQL quét index từ vị trí con trỏ.
+     */
+    private static final String FIND_AWAITING_RECONCILIATION = "SELECT " + COLUMNS + """
+            FROM payment.disbursement
+            WHERE status IN ('PROCESSING', 'UNKNOWN')
+              AND updated_at < ?
+              AND (updated_at, id) > (?, ?)
+            ORDER BY updated_at, id
+            LIMIT ?
+            """;
+
     /** Chỉ bỏ qua đúng xung đột trên khóa idempotency; xung đột khác (VD trùng id) vẫn là lỗi. */
     private static final String INSERT_IF_ABSENT = """
             INSERT INTO payment.disbursement
@@ -73,6 +89,22 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
     public Optional<Disbursement> findByIdempotencyKey(String idempotencyKey) {
         List<Disbursement> found = jdbc.query(FIND_BY_KEY, (rs, i) -> toDomain(rs), idempotencyKey);
         return found.stream().findFirst();
+    }
+
+    @Override
+    public Optional<Disbursement> findById(UUID id) {
+        return jdbc.query(FIND_BY_ID, (rs, i) -> toDomain(rs), id).stream().findFirst();
+    }
+
+    @Override
+    public List<Disbursement> findAwaitingReconciliation(Instant updatedBefore, UnresolvedCursor after, int limit) {
+        return jdbc.query(
+                FIND_AWAITING_RECONCILIATION,
+                (rs, i) -> toDomain(rs),
+                Timestamp.from(updatedBefore),
+                Timestamp.from(after.updatedAt()),
+                after.id(),
+                limit);
     }
 
     @Override

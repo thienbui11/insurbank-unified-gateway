@@ -93,6 +93,11 @@ final class ServiceProcess implements AutoCloseable {
         return logFile;
     }
 
+    /** Địa chỉ HTTP của pod, để test gọi API thật (VD duyệt claim) như client ngoài. */
+    URI baseUrl() {
+        return URI.create("http://localhost:" + port);
+    }
+
     /** {@code lines} dòng cuối của log, để in khi test thất bại. */
     String tail(int lines) {
         try {

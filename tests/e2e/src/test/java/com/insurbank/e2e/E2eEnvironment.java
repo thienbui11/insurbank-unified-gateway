@@ -42,7 +42,9 @@ import org.testcontainers.lifecycle.Startables;
  *   <li>Kafka KRaft và Confluent Schema Registry thật. Schema được đăng ký từ {@code contracts/events/*.avsc} trước khi
  *       service chạy, và producer chạy với {@code auto.register.schemas=false} như production: nếu code của service
  *       lệch hợp đồng thì test hỏng ở đây.
- *   <li>Mỗi service {@code e2e.instances} tiến trình (mặc định 2), profile {@code local} (ngân hàng giả lập V5).
+ *   <li>Mỗi service {@code e2e.instances} tiến trình (mặc định 2), profile {@code local} (ngân hàng giả lập V5, V9).
+ *   <li>Nhà phát hành token {@link E2eIssuer} thay Keycloak: service nhận {@code issuer-uri} qua tham số dòng lệnh và
+ *       kiểm JWT thật khi test gọi API.
  * </ul>
  */
 final class E2eEnvironment implements AutoCloseable {
@@ -50,12 +52,14 @@ final class E2eEnvironment implements AutoCloseable {
     static final String PREMIUM_DUE = "insurbank.policy.premium-due.v1";
     static final String PAYMENT_SUCCEEDED = "insurbank.payment.succeeded.v1";
     static final String PAYMENT_FAILED = "insurbank.payment.failed.v1";
+    static final String CLAIM_APPROVED = "insurbank.claim.approved.v1";
 
     /** Topic → file hợp đồng Avro của value. Subject theo TopicNameStrategy mặc định: {@code <topic>-value}. */
     private static final Map<String, String> CONTRACTS = Map.of(
             PREMIUM_DUE, "PremiumDue.avsc",
             PAYMENT_SUCCEEDED, "PaymentSucceeded.avsc",
-            PAYMENT_FAILED, "PaymentFailed.avsc");
+            PAYMENT_FAILED, "PaymentFailed.avsc",
+            CLAIM_APPROVED, "ClaimApproved.avsc");
 
     private static final int PARTITIONS = 3; // = listener.concurrency của hai service
     private static final String REDIS_PASSWORD = "e2e-redis";
@@ -94,6 +98,7 @@ final class E2eEnvironment implements AutoCloseable {
             .waitingFor(Wait.forHttp("/subjects").forStatusCode(200).withStartupTimeout(Duration.ofMinutes(2)));
 
     private final List<ServiceProcess> services = new ArrayList<>();
+    private E2eIssuer issuer;
     private JdbcTemplate policyJdbc;
     private JdbcTemplate paymentJdbc;
 
@@ -104,6 +109,7 @@ final class E2eEnvironment implements AutoCloseable {
      */
     void start(String lostResponseAccountRef) throws Exception {
         Startables.deepStart(policyDb, paymentDb, redis, kafka, schemaRegistry).get(5, TimeUnit.MINUTES);
+        issuer = E2eIssuer.start();
         createTopics();
         registerContracts();
         policyJdbc = jdbc(policyDb);
@@ -130,6 +136,19 @@ final class E2eEnvironment implements AutoCloseable {
         return List.copyOf(services);
     }
 
+    /** Địa chỉ của mọi pod Policy: test gửi request xen kẽ để chứng minh khóa nằm ở DB, không ở bộ nhớ một pod. */
+    List<URI> policyUrls() {
+        return services.stream()
+                .filter(s -> s.name().startsWith("policy-"))
+                .map(ServiceProcess::baseUrl)
+                .toList();
+    }
+
+    /** Access token ký bởi {@link E2eIssuer}, được mọi service tin. */
+    String serviceToken(String clientId, String... scopes) {
+        return issuer.serviceToken(clientId, scopes);
+    }
+
     /** Tổng số message đã vào các topic {@code .DLT}: luồng chạy đúng thì phải bằng 0. */
     long deadLetterCount() throws Exception {
         try (Admin admin = admin()) {
@@ -146,6 +165,9 @@ final class E2eEnvironment implements AutoCloseable {
     @Override
     public void close() {
         services.forEach(ServiceProcess::close);
+        if (issuer != null) {
+            issuer.close();
+        }
         Stream.of(schemaRegistry, kafka, redis, paymentDb, policyDb).forEach(GenericContainer::stop);
         network.close();
     }
@@ -203,6 +225,7 @@ final class E2eEnvironment implements AutoCloseable {
                 "--spring.kafka.properties.schema.registry.url=" + schemaRegistryUrl(),
                 // Như production: schema đã đăng ký từ contracts/, producer không tự đăng ký (profile local thì có)
                 "--spring.kafka.producer.properties.auto.register.schemas=false",
+                "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + issuer.issuerUri(),
                 "--insurbank.outbox.relay.initial-delay-ms=1000",
                 "--insurbank.outbox.relay.poll-interval-ms=200",
                 "--logging.level.com.insurbank=INFO"));
