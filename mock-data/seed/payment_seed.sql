@@ -1,6 +1,6 @@
 -- =====================================================================
--- Seed payment_db (LOCAL/DEMO). Chạy SAU khi Payment Service đã migrate Flyway V1-V5
--- (profile local, có db/migration-local). Dữ liệu hư cấu.
+-- Seed payment_db (LOCAL/DEMO). Chạy SAU khi Payment Service đã migrate Flyway V1-V10
+-- (profile local, có db/migration-local: V5, V9, V10). Dữ liệu hư cấu.
 -- Gồm: tài khoản + sổ cái ngân hàng giả lập (lịch sử 3 tháng cho cross-sell và ca H5),
 --      các payment đã thu khớp với premium_schedule PAID bên policy_seed.sql.
 -- Bất biến kiểm tra được: account.balance = balance_after của bút toán cuối cùng.
@@ -16,6 +16,17 @@ INSERT INTO mock_core_bank.account (id, customer_ref, account_ref, currency, bal
     ('0193f000-0000-7000-8000-000000000503', 'CUS-00415', 'ACCTKN-00415-01', 'VND', 30000000, 'FROZEN'),
     ('0193f000-0000-7000-8000-000000000504', 'CUS-00051', 'ACCTKN-00051-01', 'VND', 75000000, 'ACTIVE')
 ON CONFLICT (id) DO NOTHING;
+
+-- Ngày mở tài khoản (V10 local): đặc trưng accountAgeDays cho thẩm định bồi thường (Tuần 10).
+-- UPDATE riêng để chạy lại seed trên DB đã seed trước V10 cũng điền được; chỉ điền ô còn trống.
+UPDATE mock_core_bank.account a SET opened_on = v.opened_on::date
+FROM (VALUES
+    ('ACCTKN-00187-01', '2019-03-12'),   -- H1: tài khoản lương nhiều năm
+    ('ACCTKN-00932-01', '2026-09-15'),   -- H5: mở 5 ngày trước khi đóng phí kỳ đầu
+    ('ACCTKN-00415-01', '2021-06-01'),
+    ('ACCTKN-00051-01', '2018-11-20')
+) AS v(account_ref, opened_on)
+WHERE a.account_ref = v.account_ref AND a.opened_on IS NULL;
 
 -- ---------------------------------------------------------------------
 -- Sổ cái H1 (CUS-00187): số dư đầu kỳ 01/09 = 18.000.000.

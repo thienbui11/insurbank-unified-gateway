@@ -95,6 +95,23 @@ Thiết kế: [`docs/plans/2026-12-18-claim-payout-week9-design.md`](../../docs/
 - Không ghi outbox (chưa có `ClaimPaid`); `FAILED` không tự chi lại.
 - `ReconciliationSettings` là một bean dùng chung (`PaymentConfig.reconciliationSettings`), cùng cấu hình `insurbank.reconciliation.*`.
 
+### Dữ liệu cho hồ sơ bồi thường (Tuần 10, PR 10a)
+
+Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../docs/plans/2026-12-21-claim-submission-week10-design.md), mục 6.
+
+| Thành phần | File |
+| --- | --- |
+| Đặc trưng hành vi | `domain/model/BehaviorFeatures` (công thức), `AccountActivity`; `GetBehaviorFeaturesQuery` → `GetBehaviorFeaturesService` (không transaction) |
+| Port ra | `AccountActivityPort` (lịch sử tài khoản đã lọc), hiện thực `MockAccountActivityAdapter` (`@Profile local/test`, đọc `mock_core_bank`) |
+| API | `AccountController`: `GET /v1/accounts/{accountRef}/behavior-features?asOf=` (scope `accounts:behavior:read`); `DisbursementController`: `GET /v1/disbursements?claimId=` (scope `claims:submit` hoặc `claims:approve`) |
+| Migration | `db/migration-local/V10__mock_core_bank_account_opened.sql`: `account.opened_on` |
+| Test | `BehaviorFeaturesTest`, `GetBehaviorFeaturesServiceTest`, `ClaimSupportApiIT` (sổ cái H5 → 39 / 0 / true, biên cửa sổ theo giờ Việt Nam) |
+
+- Chỉ trả **đặc trưng đã tổng hợp** (`accountAgeDays`, `salaryCredits3m`, `thirdPartyCreditBeforePremium`), không bao giờ trả giao dịch thô: Policy và AI không cần, và không nên thấy, sổ cái của khách.
+- Cửa sổ 3 tháng `[asOf - 3 tháng, asOf]` theo ngày giờ Việt Nam (`insurbank.mock-bank.business-zone`). "Tiền bên thứ ba vào trước khi đóng phí" = khoản `TRANSFER_IN` trong 7 ngày trước (hoặc cùng ngày) một lần trích phí.
+- `opened_on` NULL → `accountAgeDays = null` (AI coi là không có tín hiệu), không đoán.
+- `GET /v1/disbursements` không trả tài khoản nhận tiền.
+
 ## Máy trạng thái `payment.status`
 
 | Từ | Sang | Khi nào |
@@ -126,8 +143,8 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Migration
 
-- `db/migration`: V1-V4, V6-V8 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập, V9 lệnh ghi có của ngân hàng giả lập.
-- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V10** (V9 đã dùng ở `db/migration-local`, Flyway gộp hai location nên version không được trùng).
+- `db/migration`: V1-V4, V6-V8 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập, V9 lệnh ghi có của ngân hàng giả lập, V10 ngày mở tài khoản (`opened_on`, cho đặc trưng hành vi).
+- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V11** (V9, V10 đã dùng ở `db/migration-local`, Flyway gộp hai location nên version không được trùng).
 - Test Testcontainers cần profile `test` có `spring.flyway.locations: classpath:db/migration,classpath:db/migration-local` (tạo `application-test.yml` khi viết IT đầu tiên).
 
 ## Kafka

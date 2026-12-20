@@ -19,6 +19,8 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 | Reconciliation of `UNKNOWN` / stuck `PROCESSING` | `PaymentReconciliationJob` → `ReconcilePaymentsService`, `ReconcileDisbursementsService` | [0012](../../docs/adr/0012-payment-reconciliation.md) |
 | Retention of outbox, inbox and idempotency keys | `HousekeepingJob` | |
 | Claim payout on `ClaimApproved` | `ClaimApprovedConsumer` → `ExecuteDisbursementService` | [0006](../../docs/adr/0006-idempotency-and-locking.md), [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md) |
+| Account behaviour features for claim assessment (aggregates only, never raw transactions) | `GET /v1/accounts/{accountRef}/behavior-features` → `GetBehaviorFeaturesService` | [0010](../../docs/adr/0010-deterministic-fraud-score.md) |
+| Payout status of a claim for the claims web page | `GET /v1/disbursements?claimId=` → `GetDisbursementService` | |
 
 ### Claim payout (week 9)
 
@@ -29,11 +31,17 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 - Payment pays exactly the `approvedAmount` Policy decided and does not recompute it. As a second line of defence it rejects events that should never be paid (decision other than `APPROVE`/`PARTIAL`, Fraud Score of 60 or more) and sends them to the DLT.
 - No result event yet: the contracts do not have `ClaimPaid`.
 
+### Data for claim assessment (week 10)
+
+- Policy Service asks for three features of the policy's debit account before AI assesses a claim: account age in days, number of salary credits in the last 3 months, and whether a third-party transfer arrived in the 7 days before a premium debit. They feed the AI fraud rule `BEHAVIOR_ANOMALY`. Only these aggregates leave Payment; the ledger itself never does.
+- The 3-month window and the dates are computed in Vietnam business time, not UTC, so a transfer booked at 23:30 local time counts on the right day. An account with no opening date returns `accountAgeDays: null` (no signal) instead of a guess.
+- In this portfolio the features are read from the mock core bank (`MockAccountActivityAdapter`, `local`/`test` profiles); a real deployment would implement `AccountActivityPort` against the bank's data.
+
 ## Where things are
 
 | Item | Location |
 | --- | --- |
-| Migrations | `src/main/resources/db/migration` (V1-V4, V6-V8), `db/migration-local` (V5 mock core bank, V9 mock bank credits, `local`/`test` profiles only). The next production migration is **V10** |
+| Migrations | `src/main/resources/db/migration` (V1-V4, V6-V8), `db/migration-local` (V5 mock core bank, V9 mock bank credits, V10 account opening date, `local`/`test` profiles only). The next production migration is **V11** |
 | Avro classes | generated from `../../contracts/events` into `target/generated-sources/avro` |
 | Architecture rules | `src/test/java/.../architecture/ArchitectureTest.java` |
 | HTTP contract | [`contracts/openapi/payment.yaml`](../../contracts/openapi/payment.yaml) |
