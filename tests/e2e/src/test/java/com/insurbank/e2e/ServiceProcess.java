@@ -1,6 +1,7 @@
 package com.insurbank.e2e;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,6 +15,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -27,6 +31,9 @@ final class ServiceProcess implements AutoCloseable {
 
     private static final HttpClient HTTP =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private static final int PORT_RANGE_START = 20000;
+    private static final int PORT_RANGE_END = 29999;
+    private static final Set<Integer> ASSIGNED_PORTS = ConcurrentHashMap.newKeySet();
 
     private final String name;
     private final int port;
@@ -145,11 +152,28 @@ final class ServiceProcess implements AutoCloseable {
         return ProcessHandle.current().info().command().orElse("java");
     }
 
+    /**
+     * Cổng HTTP cho một pod, chọn ngẫu nhiên trong {@link #PORT_RANGE_START}-{@link #PORT_RANGE_END}.
+     *
+     * <p>Không dùng {@code new ServerSocket(0)}: cổng đó nằm trong dải cổng động của hệ điều hành (Windows 49152-65535,
+     * Linux 32768-60999), và từ lúc trả cổng tới lúc service bind (15-30 s khởi động Spring) thì kết nối ra ngoài của
+     * chính các pod (JDBC, Kafka, Redis) có thể được cấp đúng cổng ấy: pod chết vì "Port ... already in use". Dải
+     * 20000-29999 nằm ngoài dải động của cả hai hệ điều hành nên không kết nối nào tự nhận cổng ở đây; cổng đã cấp
+     * được nhớ lại để hai pod không trùng nhau.
+     */
     private static int freePort() throws IOException {
-        try (ServerSocket socket = new ServerSocket(0)) {
-            socket.setReuseAddress(true);
-            return socket.getLocalPort();
+        for (int attempt = 0; attempt < 200; attempt++) {
+            int port = ThreadLocalRandom.current().nextInt(PORT_RANGE_START, PORT_RANGE_END + 1);
+            if (!ASSIGNED_PORTS.add(port)) {
+                continue;
+            }
+            try (ServerSocket socket = new ServerSocket(port, 1, InetAddress.getLoopbackAddress())) {
+                return socket.getLocalPort();
+            } catch (IOException inUse) {
+                // Có tiến trình khác đang giữ, hoặc cổng thuộc dải hệ điều hành dành riêng: thử cổng khác
+            }
         }
+        throw new IOException("Không tìm được cổng trống trong " + PORT_RANGE_START + "-" + PORT_RANGE_END);
     }
 
     private static void pause(Duration duration) {
