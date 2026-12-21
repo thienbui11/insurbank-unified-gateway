@@ -76,7 +76,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 ## Còn lại
 
 - Phát hành hợp đồng, sinh lịch kỳ phí, API tra cứu (`contracts/openapi/policy.yaml`, gồm `remaining-limit`), job dọn outbox/inbox (giống `HousekeepingJob` của Payment).
-- Tuần 10 còn lại: Keycloak + Gateway BFF + trang web (10b), e2e hồ sơ H1/H5 với AI stub (10c).
+- Tuần 10 còn lại: e2e hồ sơ H1/H5 với AI stub (10c). Keycloak, Gateway BFF và trang web đã xong ở 10b (`services/api-gateway/CLAUDE.md`).
 - Hoàn hạn mức khi chi tiền thất bại hẳn (ngoài phạm vi tuần 9).
 - Câu hỏi mở Q3 (hoàn tiền) và Q4 (kỳ đầu của `PENDING_ISSUE`) trong `docs/architecture.md`.
 

@@ -262,7 +262,7 @@ Theo đúng khuôn worker OCR bên AI và ADR-0007:
 - **Ollama trên CPU chậm** (OCR có thể vài phút): demo nên dùng Gemini cho ảnh `SYNTHETIC`; trang hiện tiến độ để chờ không bị coi là treo. Ghi thời gian thật vào báo cáo demo.
 - **Keycloak chạy dev mode, H2 trong container:** chỉ cho local; production cần DB riêng, TLS, không `start-dev`.
 - **D3 chưa chốt:** nếu Thien chốt ngưỡng 10 triệu, H1 sẽ sang `AWAITING_REVIEW`; luật tự duyệt ở mục 5.3 chỉ cần thêm một điều kiện.
-- **Nhãn README "Week 6 of 12"** đã cập nhật thành "Week 10 of 12" ở 10a; runbook demo vẫn ở 10b.
+- **Nhãn README "Week 6 of 12"** đã cập nhật thành "Week 10 of 12" ở 10a; runbook demo thêm ở 10b (mục "Claim demo runbook" của `README.md`).
 
 ## 10. Để lại cho người hiện thực
 
@@ -282,3 +282,24 @@ Ghi lại để người đọc thiết kế không ngạc nhiên khi đọc cod
 | IT Policy dùng MockWebServer | AI, Payment và endpoint token giả bằng `HttpServer` của JDK (`ServiceStubs`) | Không thêm thư viện test; stub giữ đúng các điểm hợp đồng dễ sai (411 khi thiếu `Content-Length`, 401 khi thiếu Bearer, trả lại bản đã lưu theo khóa) |
 | `failure_code VARCHAR(40)` | `VARCHAR(60)`; mã AI chỉ nhận dạng `[A-Za-z0-9_.-]{1,56}` | Mã OCR có tiền tố `OCR_` cộng mã của AI; văn bản tùy ý từ dịch vụ khác không vào cột |
 | `client_id VARCHAR(255)` | `VARCHAR(64)` | Khớp giới hạn `azp`/`sub` mà `ClaimController` của 9a đã kiểm |
+
+## 12. Điểm lệch khi hiện thực 10b
+
+Cùng mục đích như mục 11. Không điểm nào đổi kiến trúc hay ADR.
+
+| Thiết kế | Hiện thực | Vì sao |
+| --- | --- | --- |
+| Realm có scope `claims:approve:auto`, client `policy-service` có `ai:use` | Không tạo hai scope này | Chưa có client nào của realm dùng: job tự duyệt của 10a chạy trong Policy (không qua scope), AI chỉ kiểm chữ ký, `iss`, `exp`, `sub`. Scope thừa là quyền cấp sẵn mà không ai kiểm. Thêm khi có client hệ thống gọi API duyệt của 9a |
+| Không nói tới scope mặc định | Realm khai báo luôn client scope `basic` (mapper `sub`) và `profile` | Khi file import liệt kê `clientScopes`, Keycloak không tự tạo scope mặc định nữa; thiếu `basic` thì access token không có `sub`, mà Policy lấy `submittedBy` và Gateway lấy khóa rate limit từ `sub` |
+| Scope cấp theo người dùng | Scope chỉ đi qua vai trò: `claims:submit` ↔ `claims-submitter`, `claims:approve` ↔ `claims-approver`, client `fullScopeAllowed = false` | Keycloak chỉ đưa client scope có role scope mapping vào token khi người dùng giữ vai trò đó (đã kiểm trên Keycloak thật: `officer` không có `claims:approve`) |
+| Trang web tự biết người dùng và scope | Endpoint `GET /api/me` của Gateway trả `username` và danh sách scope, không trả token | BFF không đưa token cho JavaScript; trang cần biết scope để hiện nút Duyệt (Policy vẫn kiểm lại scope, nút chỉ là giao diện) |
+| Rate limit theo `sub` | Khóa = `routeId:sub`; thêm giới hạn 20/40 cho `/api/payment/**` (cấu hình cũ của Gateway đã có) | `RequestRateLimiter` chỉ dùng giá trị của `KeyResolver` làm khóa, không tự thêm route; thiếu `routeId` thì poll trạng thái chi tiêu chung xô với nộp hồ sơ |
+| `TokenRelay` mặc định | Authorized client lưu trong `WebSession` (`WebSessionServerOAuth2AuthorizedClientRepository`) | Kho mặc định giữ token trong bộ nhớ theo tên người dùng, sống lâu hơn phiên; lưu theo phiên thì đăng xuất hoặc hết phiên là token mất theo. Phiên vẫn ở bộ nhớ nên Gateway chạy **một instance**; nhiều instance cần Spring Session Redis |
+| Không nói tới đăng xuất | `POST /logout` (có CSRF) hủy phiên Gateway rồi chuyển sang `end_session` của Keycloak (RP-initiated logout) | Chỉ hủy phiên Gateway thì lần đăng nhập sau Keycloak tự đăng nhập lại bằng phiên SSO cũ, không đổi được người dùng `officer` ↔ `reviewer` |
+| Không nói tới header chuyển tiếp | Gateway bỏ `Cookie` và `X-XSRF-TOKEN` trước khi chuyển xuống service; thêm CSP chặt (`script-src 'self'`, không inline) | Service phía sau chỉ cần Bearer token, không cần mã phiên của trình duyệt; CSP chặn script lạ nếu có chỗ lọt XSS |
+| Thẻ đặc trưng hành vi (H5) | Thẻ hiện `behaviorStatus` và bằng chứng của tín hiệu `BEHAVIOR_ANOMALY` | Policy không lưu đặc trưng thô (chỉ lưu báo cáo AI), còn bằng chứng của tín hiệu đã nêu đủ con số cần giải thích |
+| Danh sách hợp đồng seed trên form | Ô chọn "ca demo" (H1, H4, H5, M4, E3, E2, tự nhập) điền sẵn `policyId`, quyền lợi, ngày, dữ kiện xe | Người demo không phải nhớ UUID; ảnh vẫn phải chọn tay vì trình duyệt không cho trang tự đọc file |
+| IT Gateway với Keycloak giả | `FakeKeycloak` (JDK `HttpServer`: discovery, JWKS, `/auth`, `/token` kiểm PKCE S256, `/logout`) + `KeycloakRealmTest` (unit, đọc thẳng file realm) | Không cần container Keycloak (khởi động 30-60 s) trong CI; Keycloak thật được kiểm tay: token `officer`, `reviewer`, `policy-service` có đúng `iss`, `sub`, `scope` |
+| Không nói tới CI Gateway | `.github/workflows/gateway-ci.yml` chạy `mvn verify` khi đổi `services/api-gateway/**` hoặc `infra/keycloak/**` | `KeycloakRealmTest` nằm ở Gateway nên sửa realm cũng phải chạy CI |
+| Demo E2: cả hai hồ sơ cùng thấy "còn 8 triệu", hồ sơ thứ hai `LIMIT_EXHAUSTED` | Với **một** instance Policy, hồ sơ thứ hai bị AI từ chối (`ANNUAL_LIMIT`) vì được thẩm định sau khi hồ sơ đầu đã duyệt | Job của mỗi pod xử lý hồ sơ lần lượt. Tiền vẫn đúng (chi một lần 8 triệu); đường khóa `policy` cần từ hai pod và đã có IT chứng minh. Xem [báo cáo demo](../evals/2026-12-claim-demo-week10.md) |
+| Demo chạy trên trang web với AI thật | Đã chạy đủ 6 ca qua Gateway với Keycloak thật và Ollama `qwen3-vl:4b-instruct` trên CPU; trình duyệt thay bằng script | OCR 8–12 phút mỗi ảnh, LLM 1–15 phút: phải nâng `CLAIM_AUDIT_TIMEOUT_SECONDS` và `insurbank.ai.assess-timeout` bằng tham số. Demo 6 phút cần Gemini hoặc GPU (báo cáo demo) |

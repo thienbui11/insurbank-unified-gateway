@@ -7,7 +7,7 @@ COMPOSE = docker compose -f infra/docker/docker-compose.yml --env-file .env
 help: ## Liệt kê các lệnh
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
 
-infra-up: ## Khởi động Postgres x3, Redis, Kafka, Schema Registry, Kafka UI
+infra-up: ## Khởi động Postgres x3, Redis, Kafka, Schema Registry, Kafka UI, Keycloak (9000)
 	$(COMPOSE) up -d
 
 infra-up-llm: ## Khởi động thêm Ollama (Vision LLM dự phòng)
@@ -31,7 +31,7 @@ build-payment: ## Build + test Payment Service
 build-policy: ## Build + test Policy Service
 	mvn -B -f services/policy-service/pom.xml verify
 
-build-gateway: ## Build API Gateway
+build-gateway: ## Build + test API Gateway (IT cần Docker cho Redis)
 	mvn -B -f services/api-gateway/pom.xml verify
 
 e2e: ## Test end-to-end: đóng gói jar Payment + Policy rồi chạy tests/e2e (cần Docker, không cần make infra-up)

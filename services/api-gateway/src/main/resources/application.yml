@@ -1,5 +1,14 @@
 server:
   port: 8080
+  reactive:
+    session:
+      # Phiên trình duyệt (BFF) nằm trong bộ nhớ Gateway: một instance cho demo. Nhiều pod cần Spring Session Redis.
+      # Ngắn hơn hoặc bằng SSO idle của Keycloak (30 phút) để không giữ phiên mà refresh token đã chết.
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}   # local chạy HTTP; production sau TLS đặt true
 
 spring:
   application:
@@ -11,6 +20,20 @@ spring:
       password: ${REDIS_PASSWORD:}
   security:
     oauth2:
+      # Phiên trình duyệt: Gateway là OAuth2 client (Authorization Code + PKCE). Token không bao giờ tới JavaScript.
+      client:
+        registration:
+          keycloak:
+            provider: keycloak
+            client-id: ${GATEWAY_CLIENT_ID:insurbank-web}
+            client-secret: ${GATEWAY_CLIENT_SECRET:}
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: openid,profile
+        provider:
+          keycloak:
+            issuer-uri: ${JWT_ISSUER_URI:http://localhost:9000/realms/insurbank}
+      # Client ngoài gọi /api/** bằng Bearer token: Gateway kiểm token như mọi service
       resourceserver:
         jwt:
           issuer-uri: ${JWT_ISSUER_URI:http://localhost:9000/realms/insurbank}
@@ -19,33 +42,52 @@ spring:
       server:
         webflux:
           default-filters:
-            - DedupeResponseHeader=Access-Control-Allow-Origin
+            # Cookie phiên và CSRF chỉ có nghĩa ở Gateway: không chuyển xuống service (không lộ phiên vào log phía sau)
+            - RemoveRequestHeader=Cookie
+            - RemoveRequestHeader=X-XSRF-TOKEN
           routes:
+            # Lệnh tốn tài nguyên (ảnh lên AI, quyết định tiền): giới hạn theo người dùng và kích thước body.
+            # Đứng trước route policy chung: Gateway chọn route khớp đầu tiên.
+            - id: claim-commands
+              uri: ${POLICY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Method=POST
+                - Path=/api/policy/v1/claims,/api/policy/v1/claims/{claimId}/review
+              filters:
+                - name: RequestSize
+                  args:
+                    maxSize: 6MB
+                - name: RequestRateLimiter
+                  args:
+                    key-resolver: "#{@userPerRouteKeyResolver}"
+                    redis-rate-limiter.replenishRate: ${CLAIM_COMMANDS_REPLENISH_RATE:1}
+                    redis-rate-limiter.burstCapacity: ${CLAIM_COMMANDS_BURST_CAPACITY:5}
+                - TokenRelay=
+                - StripPrefix=2
             - id: policy-service
               uri: ${POLICY_SERVICE_URL:http://localhost:8081}
               predicates:
-                - Path=/policy/**
+                - Path=/api/policy/**
               filters:
-                - StripPrefix=1
+                - TokenRelay=
+                - StripPrefix=2
             - id: payment-service
               uri: ${PAYMENT_SERVICE_URL:http://localhost:8082}
               predicates:
-                - Path=/payment/**
+                - Path=/api/payment/**
               filters:
-                - StripPrefix=1
                 - name: RequestRateLimiter
                   args:
+                    key-resolver: "#{@userPerRouteKeyResolver}"
                     redis-rate-limiter.replenishRate: 20
                     redis-rate-limiter.burstCapacity: 40
-            - id: ai-service
-              uri: ${AI_SERVICE_URL:http://localhost:8083}
-              predicates:
-                - Path=/ai/**
-              filters:
-                - StripPrefix=1
+                - TokenRelay=
+                - StripPrefix=2
+            # AI Service không có route: chỉ Policy gọi AI (token dịch vụ), trình duyệt không bao giờ gọi thẳng.
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,gateway
+        # Không mở actuator `gateway`: bảng route lộ địa chỉ nội bộ của service
+        include: health,info,prometheus

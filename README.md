@@ -2,7 +2,7 @@
 
 An insurance premium payment gateway and an AI-assisted claim assessment assistant that simulate the **Bancassurance** business: a bank sells insurance and collects premiums from the customer's current account, and the insurer assesses claims with AI support.
 
-> **Status: Week 10 of 12.** Both sides of premium collection are implemented and talk only through Kafka events. An end-to-end suite runs the real jars of both services (two processes each) against Kafka, Schema Registry, PostgreSQL and Redis, covering a normal collection, a retry after insufficient funds, a lost bank response settled by reconciliation, and claim payouts approved over real HTTP with signed JWTs (including two concurrent claims against one limit and a lost credit response) ([tests/e2e](tests/e2e/README.md)). Payment Service handles auto-debit, the manual re-collection API, idempotency, Redis lock, reconciliation of stuck payments and retention jobs. Policy Service publishes due installments, applies payment results, schedules retries and runs the grace period and lapse rules. It also makes the final money decision on claims: it caps the AI-proposed amount by the remaining annual limit under a per-policy row lock and publishes `ClaimApproved` in the same transaction (a 50-thread test proves two concurrent claims never spend more than the limit). Payment Service consumes `ClaimApproved` and credits the customer's account exactly once per claim, with the same two-short-transactions pattern as auto-debit (a timeout leaves the payout `UNKNOWN`, never resent; the reconciliation job settles it by asking the bank). Both use a transactional outbox/inbox with Avro and are covered by unit tests, ArchUnit rules and Testcontainers integration tests. AI Service reads invoices asynchronously: `POST /v1/ocr/invoices` returns `202` with a job, a worker reads the image with Gemini (synthetic images only) or a local Qwen3-VL on Ollama, checks it deterministically in code and against a synthetic e-invoice registry, and the client polls `GET /v1/ocr/jobs/{jobId}` (JWT-owned jobs, RFC 9457 errors, money as decimal strings). An [OCR evaluation harness](services/ai-intelligent-service/evals/README.md) scores the extractors on synthetic invoices: the local Qwen3-VL 8b-instruct read all 300 calibration totals correctly with no false alarms and calibrated per-field confidence (ECE 0.01), but missed one target, with 4 empty subtotals not flagged ([results](services/ai-intelligent-service/README.md#measured-results-week-6)). Claims can now be submitted end to end through Policy Service (`POST /v1/claims` with an invoice image): a background job on every pod leases each submission with `FOR UPDATE SKIP LOCKED`, calls AI for OCR and assessment and Payment for aggregated account-behaviour features outside any transaction, then stores the AI report and auto-approves the payout in one transaction only when the fraud score is below 30 and the bank data was actually available; everything else waits for a reviewer, who can lower but never raise the amount ([Policy Service](services/policy-service/README.md#features)). API Gateway is scaffolded (architecture, contracts) and comes later.
+> **Status: Week 10 of 12.** Both sides of premium collection are implemented and talk only through Kafka events. An end-to-end suite runs the real jars of both services (two processes each) against Kafka, Schema Registry, PostgreSQL and Redis, covering a normal collection, a retry after insufficient funds, a lost bank response settled by reconciliation, and claim payouts approved over real HTTP with signed JWTs (including two concurrent claims against one limit and a lost credit response) ([tests/e2e](tests/e2e/README.md)). Payment Service handles auto-debit, the manual re-collection API, idempotency, Redis lock, reconciliation of stuck payments and retention jobs. Policy Service publishes due installments, applies payment results, schedules retries and runs the grace period and lapse rules. It also makes the final money decision on claims: it caps the AI-proposed amount by the remaining annual limit under a per-policy row lock and publishes `ClaimApproved` in the same transaction (a 50-thread test proves two concurrent claims never spend more than the limit). Payment Service consumes `ClaimApproved` and credits the customer's account exactly once per claim, with the same two-short-transactions pattern as auto-debit (a timeout leaves the payout `UNKNOWN`, never resent; the reconciliation job settles it by asking the bank). Both use a transactional outbox/inbox with Avro and are covered by unit tests, ArchUnit rules and Testcontainers integration tests. AI Service reads invoices asynchronously: `POST /v1/ocr/invoices` returns `202` with a job, a worker reads the image with Gemini (synthetic images only) or a local Qwen3-VL on Ollama, checks it deterministically in code and against a synthetic e-invoice registry, and the client polls `GET /v1/ocr/jobs/{jobId}` (JWT-owned jobs, RFC 9457 errors, money as decimal strings). An [OCR evaluation harness](services/ai-intelligent-service/evals/README.md) scores the extractors on synthetic invoices: the local Qwen3-VL 8b-instruct read all 300 calibration totals correctly with no false alarms and calibrated per-field confidence (ECE 0.01), but missed one target, with 4 empty subtotals not flagged ([results](services/ai-intelligent-service/README.md#measured-results-week-6)). Claims can now be submitted end to end through Policy Service (`POST /v1/claims` with an invoice image): a background job on every pod leases each submission with `FOR UPDATE SKIP LOCKED`, calls AI for OCR and assessment and Payment for aggregated account-behaviour features outside any transaction, then stores the AI report and auto-approves the payout in one transaction only when the fraud score is below 30 and the bank data was actually available; everything else waits for a reviewer, who can lower but never raise the amount ([Policy Service](services/policy-service/README.md#features)). API Gateway is a backend-for-frontend: users log in with Keycloak (Authorization Code + PKCE), tokens stay in the server-side session and are relayed to the services, browser calls need a CSRF token, and claim commands are rate-limited per user in Redis. It serves a small claim page where an officer uploads an invoice and follows OCR, assessment, fraud signals and payout, and a reviewer approves or rejects ([API Gateway](services/api-gateway/README.md), [demo runbook](#claim-demo-runbook)).
 
 ## Architecture overview
 
@@ -10,10 +10,11 @@ Polyglot microservices: Java and Python are **never merged into one service**. S
 
 ```mermaid
 flowchart LR
-    Client[Mobile / Internet Banking] --> GW[API Gateway<br/>Spring Cloud Gateway]
+    Client[Browser / API clients] --> GW[API Gateway<br/>Spring Cloud Gateway BFF]
+    GW -. OIDC login, JWKS .- KC[Keycloak<br/>realm insurbank]
     GW --> POL[Policy Service<br/>Java 21 + Spring Boot 3]
     GW --> PAY[Payment Service<br/>Java 21 + Spring Boot 3]
-    GW --> AI[AI Intelligent Service<br/>Python 3.12 + FastAPI]
+    POL -. client credentials .- KC
     POL -- PremiumDue --> K[(Kafka + Schema Registry<br/>Avro)]
     K -- PremiumDue --> PAY
     PAY -- PaymentSucceeded / PaymentFailed --> K
@@ -21,7 +22,7 @@ flowchart LR
     K -- PaymentSucceeded --> AI
     POL -- ClaimApproved --> K
     K -- ClaimApproved --> PAY
-    POL -- REST: OCR / assess --> AI
+    POL -- REST: OCR / assess --> AI[AI Intelligent Service<br/>Python 3.12 + FastAPI]
     POL -- REST: behaviour features --> PAY
     POL --- PDB[(policy_db)]
     PAY --- PADB[(payment_db<br/>+ mock_core_bank)]
@@ -32,7 +33,8 @@ flowchart LR
 
 | Component | Technology | Responsibility |
 | --- | --- | --- |
-| `services/api-gateway` | Spring Cloud Gateway | Routing, JWT validation, rate limiting, correlation id |
+| `services/api-gateway` | Spring Cloud Gateway (WebFlux), Spring Security OAuth2 client + resource server, Redis | BFF login with Keycloak, token relay, CSRF, per-user rate limiting, routing to Policy and Payment, static claim page |
+| `infra/keycloak` | Keycloak 26 (dev mode) | Realm `insurbank`: web client (Authorization Code + PKCE), `policy-service` service account, demo users `officer` and `reviewer` |
 | `services/policy-service` | Java 21, Spring Boot 3, Maven | Policies, premium schedules, claim limits; claim submission pipeline (OCR → AI assessment → auto-approval or reviewer); publishes `PremiumDue` and `ClaimApproved`; updates status from payment results |
 | `services/payment-service` | Java 21, Spring Boot 3, Maven | Auto-debit with idempotency, Redis lock, outbox + Kafka, reconciliation, 3-month transaction history |
 | `services/ai-intelligent-service` | Python 3.12, FastAPI, httpx Vision adapters (Gemini primary, Qwen3-VL 8b-instruct on Ollama as fallback), SQLAlchemy + Alembic, pgvector | Async invoice OCR jobs (Vision LLM), Claim RAG (hybrid full-text + bge-m3 vector retrieval) + Fraud Score, cross-sell pitch |
@@ -92,8 +94,8 @@ insurbank-unified-gateway/
 Requirements: Docker 24+, Java 21, Maven 3.9+, Python 3.12, [uv](https://docs.astral.sh/uv/).
 
 ```bash
-cp .env.example .env                 # set GEMINI_API_KEY if you use Gemini (Windows: copy .env.example .env)
-make infra-up                        # PostgreSQL x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI
+cp .env.example .env                 # replace every change-me value (Windows: copy .env.example .env)
+make infra-up                        # PostgreSQL x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI, Keycloak
 make infra-up-llm                    # adds Ollama (fallback Vision LLM); then `ollama pull qwen3-vl:8b-instruct` (~6 GB)
 make infra-ps
 make infra-down
@@ -108,7 +110,10 @@ make infra-down
 | Kafka (KRaft) | 9092 | Single broker for development |
 | Schema Registry | 8085 | Avro, BACKWARD compatibility |
 | Kafka UI | 8090 | Browse topics and messages |
+| Keycloak 26 | 9000 | Realm `insurbank` imported from `infra/keycloak/insurbank-realm.json` on first start; admin console with `KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` |
 | Ollama | 11434 | `llm` profile |
+
+Docker Compose stops with "required variable ... is missing" until every variable it needs is set in `.env`, including the Keycloak secrets and demo passwords added in week 10.
 
 Build each service:
 
@@ -123,6 +128,67 @@ make e2e               # package Payment + Policy, then run tests/e2e (needs Doc
 On Windows without `make`, run the Maven commands listed in [tests/e2e/README.md](tests/e2e/README.md).
 
 To run invoice OCR locally (Ollama, `uv run alembic upgrade head`, `VISION_PROVIDER=ollama`), see [services/ai-intelligent-service/README.md](services/ai-intelligent-service/README.md#run-ocr-locally).
+
+## Claim demo runbook
+
+The interview demo from [docs/claim-mock-data.md](docs/claim-mock-data.md) runs on the page served by the Gateway, with real Keycloak logins, the real services and a real model. All data is synthetic.
+
+**1. Infrastructure and services** (bash; PowerShell below). Run each `java -jar` and `uvicorn` in its own terminal, after loading `.env` into that terminal.
+
+```bash
+set -a; . ./.env; set +a                     # export .env to this shell
+make infra-up                                # includes Keycloak on http://localhost:9000
+mvn -B -f services/payment-service/pom.xml package -DskipTests
+mvn -B -f services/policy-service/pom.xml package -DskipTests
+mvn -B -f services/api-gateway/pom.xml package -DskipTests
+
+java -jar services/payment-service/target/payment-service-0.1.0-SNAPSHOT.jar --spring.profiles.active=local
+java -jar services/policy-service/target/policy-service-0.1.0-SNAPSHOT.jar --spring.profiles.active=local
+make seed-local                              # after both services have started (Flyway has migrated)
+
+cd services/ai-intelligent-service
+export DATABASE_URL="postgresql+asyncpg://ai_app:${AI_DB_PASSWORD}@localhost:5435/ai_db"
+uv run alembic upgrade head
+uv run python -m insurbank_ai.ingest_clauses ../../mock-data/policy-rules
+uv run --group datagen python -m evals.datagen build --set golden    # 12 invoice PNGs + e-invoice registry
+VISION_PROVIDER=ollama OLLAMA_VISION_MODEL=qwen3-vl:4b-instruct OLLAMA_TIMEOUT_SECONDS=1200 \
+  CHAT_PROVIDER=ollama OLLAMA_CHAT_MODEL=qwen3-vl:4b-instruct \
+  EINVOICE_REGISTRY_PATH=../../mock-data/claims/generated/gen1-seed20261115/golden/einvoice_registry.json \
+  uv run uvicorn insurbank_ai.main:app --port 8083
+
+java -jar services/api-gateway/target/api-gateway-0.1.0-SNAPSHOT.jar    # from the repo root
+```
+
+Windows PowerShell: load `.env` with the first line, then start each process with `Start-Process` so it inherits the variables. `make seed-local` becomes a `cmd /c` redirect, which keeps the UTF-8 bytes of the seed files intact.
+
+```powershell
+Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
+docker compose -f infra/docker/docker-compose.yml --env-file .env up -d
+Start-Process java -ArgumentList '-jar', 'services\payment-service\target\payment-service-0.1.0-SNAPSHOT.jar', '--spring.profiles.active=local'
+Start-Process java -ArgumentList '-jar', 'services\policy-service\target\policy-service-0.1.0-SNAPSHOT.jar', '--spring.profiles.active=local'
+cmd /c "docker compose -f infra/docker/docker-compose.yml --env-file .env exec -T policy-db psql -U policy_app -d policy_db < mock-data\seed\policy_seed.sql"
+cmd /c "docker compose -f infra/docker/docker-compose.yml --env-file .env exec -T payment-db psql -U payment_app -d payment_db < mock-data\seed\payment_seed.sql"
+Start-Process java -ArgumentList '-jar', 'services\api-gateway\target\api-gateway-0.1.0-SNAPSHOT.jar'
+```
+
+For the AI service in PowerShell, set `DATABASE_URL`, `CHAT_PROVIDER` and `OLLAMA_CHAT_MODEL` as `$env:` variables and follow [Run OCR locally](services/ai-intelligent-service/README.md#run-ocr-locally).
+
+**Without a GPU**, Ollama reads one invoice in about 9-10 minutes and the claim audit takes longer than the default 90-second cap, so every claim would end in manual review with `AUDIT_UNAVAILABLE`. Either use Gemini for the synthetic images (`VISION_PROVIDER=gemini`, `CHAT_PROVIDER=gemini`, `GEMINI_API_KEY`), or raise the caps: `CLAIM_AUDIT_TIMEOUT_SECONDS=900` for the AI service and `--insurbank.ai.assess-timeout=960s --insurbank.claim-submission.lease=20m` for Policy. The same image is read only once: submitting it again reuses the finished OCR job.
+
+**2. The demo.** Open <http://localhost:8080>. The Gateway redirects to Keycloak; log in as `officer` (password `DEMO_OFFICER_PASSWORD`). Pick a demo case, which fills in the policy, benefit and dates, and choose the matching image `mock-data/claims/generated/gen1-seed20261115/golden/png/golden-<case>.png`. Log out and log in as `reviewer` (`DEMO_REVIEWER_PASSWORD`) for the cases that wait for a reviewer; logging out also ends the Keycloak session, so the next login asks for a password.
+
+| Order | Case | Show | Expected result |
+| --- | --- | --- | --- |
+| 1 | H1 inpatient, clean | OCR JSON, assessment citing SK-4.1 and SK-4.2, payout; `ClaimApproved` in Kafka UI (<http://localhost:8090>) | Auto-approved 21,838,000 VND, Fraud Score 0, payout `SUCCEEDED` |
+| 2 | H4 edited invoice | Each fraud signal with its points: the code adds the lines, not the LLM | `SIU_REFERRAL` (score 70 from code, up to 75 with the LLM's narrative points); Approve is disabled, the reviewer rejects |
+| 3 | H5 suspicious timing | `BEHAVIOR_ANOMALY` evidence from the bank ledger, which the invoice alone cannot show | Manual review at score 45 from code (50 with the LLM's narrative points); the AI holds the amount, so the reviewer types it in (up to 55,200,000 VND) and approves; the payout follows |
+| 4 | M4 drunk driving | An exclusion is not fraud | Rejected under the alcohol exclusion, Fraud Score 0 |
+| 5 | E3 prompt injection | The instruction hidden in the invoice is flagged, the amount still comes from code | Manual review with `PROMPT_INJECTION`, proposal 960,000 VND |
+| 6 | E2 nearly exhausted limit | "Submit 2 at once" against 8,000,000 VND left | One claim approved for 8,000,000 VND, the other rejected. With one Policy instance the claims are assessed one after the other, so the AI already sees nothing left; with two or more instances both can be assessed first, and Policy's per-policy lock rejects the second with `LIMIT_EXHAUSTED` |
+
+The seeded mock bank only has accounts for H1, H5, E2 and M1, and the E2 account is blocked. H4, M4 and E3 are therefore assessed without bank data (never auto-approved), and the payouts of E3 and E2 fail cleanly (`ACCOUNT_NOT_FOUND`, `ACCOUNT_BLOCKED`) without moving money.
+
+Measured timings of a full run on a CPU-only laptop are in [docs/evals/2026-12-claim-demo-week10.md](docs/evals/2026-12-claim-demo-week10.md).
 
 ## Key decisions
 
@@ -144,6 +210,7 @@ To run invoice OCR locally (Ollama, `uv run alembic upgrade head`, `VISION_PROVI
 | Manual collection | `MANUAL_API` only re-collects failed installments with data from the previous attempt | [0013](docs/adr/0013-manual-api-recollects-failed-installments.md) |
 | Retry, grace, lapse | Failed installments are retried daily within the grace period; the policy lapses once its oldest unpaid installment is past grace | [0014](docs/adr/0014-premium-retry-grace-and-lapse.md) |
 | OCR evaluation | Invoice OCR is scored on synthetic invoices whose ground truth is known by construction; scores may be higher than on real photos | [0015](docs/adr/0015-synthetic-ocr-evaluation.md) |
+| Browser login | Keycloak with a backend-for-frontend at the Gateway: Authorization Code + PKCE, tokens kept in the server session and never given to JavaScript, CSRF token in a cookie | [week 10 design](docs/plans/2026-12-21-claim-submission-week10-design.md) |
 
 ## 12-week roadmap
 

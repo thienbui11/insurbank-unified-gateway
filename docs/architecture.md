@@ -17,7 +17,8 @@ Ba yêu cầu phi chức năng quan trọng nhất, theo thứ tự:
 ```mermaid
 flowchart TB
     subgraph Edge
-        GW[API Gateway<br/>Spring Cloud Gateway<br/>JWT, rate limit, correlation-id]
+        GW[API Gateway<br/>Spring Cloud Gateway BFF<br/>đăng nhập, token relay, CSRF, rate limit]
+        KC[Keycloak<br/>realm insurbank]
     end
     subgraph Java["Java 21 + Spring Boot 3 (Maven)"]
         POL[Policy Service]
@@ -33,7 +34,9 @@ flowchart TB
         R[(Redis 7)]
         K[(Kafka KRaft<br/>+ Schema Registry)]
     end
-    GW --> POL & PAY & AI
+    GW --> POL & PAY
+    GW -. OIDC .- KC
+    POL -- OCR, thẩm định --> AI
     POL --- PDB
     PAY --- PADB
     PAY --- R
@@ -172,7 +175,9 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 
 ## 8. Bảo mật
 
-- Gateway xác thực JWT (OAuth2 resource server), downstream xác thực lại token (zero trust nội bộ).
+- Người dùng đăng nhập bằng Keycloak (realm `insurbank`) qua Gateway theo mẫu BFF: Authorization Code + PKCE, token nằm trong phiên phía server, JavaScript không bao giờ thấy token; request từ trình duyệt cần CSRF token (cookie `XSRF-TOKEN`). Client ngoài gọi bằng Bearer, Gateway xác thực như resource server. Thiết kế: [tuần 10](plans/2026-12-21-claim-submission-week10-design.md) mục 3.4, 7, 12.
+- Gateway chuyển token người dùng xuống service (`TokenRelay`), service xác thực lại token (zero trust nội bộ) và tự kiểm scope (`claims:submit`, `claims:approve`). Scope chỉ cấp qua vai trò Keycloak.
+- Service gọi service bằng token client-credentials của chính mình (Policy → AI, Policy → Payment với scope `accounts:behavior:read`). AI Service không mở ra trình duyệt.
 - `client_id` của idempotency lấy từ claim JWT (`azp`/`sub`), không tin header do client tự gửi.
 - Không lưu PII thô: khách hàng chỉ là `customer_ref` (CIF), tài khoản là `debit_account_ref` (token).
 - Chỉ dữ liệu giả lập được gửi lên Gemini free tier (ADR-0016): văn bản đi qua `infrastructure/pii/masking.py`; ảnh không che PII được nên phải mang nhãn PNG `data_class=SYNTHETIC`, ảnh không nhãn chỉ đọc bằng Ollama local.
