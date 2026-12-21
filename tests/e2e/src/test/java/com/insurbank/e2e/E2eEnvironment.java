@@ -170,11 +170,6 @@ final class E2eEnvironment implements AutoCloseable {
         return aiStub;
     }
 
-    /** File trong repo (VD ảnh hóa đơn vàng trong {@code mock-data}). */
-    Path repoFile(String relativePath) {
-        return repoRoot.resolve(relativePath);
-    }
-
     /** Tổng số message đã vào các topic {@code .DLT}: luồng chạy đúng thì phải bằng 0. */
     long deadLetterCount() throws Exception {
         try (Admin admin = admin()) {

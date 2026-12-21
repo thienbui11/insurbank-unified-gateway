@@ -37,8 +37,8 @@ import java.util.regex.Pattern;
  * AI Intelligent Service giả cho e2e hồ sơ bồi thường (thiết kế Tuần 10, mục 3.5). Trả đúng hình dạng hợp đồng
  * {@code contracts/openapi/ai-service.yaml} cho ba endpoint Policy gọi, với báo cáo thẩm định của ca vàng H1 và H5.
  *
- * <p>Không OCR, không LLM: stub đọc nhãn PNG {@code doc_id} của ảnh vàng ({@code golden-H1}, {@code golden-H5}) để chọn
- * báo cáo, nên kết quả cố định và test chạy trong vài giây thay vì 10-25 phút trên CPU. Thứ được kiểm là những gì
+ * <p>Không OCR, không LLM: stub đọc nhãn PNG {@code doc_id} mà bộ sinh dữ liệu ghi lên ảnh vàng ({@code golden-H1},
+ * {@code golden-H5}) để chọn báo cáo, nên kết quả cố định và test chạy trong vài giây thay vì 10-25 phút trên CPU. Thứ được kiểm là những gì
  * Policy gửi đi, như AI thật kiểm:
  *
  * <ul>

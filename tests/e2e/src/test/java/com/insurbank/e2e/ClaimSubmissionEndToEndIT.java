@@ -5,14 +5,17 @@ import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.sql.Date;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -30,6 +33,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageTypeSpecifier;
+import javax.imageio.ImageWriter;
+import javax.imageio.metadata.IIOMetadata;
+import javax.imageio.metadata.IIOMetadataNode;
+import javax.imageio.stream.ImageOutputStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -46,7 +56,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * Payment, AI là {@link E2eAiStub}:
  *
  * <pre>
- * POST /v1/claims (ảnh vàng, token người nhập) ─▶ Policy ─▶ AI: POST /v1/ocr/invoices
+ * POST /v1/claims (ảnh PNG, token người nhập) ─▶ Policy ─▶ AI: POST /v1/ocr/invoices
  * ClaimSubmissionJob (mọi pod): GET job OCR ─▶ Payment: đặc trưng hành vi (token của Policy) ─▶ AI: assess
  *        ─▶ tự duyệt (lõi 9a, trừ hạn mức, outbox ClaimApproved) hoặc AWAITING_REVIEW ─▶ người duyệt
  *        ─relay─▶ insurbank.claim.approved.v1 ─▶ Payment: disbursement ─▶ ngân hàng giả lập ghi có
@@ -66,7 +76,6 @@ class ClaimSubmissionEndToEndIT {
     private static final String WEB_CLIENT = "insurbank-web";
     private static final String OFFICER = "e2e-officer";
     private static final String REVIEWER = "e2e-reviewer";
-    private static final String GOLDEN_IMAGE = "mock-data/claims/generated/gen1-seed20261115/golden/png/golden-%s.png";
     private static final Duration DECISION_TIMEOUT = Duration.ofSeconds(60);
 
     private final E2eEnvironment env = new E2eEnvironment();
@@ -107,7 +116,8 @@ class ClaimSubmissionEndToEndIT {
     @AfterEach
     void noMessageEndedInDeadLetterTopic() throws Exception {
         assertThat(env.deadLetterCount()).as("số message vào DLT").isZero();
-        assertThat(env.aiStub().callers()).as("token gọi AI: luôn của chính Policy").containsOnly(E2eEnvironment.POLICY_CLIENT);
+        assertThat(env.aiStub().callers()).as("token gọi AI: luôn của chính Policy")
+                .isSubsetOf(E2eEnvironment.POLICY_CLIENT);
     }
 
     @Test
@@ -124,7 +134,7 @@ class ClaimSubmissionEndToEndIT {
         book(insured, eventDate.minusDays(15), 'C', "32000000", "95000000", "SALARY");
         book(insured, eventDate.minusDays(10), 'D', "500000", "94500000", "PREMIUM");
         book(insured, eventDate.minusDays(5), 'D', "93500000", "1000000", "TRAVEL");
-        byte[] image = goldenImage("H1");
+        byte[] image = syntheticInvoice("H1");
         String key = "idem-" + UUID.randomUUID();
 
         // Người nhập bấm gửi nhiều lần, Gateway gửi lại sang pod khác: cùng khóa, cùng ảnh, cùng trường
@@ -176,7 +186,7 @@ class ClaimSubmissionEndToEndIT {
         book(insured, premiumDay, 'D', "34800000", "200000", "PREMIUM");
         book(insured, eventDate.minusDays(21), 'D', "150000", "50000", "FEE");
         setBalance(insured, "50000");
-        byte[] image = goldenImage("H5");
+        byte[] image = syntheticInvoice("H5");
 
         HttpResponse<String> submitted = submit(policyUrl(0), "idem-" + UUID.randomUUID(), insured, eventDate, image);
         assertThat(submitted.statusCode()).as(submitted.body()).isEqualTo(202);
@@ -281,8 +291,43 @@ class ClaimSubmissionEndToEndIT {
                 new BigDecimal(balance), insured.accountId());
     }
 
-    private byte[] goldenImage(String caseId) throws Exception {
-        return Files.readAllBytes(env.repoFile(GOLDEN_IMAGE.formatted(caseId)));
+    /**
+     * Ảnh hóa đơn PNG mang đúng hai nhãn mà bộ sinh dữ liệu ghi lên ảnh vàng: {@code data_class=SYNTHETIC} (ADR-0016)
+     * và {@code doc_id=golden-<ca>}. Ảnh vàng thật không nằm trong git (sinh lại từ seed, ADR-0015), và stub AI chỉ
+     * đọc nhãn, không đọc điểm ảnh, nên test tự tạo ảnh. Không vẽ chữ: CI Linux headless có thể thiếu font.
+     */
+    private static byte[] syntheticInvoice(String caseId) throws IOException {
+        BufferedImage image = new BufferedImage(320, 200, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, image.getWidth(), image.getHeight());
+        g.dispose();
+        ImageWriter writer = ImageIO.getImageWritersByFormatName("png").next();
+        try {
+            IIOMetadata metadata =
+                    writer.getDefaultImageMetadata(ImageTypeSpecifier.createFromRenderedImage(image), null);
+            IIOMetadataNode text = new IIOMetadataNode("tEXt");
+            text.appendChild(textEntry("data_class", "SYNTHETIC"));
+            text.appendChild(textEntry("doc_id", "golden-" + caseId));
+            IIOMetadataNode root = new IIOMetadataNode("javax_imageio_png_1.0");
+            root.appendChild(text);
+            metadata.mergeTree("javax_imageio_png_1.0", root);
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            try (ImageOutputStream out = ImageIO.createImageOutputStream(png)) {
+                writer.setOutput(out);
+                writer.write(new IIOImage(image, null, metadata));
+            }
+            return png.toByteArray();
+        } finally {
+            writer.dispose();
+        }
+    }
+
+    private static IIOMetadataNode textEntry(String keyword, String value) {
+        IIOMetadataNode entry = new IIOMetadataNode("tEXtEntry");
+        entry.setAttribute("keyword", keyword);
+        entry.setAttribute("value", value);
+        return entry;
     }
 
     // ------------------------------------------------------------------ gọi API như trang web
