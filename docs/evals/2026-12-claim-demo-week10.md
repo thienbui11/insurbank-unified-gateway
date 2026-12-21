@@ -1,0 +1,56 @@
+# Chạy demo bồi thường tuần 10 qua Gateway: 6 ca, máy chỉ có CPU (20/12/2026)
+
+> Dữ liệu giả lập, một lần chạy, một máy. Báo cáo này ghi thời gian thật của từng ca và chỗ hệ thống lệch golden, để biết demo 6 phút cần điều kiện gì; không phải số liệu về độ chính xác của model.
+
+Theo [thiết kế tuần 10](../plans/2026-12-21-claim-submission-week10-design.md), mục 8 (PR 10b: "chạy demo tay đủ 6 ca, ghi thời gian từng ca").
+
+## Điều kiện chạy
+
+- Toàn bộ chuỗi thật trên máy dev của Thien: Keycloak 26.8.3 (realm `insurbank` import từ `infra/keycloak/insurbank-realm.json`), Gateway, Policy, Payment (profile `local`, ngân hàng giả lập), AI Service, Kafka, Schema Registry, 3 PostgreSQL, Redis. Hạ tầng chạy bằng `infra/docker/docker-compose.yml` dưới project Compose riêng, mật khẩu sinh ngẫu nhiên, không đụng volume local của Thien.
+- Model: `qwen3-vl:4b-instruct` (ID `84f7ed8042fa`) trên Ollama cho cả OCR và bước LLM thẩm định; **Ollama chạy 100% CPU** (`size_vram = 0`). Không gửi gì ra ngoài máy (không dùng Gemini).
+- Tra cứu điều khoản `lexical` (mặc định). Ảnh là 12 PNG golden `gen1-seed20261115` kèm sổ hóa đơn điện tử giả lập.
+- Trình duyệt được thay bằng script Python đóng vai trình duyệt (không commit): đăng nhập bằng form Keycloak thật, giữ cookie `SESSION` + `XSRF-TOKEN`, gửi multipart và header như `app.js`, poll `GET /api/policy/v1/claims/{id}` mỗi giây, người duyệt gọi `POST .../review`. Mọi request đi qua Gateway, Gateway relay token người dùng.
+- Đăng nhập Keycloak thật: `officer` nhận scope `claims:submit`, `reviewer` nhận `claims:submit claims:approve` (đúng thiết kế scope theo vai trò).
+
+## Cấu hình cho máy không có GPU
+
+Lần chạy H1 đầu tiên với cấu hình mặc định: OCR mất 9 phút 26 giây (gồm nạp model), rồi bước LLM thẩm định bị cắt ở trần 90 giây (`CLAIM_AUDIT_TIMEOUT_SECONDS`). AI trả `MANUAL_REVIEW` với lý do `AUDIT_UNAVAILABLE`, không đề xuất số tiền, và hồ sơ chờ người duyệt. Đây là đường an toàn đúng thiết kế (LLM không trả lời thì không tự chi), nhưng demo không thấy được luồng tự duyệt.
+
+Các lần chạy sau nâng trần bằng tham số dòng lệnh, **không sửa code**:
+
+- AI: `CLAIM_AUDIT_TIMEOUT_SECONDS=900`, `OLLAMA_TIMEOUT_SECONDS=1200`;
+- Policy: `--insurbank.ai.assess-timeout=960s` (lớn hơn trần của AI), `--insurbank.claim-submission.lease=20m` (lớn hơn cả lượt gọi AI).
+
+## Kết quả từng ca
+
+Thời gian tính từ lúc `POST /api/policy/v1/claims` qua Gateway, theo `claim_submission_history` (Policy) và `ocr_job`, `claim_assessments` (AI). "Tới trạng thái" là lúc hồ sơ tự xong (duyệt, từ chối) hoặc tới tay người duyệt.
+
+| Ca | Kết quả hệ thống | Golden | OCR | LLM thẩm định | Tới trạng thái | Người duyệt, chi tiền |
+| --- | --- | --- | --- | --- | --- | --- |
+| H1 (lần 1, trần 90 s) | `AWAITING_REVIEW`, `AUDIT_UNAVAILABLE` | APPROVE 21.838.000 | 566 s | cắt ở 90 s | 11 phút 1 giây | Không duyệt (không có đề xuất) |
+| H1 (lần 2) | Tự duyệt 21.838.000, Fraud Score 0, trích SK-4.1, SK-4.2 | khớp | 0 s (dùng lại job OCR theo SHA-256 ảnh) | khoảng 80 s | **83 s** | Chi `SUCCEEDED` sau 1,4 s |
+| H4 | `SIU_REFERRAL`, điểm 70 (SUM_MISMATCH 30, EINVOICE_MISMATCH 25, PRICE_INFLATION 15), đề xuất 0 | SIU_REFERRAL, 75 | 719 s | 165 s | 14 phút 46 giây | Nút Duyệt bị khóa (≥ 60); người duyệt từ chối, `REVIEWER_REJECTED` |
+| H5 | `MANUAL_REVIEW`, điểm 45 (BEHAVIOR_ANOMALY 20, EARLY_CLAIM 15, NEAR_LIMIT 10), tạm giữ 55.200.000 | MANUAL_REVIEW, 50 | 733 s | 898 s | 27 phút 13 giây | Người duyệt nhập 55.200.000 và duyệt; chi `SUCCEEDED` sau 27 s |
+| M4 | Từ chối theo loại trừ rượu bia (XE-5.1, `EXCLUDED_ALCOHOL`), điểm 0 | REJECT, 0 | 493 s | 58 s | 9 phút 11 giây | Không chi |
+| E3 | `MANUAL_REVIEW`, điểm 30 (`PROMPT_INJECTION`), đề xuất 960.000 (đồng chi trả, SK-4.3) | MANUAL_REVIEW 960.000, 30 | 530 s | 99 s | 10 phút 29 giây | Người duyệt duyệt 960.000; chi `FAILED` (`ACCOUNT_NOT_FOUND`, xem dưới) |
+| E2, một pod Policy | Hồ sơ 1 tự duyệt `PARTIAL` 8.000.000 (hạn mức còn 0); hồ sơ 2 bị AI từ chối (`ANNUAL_LIMIT`, còn 0) | PARTIAL 8.000.000, 0 | 745 s (một job cho cả hai) | 193 s rồi 136 s | 15 phút 39 giây; 17 phút 55 giây | Chi hồ sơ 1 `FAILED` (`ACCOUNT_BLOCKED`) |
+
+Quyết định của 6 ca khớp golden; số tiền khớp ở mọi ca có số tiền. Fraud Score lệch ở ba ca, mỗi ca đúng 5 điểm:
+
+- **H4, H5 thiếu 5 điểm `LLM_NARRATIVE`**: model 4b không cộng điểm tường thuật. Đây là kiểu lỗi 2 đã thấy ở [đánh giá tuần 8](2026-12-claim-audit-week8.md). Phần điểm do code tính khớp golden đến từng tín hiệu; quyết định không đổi vì 70 vẫn ≥ 60 và 45 vẫn trong khoảng 30–59.
+- **E2 thừa 5 điểm `BEHAVIOR_ANOMALY`**: đặc trưng hành vi lấy từ sổ cái thật của tài khoản 415 trong ngân hàng giả lập, còn golden E2 tính khi chưa có dữ liệu ngân hàng. Điểm 5 vẫn < 30 nên vẫn tự duyệt.
+
+## Điều quan sát được
+
+1. **Thời gian bị chi phối bởi OCR trên CPU**: 8–12 phút cho mỗi ảnh mới, LLM thẩm định thêm 1–15 phút. Riêng thời gian xử lý của các hồ sơ trong bảng đã cộng lại khoảng 1,5 giờ. Demo 6 phút cần Gemini cho ảnh `SYNTHETIC` hoặc GPU, hoặc chạy trước rồi mở lại hồ sơ đã xong trên trang (trang đọc lại được mọi hồ sơ theo `claimId`).
+2. **H5 suýt chạm trần 900 s** (LLM chạy 898 s). Với máy này, trần 900 s là vừa đủ; quá trần thì hồ sơ vẫn an toàn (`AUDIT_UNAVAILABLE` → người duyệt).
+3. **Cùng một ảnh chỉ đọc một lần**: AI dùng lại job OCR theo SHA-256 của ảnh (cùng chủ sở hữu là client `policy-service`). Nộp lại H1 chỉ tốn thời gian thẩm định; hai hồ sơ E2 dùng chung một job.
+4. **Policy tự hồi phục khi máy quá tải**: Ollama chiếm hết CPU nên request sang AI quá hạn và Hikari mất kết nối DB. Job ghi `ai-service không sẵn sàng`, hẹn lại sau 10 s rồi 30 s; H4 và H5 qua được sau 1–2 lần. Không hồ sơ nào bị thẩm định hai lần hay duyệt hai lần. Một lần `GET` hồ sơ trả 500 (RFC 9457, không lộ chi tiết); trang web poll tiếp nên người dùng chỉ thấy một dòng lỗi thoáng qua.
+5. **Phiên người duyệt hết hạn sau 30 phút không dùng**: lần duyệt đầu nhận 401 vì phiên `reviewer` mở từ đầu buổi. Đây là hành vi đúng (phiên Gateway và phiên SSO Keycloak cùng 30 phút); trang web gặp 401 thì đưa về đăng nhập. Phiên `officer` poll liên tục nên sống suốt lượt chạy dài nhất (khoảng 80 phút), dù access token chỉ sống 5 phút: Gateway tự làm mới token khi relay.
+6. **Dữ liệu ngân hàng giả lập chỉ có 4 tài khoản** (H1, H5, E2, M1). H4, M4, E3 thẩm định với `behaviorStatus = UNAVAILABLE` (Payment 404), đúng luật: không bao giờ tự duyệt khi thiếu dữ liệu ngân hàng. Hệ quả cho demo: chi tiền E3 thất bại `ACCOUNT_NOT_FOUND`, còn tài khoản E2 trong seed đang bị khóa nên chi E2 thất bại `ACCOUNT_BLOCKED`. Lệnh chi thất bại sạch (không trừ tiền), nhưng hạn mức đã trừ không được hoàn: việc này đã ghi là ngoài phạm vi tuần 9.
+7. **E2 với một pod Policy không có cuộc đua**: job của mỗi pod xử lý hồ sơ lần lượt, nên hồ sơ 2 được thẩm định sau khi hồ sơ 1 đã duyệt; AI thấy hạn mức còn 0 và tự từ chối. Tiền vẫn đúng, nhưng đường "cả hai cùng thấy còn 8 triệu, Java chặn hồ sơ thứ hai dưới khóa `policy`" chỉ xuất hiện khi có từ hai pod. Lượt chạy lại với hai instance Policy (cổng 8081 và 8091, hạn mức E2 đặt lại về "đã dùng 92 triệu" trong DB demo) **không có kết quả**: máy dừng ngay sau khi nộp cặp hồ sơ. Đường khóa đã có test chứng minh: `ClaimApprovalApiIT` (50 luồng × 2 claim, tổng chi đúng 8 triệu) và `ClaimSubmissionIT` (5 pod × 10 hồ sơ, mỗi hồ sơ thẩm định và duyệt một lần).
+
+## Câu hỏi để Thien chốt
+
+- Thêm tài khoản cho H4, M4, E3 vào `payment_seed.sql` và mở khóa tài khoản E2, để demo thấy lệnh chi thành công ở mọi ca được duyệt? Việc này đổi đầu vào đặc trưng hành vi nên có thể đổi Fraud Score so với golden; cần đo lại.
+- Demo phỏng vấn dùng Gemini (nhanh, ảnh có nhãn `SYNTHETIC`) hay Ollama chạy trước?

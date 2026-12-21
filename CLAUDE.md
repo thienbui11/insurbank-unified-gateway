@@ -25,14 +25,15 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | --- | --- |
 | `services/payment-service` | Java 21, Spring Boot 3.5, cổng 8082. Auto-debit, idempotency, Redis lock, outbox. DB `payment_db` (host 5434) |
 | `services/policy-service` | Java 21, cổng 8081. Hợp đồng, lịch kỳ phí, `DuePremiumJob`, hạn mức bồi thường. DB `policy_db` (host 5433) |
-| `services/api-gateway` | Spring Cloud Gateway, cổng 8080. JWT, rate limit Redis, route |
+| `services/api-gateway` | Spring Cloud Gateway, cổng 8080. BFF: đăng nhập Keycloak (Authorization Code + PKCE), `TokenRelay`, CSRF, Bearer cho client ngoài, rate limit Redis theo người dùng, trang web nộp/duyệt hồ sơ. Không route tới AI |
 | `services/ai-intelligent-service` | Python 3.12, FastAPI, cổng 8083. OCR, Claim RAG + Fraud Score, Cross-sell. DB `ai_db` pgvector (host 5435) |
 | `contracts/events/*.avsc` | Hợp đồng sự kiện Avro: **nguồn sự thật duy nhất** |
 | `contracts/openapi/*.yaml` | OpenAPI 3.1 của từng service |
 | `docs/architecture.md`, `docs/database-schema.md`, `docs/adr/` | Thiết kế đã chốt. Đọc ADR liên quan trước khi làm một tính năng |
 | `mock-data/` | Dữ liệu **giả lập**: seed SQL, 12 ca bồi thường `golden_cases.json` |
 | `tests/e2e` | Test end-to-end (Maven riêng): chạy jar thật của Policy + Payment (2 tiến trình mỗi service) trên Testcontainers. Không import code service, chỉ đọc DB/Kafka |
-| `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Ollama |
+| `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Keycloak (host **9000**), Ollama |
+| `infra/keycloak/insurbank-realm.json` | Realm `insurbank`: client `insurbank-web` (Gateway), `policy-service` (service account), người dùng demo `officer`, `reviewer`. Secret là placeholder `${...}` lấy từ `.env` |
 
 ## Lệnh
 
@@ -44,7 +45,10 @@ mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profil
 cd services/ai-intelligent-service && uv sync && uv run pytest && uv run ruff check . && uv run --group datagen mypy src evals
 make seed-local                                 # nạp mock data sau khi Flyway đã migrate
 make e2e                                        # đóng gói jar Payment + Policy rồi chạy tests/e2e (cần Docker)
+mvn -B -f services/api-gateway/pom.xml verify       # KeycloakRealmTest + GatewayBffIT (Keycloak giả, Redis Testcontainers)
 ```
+
+Chạy demo đủ luồng (Keycloak, 3 service, Gateway, trang web): mục "Claim demo runbook" trong `README.md`.
 
 ## Bất biến kiến trúc (KHÔNG được vi phạm)
 
