@@ -1,0 +1,163 @@
+{
+  "realm": "insurbank",
+  "displayName": "InsurBank (local demo)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      { "name": "claims-submitter", "description": "Nhân viên nhập hồ sơ bồi thường" },
+      { "name": "claims-approver", "description": "Người duyệt hồ sơ bồi thường" }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "Claim sub và auth_time (scope mặc định của Keycloak, khai báo lại vì realm tự liệt kê clientScopes)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "false", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": { "access.token.claim": "true", "introspection.token.claim": "true" }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "profile",
+      "description": "Tên đăng nhập (preferred_username) để trang web hiển thị người đang đăng nhập",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "claims:submit",
+      "description": "Nộp và xem hồ sơ bồi thường; chỉ vào token của người có role claims-submitter",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    },
+    {
+      "name": "claims:approve",
+      "description": "Duyệt hoặc từ chối hồ sơ chờ người duyệt; chỉ vào token của người có role claims-approver",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    },
+    {
+      "name": "accounts:behavior:read",
+      "description": "Đọc đặc trưng hành vi tài khoản ở Payment; chỉ client policy-service có scope này",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    }
+  ],
+  "scopeMappings": [
+    { "clientScope": "claims:submit", "roles": ["claims-submitter"] },
+    { "clientScope": "claims:approve", "roles": ["claims-approver"] }
+  ],
+  "defaultDefaultClientScopes": ["basic", "profile"],
+  "defaultOptionalClientScopes": [],
+  "clients": [
+    {
+      "clientId": "insurbank-web",
+      "name": "InsurBank web (BFF ở API Gateway)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${GATEWAY_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8080/login/oauth2/code/keycloak"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8080/"
+      },
+      "defaultClientScopes": ["basic", "profile", "claims:submit", "claims:approve"],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "policy-service",
+      "name": "Policy Service (gọi AI Service và Payment Service)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${POLICY_SERVICE_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": ["basic", "accounts:behavior:read"],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "officer",
+      "enabled": true,
+      "email": "officer@insurbank.local",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Officer",
+      "credentials": [{ "type": "password", "value": "${DEMO_OFFICER_PASSWORD}", "temporary": false }],
+      "realmRoles": ["claims-submitter"]
+    },
+    {
+      "username": "reviewer",
+      "enabled": true,
+      "email": "reviewer@insurbank.local",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Reviewer",
+      "credentials": [{ "type": "password", "value": "${DEMO_REVIEWER_PASSWORD}", "temporary": false }],
+      "realmRoles": ["claims-submitter", "claims-approver"]
+    }
+  ]
+}

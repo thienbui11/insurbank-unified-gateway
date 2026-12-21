@@ -133,6 +133,33 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
       KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
 
+  # ---------- Đăng nhập: Keycloak (tuần 10b) ----------
+  # Chế độ dev (H2 trong container, HTTP): chỉ cho local. Realm nạp một lần từ infra/keycloak lúc tạo container;
+  # sửa realm thì `docker compose ... up -d --force-recreate keycloak`. Issuer = http://localhost:9000/realms/insurbank
+  # khớp JWT_ISSUER_URI mặc định của mọi service (service chạy trên máy host, không trong Docker).
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start-dev", "--import-realm"]
+    ports: ["9000:8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Đặt KEYCLOAK_ADMIN_PASSWORD trong .env}
+      KC_HOSTNAME: http://localhost:9000
+      KC_HEALTH_ENABLED: "true"
+      # Placeholder trong insurbank-realm.json: không có secret nào nằm trong repo
+      GATEWAY_CLIENT_SECRET: ${GATEWAY_CLIENT_SECRET:?Đặt GATEWAY_CLIENT_SECRET trong .env}
+      POLICY_SERVICE_CLIENT_SECRET: ${POLICY_SERVICE_CLIENT_SECRET:?Đặt POLICY_SERVICE_CLIENT_SECRET trong .env}
+      DEMO_OFFICER_PASSWORD: ${DEMO_OFFICER_PASSWORD:?Đặt DEMO_OFFICER_PASSWORD trong .env}
+      DEMO_REVIEWER_PASSWORD: ${DEMO_REVIEWER_PASSWORD:?Đặt DEMO_REVIEWER_PASSWORD trong .env}
+    volumes:
+      - ../keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      # Image không có curl: hỏi cổng quản trị 9000 (trong container) bằng /dev/tcp của bash
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
   # ---------- Vision LLM dự phòng (ADR-0016). Bật bằng --profile llm ----------
   ollama:
     # Cùng phiên bản đã chạy spike Colab 2026-12-10 (log: "version 0.40.21"); Qwen3-VL cần Ollama >= 0.12.7.
