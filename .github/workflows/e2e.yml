@@ -7,6 +7,8 @@ on:
       - "services/payment-service/**"
       - "services/policy-service/**"
       - "contracts/events/**"
+      - "contracts/openapi/**"
+      - "mock-data/claims/generated/gen1-seed20261115/golden/png/**"
       - "tests/e2e/**"
       - ".github/workflows/e2e.yml"
   pull_request:
@@ -14,6 +16,8 @@ on:
       - "services/payment-service/**"
       - "services/policy-service/**"
       - "contracts/events/**"
+      - "contracts/openapi/**"
+      - "mock-data/claims/generated/gen1-seed20261115/golden/png/**"
       - "tests/e2e/**"
       - ".github/workflows/e2e.yml"
 

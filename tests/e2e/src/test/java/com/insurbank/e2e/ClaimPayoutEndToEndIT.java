@@ -303,47 +303,6 @@ class ClaimPayoutEndToEndIT {
 
     // ------------------------------------------------------------------ kiểm tra
 
-    /**
-     * Bất biến "không chi hai lần" nhìn từ ngân hàng: mỗi lệnh chi thành công đúng một lệnh ghi có, đúng một bút toán
-     * có, {@code bank_reference} khớp, số dư cuối đúng.
-     */
-    private void assertCreditedExactly(Insured insured, int credits, BigDecimal expectedBalance) {
-        List<Map<String, Object>> bankCredits = paymentDb().queryForList(
-                """
-                SELECT r.external_ref, r.bank_reference, d.bank_reference AS disbursement_ref
-                FROM mock_core_bank.credit_request r
-                JOIN mock_core_bank.account a ON a.id = r.account_id
-                LEFT JOIN payment.disbursement d ON d.id = r.external_ref
-                WHERE a.account_ref = ? AND r.result = 'SUCCEEDED'
-                """,
-                insured.accountRef());
-        assertThat(bankCredits).as("lệnh ghi có thành công ở ngân hàng").hasSize(credits).allSatisfy(credit ->
-                assertThat(credit.get("bank_reference")).isEqualTo(credit.get("disbursement_ref")));
-        assertThat(paymentDb().queryForObject(
-                        """
-                        SELECT count(*) FROM mock_core_bank.ledger_entry l
-                        JOIN mock_core_bank.account a ON a.id = l.account_id
-                        WHERE a.account_ref = ? AND l.direction = 'C' AND l.category = 'CLAIM_PAYOUT'
-                        """,
-                        Integer.class,
-                        insured.accountRef()))
-                .as("bút toán có")
-                .isEqualTo(credits);
-        assertThat(paymentDb().queryForObject(
-                        "SELECT balance FROM mock_core_bank.account WHERE account_ref = ?",
-                        BigDecimal.class,
-                        insured.accountRef()))
-                .as("số dư sau khi chi")
-                .isEqualByComparingTo(expectedBalance);
-    }
-
-    private List<String> disbursementStatuses(Insured insured) {
-        return paymentDb().queryForList(
-                "SELECT status FROM payment.disbursement WHERE policy_id = ? ORDER BY created_at, id",
-                String.class,
-                insured.policyId());
-    }
-
     private List<String> disbursementHistory(UUID disbursementId) {
         return paymentDb().queryForList(
                 """
@@ -359,6 +318,18 @@ class ClaimPayoutEndToEndIT {
                 "SELECT used_amount FROM policy.claim_limit WHERE policy_id = ? AND benefit = 'INPATIENT'",
                 BigDecimal.class,
                 insured.policyId());
+    }
+
+    private PayoutChecks payouts() {
+        return new PayoutChecks(env.paymentDb());
+    }
+
+    private List<String> disbursementStatuses(Insured insured) {
+        return payouts().disbursementStatuses(insured.policyId());
+    }
+
+    private void assertCreditedExactly(Insured insured, int credits, BigDecimal expectedBalance) {
+        payouts().assertCreditedExactly(insured.accountRef(), credits, expectedBalance);
     }
 
     private JdbcTemplate policyDb() {

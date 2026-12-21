@@ -76,7 +76,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 ## Còn lại
 
 - Phát hành hợp đồng, sinh lịch kỳ phí, API tra cứu (`contracts/openapi/policy.yaml`, gồm `remaining-limit`), job dọn outbox/inbox (giống `HousekeepingJob` của Payment).
-- Tuần 10 còn lại: e2e hồ sơ H1/H5 với AI stub (10c). Keycloak, Gateway BFF và trang web đã xong ở 10b (`services/api-gateway/CLAUDE.md`).
+- Tuần 10 đã xong 10a-10c: Keycloak, Gateway BFF và trang web ở 10b (`services/api-gateway/CLAUDE.md`), e2e hồ sơ H1/H5 ở 10c.
 - Hoàn hạn mức khi chi tiền thất bại hẳn (ngoài phạm vi tuần 9).
 - Câu hỏi mở Q3 (hoàn tiền) và Q4 (kỳ đầu của `PENDING_ISSUE`) trong `docs/architecture.md`.
 
@@ -104,4 +104,4 @@ V1-V6 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
   - `PolicyKafkaIT`: outbox → Kafka (`PremiumDue`, `ClaimApproved`), consumer, DLT.
   - `ClaimApprovalApiIT`: E2 50 luồng × 2 claim → tổng chi đúng 8 triệu; idempotency; quyền theo scope và Fraud Score; CHECK hạn mức.
   - `ClaimSubmissionIT` (AI, Payment, endpoint token giả bằng `support/ServiceStubs`, JDK `HttpServer`): nộp → tự duyệt → `ClaimApproved`; hợp đồng client AI (token, `Content-Length`, body assess); 5 pod × 10 hồ sơ mỗi hồ sơ thẩm định và duyệt một lần; mất hạn giữ; AI 5xx rồi hồi; Payment 404 → `AWAITING_REVIEW`; người duyệt (thiếu số, quá trần, SIU, từ chối, replay, 409); proxy OCR và 410.
-- End-to-end với Payment thật: `tests/e2e` (`make e2e`), xem README ở đó.
+- End-to-end với Payment thật: `tests/e2e` (`make e2e`), xem README ở đó. `ClaimSubmissionEndToEndIT` chạy hồ sơ nộp qua web H1 (tự duyệt) và H5 (đặc trưng hành vi → người duyệt) với AI giả `E2eAiStub`; Policy lấy token ở endpoint token của `E2eIssuer`. Đổi hợp đồng client AI/Payment hay luồng hồ sơ thì chạy lại.

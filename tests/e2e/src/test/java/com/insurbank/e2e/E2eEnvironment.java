@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -44,7 +45,10 @@ import org.testcontainers.lifecycle.Startables;
  *       lệch hợp đồng thì test hỏng ở đây.
  *   <li>Mỗi service {@code e2e.instances} tiến trình (mặc định 2), profile {@code local} (ngân hàng giả lập V5, V9).
  *   <li>Nhà phát hành token {@link E2eIssuer} thay Keycloak: service nhận {@code issuer-uri} qua tham số dòng lệnh và
- *       kiểm JWT thật khi test gọi API.
+ *       kiểm JWT thật khi test gọi API. Policy xin token client credentials ở endpoint token của nó để gọi AI và
+ *       Payment, như với Keycloak.
+ *   <li>AI Service giả {@link E2eAiStub} (OCR + thẩm định ca vàng H1, H5): AI thật cần Ollama/Gemini và chạy hàng chục
+ *       phút trên CPU, còn e2e chỉ cần chứng minh phần Java quanh nó.
  * </ul>
  */
 final class E2eEnvironment implements AutoCloseable {
@@ -64,6 +68,9 @@ final class E2eEnvironment implements AutoCloseable {
     private static final int PARTITIONS = 3; // = listener.concurrency của hai service
     private static final String REDIS_PASSWORD = "e2e-redis";
     private static final Duration STARTUP_TIMEOUT = Duration.ofMinutes(3);
+    /** Client dịch vụ của Policy (registration {@code policy-service}) và scope Payment đòi cho đặc trưng hành vi. */
+    static final String POLICY_CLIENT = "policy-service";
+    private static final String BEHAVIOR_SCOPE = "accounts:behavior:read";
 
     private final Path repoRoot = Path.of(System.getProperty("e2e.repo.root", "../.."));
     private final Path logDir = Path.of(System.getProperty("e2e.log.dir", "target/e2e-logs"));
@@ -98,7 +105,10 @@ final class E2eEnvironment implements AutoCloseable {
             .waitingFor(Wait.forHttp("/subjects").forStatusCode(200).withStartupTimeout(Duration.ofMinutes(2)));
 
     private final List<ServiceProcess> services = new ArrayList<>();
+    /** Sinh mỗi lượt chạy: không có secret cố định nào trong repo, kể cả của test. */
+    private final String policyClientSecret = "e2e-" + UUID.randomUUID();
     private E2eIssuer issuer;
+    private E2eAiStub aiStub;
     private JdbcTemplate policyJdbc;
     private JdbcTemplate paymentJdbc;
 
@@ -110,6 +120,8 @@ final class E2eEnvironment implements AutoCloseable {
     void start(String lostResponseAccountRef) throws Exception {
         Startables.deepStart(policyDb, paymentDb, redis, kafka, schemaRegistry).get(5, TimeUnit.MINUTES);
         issuer = E2eIssuer.start();
+        issuer.registerClient(POLICY_CLIENT, policyClientSecret, BEHAVIOR_SCOPE);
+        aiStub = E2eAiStub.start(issuer);
         createTopics();
         registerContracts();
         policyJdbc = jdbc(policyDb);
@@ -149,6 +161,20 @@ final class E2eEnvironment implements AutoCloseable {
         return issuer.serviceToken(clientId, scopes);
     }
 
+    /** Access token của người dùng đăng nhập qua web (token Gateway chuyển tiếp tới Policy). */
+    String userToken(String clientId, String subject, String... scopes) {
+        return issuer.userToken(clientId, subject, scopes);
+    }
+
+    E2eAiStub aiStub() {
+        return aiStub;
+    }
+
+    /** File trong repo (VD ảnh hóa đơn vàng trong {@code mock-data}). */
+    Path repoFile(String relativePath) {
+        return repoRoot.resolve(relativePath);
+    }
+
     /** Tổng số message đã vào các topic {@code .DLT}: luồng chạy đúng thì phải bằng 0. */
     long deadLetterCount() throws Exception {
         try (Admin admin = admin()) {
@@ -165,6 +191,9 @@ final class E2eEnvironment implements AutoCloseable {
     @Override
     public void close() {
         services.forEach(ServiceProcess::close);
+        if (aiStub != null) {
+            aiStub.close();
+        }
         if (issuer != null) {
             issuer.close();
         }
@@ -173,13 +202,14 @@ final class E2eEnvironment implements AutoCloseable {
     }
 
     private void startPods(int index, String lostResponseAccountRef) throws Exception {
-        ServiceProcess policy = ServiceProcess.start(
-                "policy-" + index, jar("e2e.policy.jar", "policy-service"), policyArgs(), logDir);
-        services.add(policy);
+        // Payment trước để biết cổng: pod Policy thứ i hỏi đặc trưng hành vi ở pod Payment thứ i (production: qua Service)
         ServiceProcess payment = ServiceProcess.start(
                 "payment-" + index, jar("e2e.payment.jar", "payment-service"),
                 paymentArgs(lostResponseAccountRef), logDir);
         services.add(payment);
+        ServiceProcess policy = ServiceProcess.start(
+                "policy-" + index, jar("e2e.policy.jar", "policy-service"), policyArgs(payment.baseUrl()), logDir);
+        services.add(policy);
         CompletableFuture<Void> policyReady = CompletableFuture.runAsync(() -> policy.awaitReady(STARTUP_TIMEOUT));
         CompletableFuture<Void> paymentReady = CompletableFuture.runAsync(() -> payment.awaitReady(STARTUP_TIMEOUT));
         try {
@@ -189,14 +219,21 @@ final class E2eEnvironment implements AutoCloseable {
         }
     }
 
-    private List<String> policyArgs() {
+    private List<String> policyArgs(URI paymentUrl) {
         List<String> args = commonArgs(policyDb);
         args.addAll(List.of(
                 // Job quét mỗi giây và thu lại sau 5 giây thay vì 1 phút và 1 ngày: test chạy trong vài chục giây
                 "--insurbank.due-premium-job.initial-delay-ms=1000",
                 "--insurbank.due-premium-job.interval-ms=1000",
                 "--insurbank.premium-collection.retry-interval=5s",
-                "--insurbank.lapse-job.enabled=false"));
+                "--insurbank.lapse-job.enabled=false",
+                // Hồ sơ nộp qua web: AI giả, Payment thật, token client credentials từ E2eIssuer
+                "--insurbank.ai.base-url=" + aiStub.baseUrl(),
+                "--insurbank.payment.base-url=" + paymentUrl,
+                "--spring.security.oauth2.client.provider.insurbank.token-uri=" + issuer.tokenUri(),
+                "--spring.security.oauth2.client.registration.policy-service.client-id=" + POLICY_CLIENT,
+                "--spring.security.oauth2.client.registration.policy-service.client-secret=" + policyClientSecret,
+                "--insurbank.claim-submission.initial-delay-ms=1000"));
         return args;
     }
 
