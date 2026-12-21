@@ -1,9 +1,12 @@
 -- =====================================================================
 -- Seed payment_db (LOCAL/DEMO). Chạy SAU khi Payment Service đã migrate Flyway V1-V10
 -- (profile local, có db/migration-local: V5, V9, V10). Dữ liệu hư cấu.
--- Gồm: tài khoản + sổ cái ngân hàng giả lập (lịch sử 3 tháng cho cross-sell và ca H5),
---      các payment đã thu khớp với premium_schedule PAID bên policy_seed.sql.
+-- Gồm: tài khoản + sổ cái ngân hàng giả lập (lịch sử 3 tháng cho cross-sell và đặc trưng hành vi
+--      của các ca demo bồi thường H1, H4, H5, M4, E3, E2), các payment đã thu khớp với
+--      premium_schedule PAID bên policy_seed.sql.
 -- Bất biến kiểm tra được: account.balance = balance_after của bút toán cuối cùng.
+-- Chạy lại được nhiều lần (ON CONFLICT / NOT EXISTS). DemoSeedIT (Payment) nạp chính file này và
+-- kiểm đặc trưng hành vi của từng ca tại ngày sự cố, số dư và việc chạy lại.
 -- =====================================================================
 BEGIN;
 
@@ -12,10 +15,20 @@ INSERT INTO mock_core_bank.account (id, customer_ref, account_ref, currency, bal
     ('0193f000-0000-7000-8000-000000000501', 'CUS-00187', 'ACCTKN-00187-01', 'VND', 52632000, 'ACTIVE'),
     -- H5: tài khoản mới mở 15/09, hiện còn 50.000 -> kỳ sau sẽ INSUFFICIENT_FUNDS
     ('0193f000-0000-7000-8000-000000000502', 'CUS-00932', 'ACCTKN-00932-01', 'VND', 50000, 'ACTIVE'),
-    -- Tài khoản bị phong tỏa -> demo ACCOUNT_BLOCKED
-    ('0193f000-0000-7000-8000-000000000503', 'CUS-00415', 'ACCTKN-00415-01', 'VND', 30000000, 'FROZEN'),
-    ('0193f000-0000-7000-8000-000000000504', 'CUS-00051', 'ACCTKN-00051-01', 'VND', 75000000, 'ACTIVE')
+    -- E2: tài khoản lương, nhận tiền chi của hồ sơ được duyệt 8.000.000
+    ('0193f000-0000-7000-8000-000000000503', 'CUS-00415', 'ACCTKN-00415-01', 'VND', 30000000, 'ACTIVE'),
+    ('0193f000-0000-7000-8000-000000000504', 'CUS-00051', 'ACCTKN-00051-01', 'VND', 75000000, 'ACTIVE'),
+    -- H4, M4, E3: tài khoản lương lâu năm. Hành vi tài khoản sạch (golden của ba ca này không có
+    -- BEHAVIOR_ANOMALY); cái đáng ngờ của H4 nằm ở hóa đơn, không ở dòng tiền
+    ('0193f000-0000-7000-8000-000000000505', 'CUS-00376', 'ACCTKN-00376-01', 'VND', 50630000, 'ACTIVE'),
+    ('0193f000-0000-7000-8000-000000000506', 'CUS-00118', 'ACCTKN-00118-01', 'VND', 45170000, 'ACTIVE'),
+    ('0193f000-0000-7000-8000-000000000507', 'CUS-00488', 'ACCTKN-00488-01', 'VND', 55710000, 'ACTIVE')
 ON CONFLICT (id) DO NOTHING;
+
+-- Bản seed trước 21/12/2026 phong tỏa tài khoản E2 (demo ACCOUNT_BLOCKED), nên lệnh chi E2 thất bại.
+-- Mở khóa cả trên DB đã seed bằng bản cũ. Từ chối ghi có vào tài khoản khóa vẫn có test ở ExecuteDisbursementIT.
+UPDATE mock_core_bank.account SET status = 'ACTIVE'
+WHERE account_ref = 'ACCTKN-00415-01' AND status = 'FROZEN';
 
 -- Ngày mở tài khoản (V10 local): đặc trưng accountAgeDays cho thẩm định bồi thường (Tuần 10).
 -- UPDATE riêng để chạy lại seed trên DB đã seed trước V10 cũng điền được; chỉ điền ô còn trống.
@@ -24,7 +37,10 @@ FROM (VALUES
     ('ACCTKN-00187-01', '2019-03-12'),   -- H1: tài khoản lương nhiều năm
     ('ACCTKN-00932-01', '2026-09-15'),   -- H5: mở 5 ngày trước khi đóng phí kỳ đầu
     ('ACCTKN-00415-01', '2021-06-01'),
-    ('ACCTKN-00051-01', '2018-11-20')
+    ('ACCTKN-00051-01', '2018-11-20'),
+    ('ACCTKN-00376-01', '2016-05-23'),
+    ('ACCTKN-00118-01', '2020-02-17'),
+    ('ACCTKN-00488-01', '2018-09-04')
 ) AS v(account_ref, opened_on)
 WHERE a.account_ref = v.account_ref AND a.opened_on IS NULL;
 
@@ -69,6 +85,50 @@ FROM (VALUES
 ) AS v(account_id, direction, amount, balance_after, category, merchant_name, external_ref, booked_at)
 WHERE NOT EXISTS (SELECT 1 FROM mock_core_bank.ledger_entry e
                   WHERE e.account_id = '0193f000-0000-7000-8000-000000000502');
+
+-- ---------------------------------------------------------------------
+-- Sổ cái H4, M4, E3, E2: lương đều hằng tháng, chi tiêu thường ngày, không có tiền cá nhân khác
+-- chuyển vào. Tại ngày sự cố của từng ca: tài khoản trên 5 năm, 3 lần lương trong 3 tháng, không
+-- có tín hiệu "tiền vào ngay trước khi trừ phí" -> AI không cộng BEHAVIOR_ANOMALY, đúng golden.
+-- Mỗi khối chỉ chèn khi tài khoản chưa có bút toán nào (chạy lại seed không nhân đôi).
+-- ---------------------------------------------------------------------
+INSERT INTO mock_core_bank.ledger_entry
+    (account_id, direction, amount, balance_after, category, merchant_name, external_ref, booked_at)
+SELECT v.account_id::uuid, v.direction, v.amount, v.balance_after, v.category, v.merchant_name, NULL, v.booked_at::timestamptz
+FROM (VALUES
+    -- H4 (CUS-00376), sự cố 11/10. Số dư 01/07 = 9.600.000
+    ('0193f000-0000-7000-8000-000000000505', 'C', 18500000, 28100000, 'SALARY',    'CONG TY XYZ - LUONG T7',      '2026-07-25 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000505', 'D',  1150000, 26950000, 'FUEL',      'PETROLIMEX CH 05',            '2026-08-03 19:10:00+07'),
+    ('0193f000-0000-7000-8000-000000000505', 'C', 18500000, 45450000, 'SALARY',    'CONG TY XYZ - LUONG T8',      '2026-08-25 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000505', 'D', 12000000, 33450000, 'EDUCATION', 'TRUONG TIEU HOC BINH MINH',   '2026-09-02 09:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000505', 'C', 18500000, 51950000, 'SALARY',    'CONG TY XYZ - LUONG T9',      '2026-09-25 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000505', 'D',  1320000, 50630000, 'FUEL',      'PETROLIMEX CH 05',            '2026-10-04 18:40:00+07'),
+    -- M4 (CUS-00118), sự cố 02/11. Số dư 01/08 = 6.800.000
+    ('0193f000-0000-7000-8000-000000000506', 'C', 15000000, 21800000, 'SALARY',    'CONG TY MNP - LUONG T7',      '2026-08-05 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000506', 'D',   950000, 20850000, 'FUEL',      'PETROLIMEX CH 31',            '2026-08-17 17:25:00+07'),
+    ('0193f000-0000-7000-8000-000000000506', 'C', 15000000, 35850000, 'SALARY',    'CONG TY MNP - LUONG T8',      '2026-09-05 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000506', 'D',  4600000, 31250000, 'TRAVEL',    'KHACH SAN BIEN XANH',         '2026-09-21 14:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000506', 'C', 15000000, 46250000, 'SALARY',    'CONG TY MNP - LUONG T9',      '2026-10-05 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000506', 'D',  1080000, 45170000, 'FUEL',      'PETROLIMEX CH 31',            '2026-10-19 07:50:00+07'),
+    -- E3 (CUS-00488), sự cố 12/11. Số dư 01/08 = 4.250.000
+    ('0193f000-0000-7000-8000-000000000507', 'C', 21000000, 25250000, 'SALARY',    'CONG TY QRS - LUONG T8',      '2026-08-28 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000507', 'D',  3500000, 21750000, 'EDUCATION', 'TRUNG TAM ANH NGU SAO MAI',   '2026-09-06 18:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000507', 'C', 21000000, 42750000, 'SALARY',    'CONG TY QRS - LUONG T9',      '2026-09-28 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000507', 'D',  1240000, 41510000, 'FUEL',      'PETROLIMEX CH 18',            '2026-10-11 08:30:00+07'),
+    ('0193f000-0000-7000-8000-000000000507', 'C', 21000000, 62510000, 'SALARY',    'CONG TY QRS - LUONG T10',     '2026-10-28 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000507', 'D',  6800000, 55710000, 'TRAVEL',    'DAI LY VE MAY BAY HOANG ANH', '2026-11-03 20:15:00+07'),
+    -- E2 (CUS-00415), sự cố 05/11. Số dư 01/08 = 5.000.000, cuối kỳ khớp số dư tài khoản 30.000.000
+    ('0193f000-0000-7000-8000-000000000503', 'C', 17500000, 22500000, 'SALARY',    'CONG TY TUV - LUONG T8',      '2026-08-20 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000503', 'D',  8500000, 14000000, 'EDUCATION', 'TRUONG THCS LE LOI',          '2026-08-29 09:20:00+07'),
+    ('0193f000-0000-7000-8000-000000000503', 'D',  1350000, 12650000, 'FUEL',      'PETROLIMEX CH 21',            '2026-09-14 18:30:00+07'),
+    ('0193f000-0000-7000-8000-000000000503', 'C', 17500000, 30150000, 'SALARY',    'CONG TY TUV - LUONG T9',      '2026-09-20 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000503', 'D', 12400000, 17750000, 'TRAVEL',    'VIETNAM AIRLINES',            '2026-10-03 21:05:00+07'),
+    ('0193f000-0000-7000-8000-000000000503', 'C', 17500000, 35250000, 'SALARY',    'CONG TY TUV - LUONG T10',     '2026-10-20 10:00:00+07'),
+    ('0193f000-0000-7000-8000-000000000503', 'D',  1250000, 34000000, 'FUEL',      'PETROLIMEX CH 21',            '2026-10-26 08:15:00+07'),
+    ('0193f000-0000-7000-8000-000000000503', 'D',  4000000, 30000000, 'EDUCATION', 'TRUNG TAM ANH NGU SAO MAI',   '2026-11-01 16:40:00+07')
+) AS v(account_id, direction, amount, balance_after, category, merchant_name, booked_at)
+WHERE NOT EXISTS (SELECT 1 FROM mock_core_bank.ledger_entry e
+                  WHERE e.account_id = v.account_id::uuid);
 
 -- Yêu cầu trừ tiền phía ngân hàng (idempotent theo external_ref = payment.id)
 INSERT INTO mock_core_bank.debit_request (external_ref, account_id, amount, result, bank_reference, created_at) VALUES

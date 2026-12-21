@@ -106,6 +106,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 | API | `AccountController`: `GET /v1/accounts/{accountRef}/behavior-features?asOf=` (scope `accounts:behavior:read`); `DisbursementController`: `GET /v1/disbursements?claimId=` (scope `claims:submit` hoặc `claims:approve`) |
 | Migration | `db/migration-local/V10__mock_core_bank_account_opened.sql`: `account.opened_on` |
 | Test | `BehaviorFeaturesTest`, `GetBehaviorFeaturesServiceTest`, `ClaimSupportApiIT` (sổ cái H5 → 39 / 0 / true, biên cửa sổ theo giờ Việt Nam) |
+| Seed demo | `DemoSeedIT` nạp chính `mock-data/seed/payment_seed.sql`: đặc trưng hành vi của 6 ca demo tại ngày sự cố (chỉ H5 bất thường), mọi tài khoản demo `ACTIVE`, số dư khớp sổ cái, chạy lại không nhân đôi. Sửa seed thì chạy test này (CI Payment chạy cả khi file seed đổi) |
 
 - Chỉ trả **đặc trưng đã tổng hợp** (`accountAgeDays`, `salaryCredits3m`, `thirdPartyCreditBeforePremium`), không bao giờ trả giao dịch thô: Policy và AI không cần, và không nên thấy, sổ cái của khách.
 - Cửa sổ 3 tháng `[asOf - 3 tháng, asOf]` theo ngày giờ Việt Nam (`insurbank.mock-bank.business-zone`). "Tiền bên thứ ba vào trước khi đóng phí" = khoản `TRANSFER_IN` trong 7 ngày trước (hoặc cùng ngày) một lần trích phí.
