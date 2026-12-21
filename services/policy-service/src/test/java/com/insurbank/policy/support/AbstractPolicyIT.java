@@ -47,10 +47,7 @@ public abstract class AbstractPolicyIT {
 
     /** Tạo hợp đồng (dữ liệu hư cấu), trả về id. */
     protected UUID insertPolicy(String status, int gracePeriodDays) {
-        jdbc.update("""
-                INSERT INTO policy.product (code, name, line_of_business) VALUES ('HEALTH_IT', 'IT', 'HEALTH')
-                ON CONFLICT (code) DO NOTHING
-                """);
+        ensureTestProduct();
         UUID id = UUID.randomUUID();
         jdbc.update(
                 """
@@ -95,11 +92,24 @@ public abstract class AbstractPolicyIT {
      * Hợp đồng của {@link #insertPolicy} có năm hợp đồng 2026-01-01 .. 2027-01-01.
      */
     protected void insertHealthBenefitLimits() {
+        ensureTestProduct();
         jdbc.update("""
                 INSERT INTO policy.product_benefit_limit (product_code, benefit, limit_basis, annual_limit, currency)
                 VALUES ('HEALTH_IT', 'INPATIENT', 'FIXED', 100000000, 'VND'),
                        ('HEALTH_IT', 'OUTPATIENT', 'NONE', NULL, 'VND')
                 ON CONFLICT DO NOTHING
+                """);
+    }
+
+    /**
+     * Sản phẩm {@code HEALTH_IT} dùng chung cho mọi IT. Container PostgreSQL sống suốt lượt chạy và thứ tự các lớp IT
+     * không cố định, nên hàm nào cần sản phẩm (hợp đồng, hạn mức theo sản phẩm) cũng tự tạo trước, không trông vào
+     * lớp IT khác đã chạy trước.
+     */
+    private void ensureTestProduct() {
+        jdbc.update("""
+                INSERT INTO policy.product (code, name, line_of_business) VALUES ('HEALTH_IT', 'IT', 'HEALTH')
+                ON CONFLICT (code) DO NOTHING
                 """);
     }
 
