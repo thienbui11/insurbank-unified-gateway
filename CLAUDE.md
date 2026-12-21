@@ -33,7 +33,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | `mock-data/` | Dữ liệu **giả lập**: seed SQL, 12 ca bồi thường `golden_cases.json` |
 | `tests/e2e` | Test end-to-end (Maven riêng): chạy jar thật của Policy + Payment (2 tiến trình mỗi service) trên Testcontainers; AI là stub HTTP (`E2eAiStub`), Keycloak là `E2eIssuer`. Không import code service, chỉ đọc DB/Kafka |
 | `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Keycloak (host **9000**), Ollama |
-| `infra/keycloak/insurbank-realm.json` | Realm `insurbank`: client `insurbank-web` (Gateway), `policy-service` (service account), người dùng demo `officer`, `reviewer`. Secret là placeholder `${...}` lấy từ `.env` |
+| `infra/keycloak/insurbank-realm.json` | Realm `insurbank`: client `insurbank-web` (Gateway), `policy-service` (service account), người dùng demo `officer`, `reviewer`; vai trò `claims-submitter`, `claims-approver`, `payments-collector` (thu tay, không gán cho người dùng demo). Secret là placeholder `${...}` lấy từ `.env` |
 
 ## Lệnh
 

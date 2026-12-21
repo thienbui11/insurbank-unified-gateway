@@ -14,7 +14,10 @@ import org.springframework.security.web.SecurityFilterChain;
  * Resource server JWT. Gateway đã xác thực, nhưng service vẫn tự kiểm tra token (zero trust giữa các service): gọi
  * thẳng vào pod mà không qua Gateway cũng không bỏ qua được xác thực.
  *
- * <p>Hai endpoint phục vụ bồi thường (Tuần 10) đòi scope riêng; các endpoint còn lại chỉ cần token hợp lệ.
+ * <p>Mỗi nhóm endpoint đòi scope riêng, cấp qua vai trò trong Keycloak: thu tay kỳ phí (ADR-0013) cần
+ * {@code payments:collect}, hai endpoint phục vụ bồi thường (Tuần 10) cần scope đọc hành vi hoặc scope hồ sơ. Người nhập
+ * hay duyệt hồ sơ bồi thường đăng nhập qua cùng Gateway nhưng không trừ được tiền của khách (tách nhiệm vụ). Endpoint
+ * chưa liệt kê ở đây chỉ cần token hợp lệ.
  *
  * <p>Stateless, không session, không CSRF (API thuần bearer token, không cookie). Chỉ health/info/prometheus mở cho
  * Kubernetes và Prometheus.
@@ -23,6 +26,7 @@ import org.springframework.security.web.SecurityFilterChain;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET) // IT không web (consumer, job) không cần
 class SecurityConfig {
 
+    static final String SCOPE_PAYMENTS_COLLECT = "SCOPE_payments:collect";
     static final String SCOPE_BEHAVIOR_READ = "SCOPE_accounts:behavior:read";
     static final String SCOPE_CLAIMS_SUBMIT = "SCOPE_claims:submit";
     static final String SCOPE_CLAIMS_APPROVE = "SCOPE_claims:approve";
@@ -34,6 +38,9 @@ class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth.requestMatchers(
                                 "/actuator/health/**", "/actuator/info", "/actuator/prometheus")
                         .permitAll()
+                        // Thu tay kỳ phí và tra kết quả (ADR-0013): mọi method dưới /v1/payments, kể cả endpoint thêm sau
+                        .requestMatchers("/v1/payments", "/v1/payments/**")
+                        .hasAuthority(SCOPE_PAYMENTS_COLLECT)
                         // Đặc trưng hành vi tài khoản: chỉ Policy Service (client credentials), không người dùng nào
                         .requestMatchers(HttpMethod.GET, "/v1/accounts/*/behavior-features")
                         .hasAuthority(SCOPE_BEHAVIOR_READ)

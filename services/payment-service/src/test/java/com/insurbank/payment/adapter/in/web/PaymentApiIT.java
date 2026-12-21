@@ -38,6 +38,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -53,6 +55,7 @@ class PaymentApiIT extends AbstractPaymentIT {
 
     private static final String PREMIUM = "250000";
     private static final String CLIENT = "teller-app";
+    private static final String COLLECT_SCOPE = "SCOPE_payments:collect";
 
     @Autowired
     private MockMvc mvc;
@@ -115,7 +118,7 @@ class PaymentApiIT extends AbstractPaymentIT {
                         inst.scheduleId().toString()))
                 .containsExactly("PaymentFailed:AUTO_DEBIT", "PaymentSucceeded:MANUAL_API");
 
-        mvc.perform(get("/v1/payments/" + paymentId).with(jwt()))
+        mvc.perform(get("/v1/payments/" + paymentId).with(collector(CLIENT)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"));
     }
@@ -153,6 +156,37 @@ class PaymentApiIT extends AbstractPaymentIT {
         assertThat(responses).allSatisfy(r -> assertThat(r.getStatus()).isIn(201, 409));
         assertThat(balanceOf(inst.account())).isEqualByComparingTo("350000");
         assertThat(manualPayments(inst.scheduleId())).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Thu tay và tra payment cần scope payments:collect: token chỉ có claims:* bị 403, không trừ tiền")
+    void shouldRequireCollectScopeForManualPaymentAndLookup() throws Exception {
+        Installment inst = failedInstallment("100000");
+        topUp(inst.account(), "500000");
+        JwtRequestPostProcessor claimsOfficer = jwt().jwt(j -> j.claim("azp", "insurbank-web"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_claims:submit"),
+                        new SimpleGrantedAuthority("SCOPE_claims:approve"));
+        String key = newKey();
+
+        mvc.perform(post("/v1/payments")
+                        .with(claimsOfficer)
+                        .header(PaymentController.IDEMPOTENCY_KEY, key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(inst.scheduleId(), PREMIUM)))
+                .andExpect(status().isForbidden());
+
+        assertThat(balanceOf(inst.account())).as("không trừ tiền").isEqualByComparingTo("600000");
+        assertThat(manualPayments(inst.scheduleId())).isZero();
+        assertThat(count("SELECT count(*) FROM payment.idempotency_key WHERE idem_key = ?", key))
+                .as("403 ở filter, trước use case: không ghi khóa idempotency")
+                .isZero();
+
+        String paymentId = idOf(mvc.perform(create(newKey(), inst.scheduleId(), PREMIUM, CLIENT))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse());
+        mvc.perform(get("/v1/payments/" + paymentId).with(claimsOfficer)).andExpect(status().isForbidden());
+        mvc.perform(get("/v1/payments/" + paymentId).with(collector(CLIENT))).andExpect(status().isOk());
     }
 
     @Test
@@ -206,7 +240,7 @@ class PaymentApiIT extends AbstractPaymentIT {
     void rejectsBadRequestsWithProblemDetails() throws Exception {
         UUID scheduleId = UUID.randomUUID();
         mvc.perform(post("/v1/payments")
-                        .with(jwt().jwt(j -> j.claim("azp", CLIENT)))
+                        .with(collector(CLIENT))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(scheduleId, PREMIUM)))
                 .andExpect(status().isBadRequest())
@@ -226,7 +260,7 @@ class PaymentApiIT extends AbstractPaymentIT {
                         .content(body(scheduleId, PREMIUM)))
                 .andExpect(status().isUnauthorized());
 
-        mvc.perform(get("/v1/payments/" + UUID.randomUUID()).with(jwt()))
+        mvc.perform(get("/v1/payments/" + UUID.randomUUID()).with(collector(CLIENT)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }
@@ -254,10 +288,15 @@ class PaymentApiIT extends AbstractPaymentIT {
 
     private MockHttpServletRequestBuilder create(String key, UUID scheduleId, String amount, String client) {
         return post("/v1/payments")
-                .with(jwt().jwt(j -> j.claim("azp", client)))
+                .with(collector(client))
                 .header(PaymentController.IDEMPOTENCY_KEY, key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body(scheduleId, amount));
+    }
+
+    /** Token của người thu tay (vai trò {@code payments-collector} trong Keycloak) qua client {@code client}. */
+    private static JwtRequestPostProcessor collector(String client) {
+        return jwt().jwt(j -> j.claim("azp", client)).authorities(new SimpleGrantedAuthority(COLLECT_SCOPE));
     }
 
     private static String body(UUID scheduleId, String amount) {

@@ -47,7 +47,7 @@ Lời gọi ngân hàng và việc chốt kết quả dùng chung `BankDebitStep
   - Payment không thấy trạng thái bên Policy. Nếu hợp đồng bị hủy sau lần thu thất bại, Payment vẫn thu được; Policy phải xử lý `PaymentSucceeded` cho kỳ `CANCELLED` (hoàn tiền).
   - Trong khoảng giữa lúc Policy phát `PremiumDue` mới và lúc Payment nhận nó, MANUAL_API có thể đi trước. Khi đó auto-debit sẽ thấy payment còn hiệu lực và trả lại nó, nên không trừ trùng.
 - Việc kèm theo:
-  - Phân quyền theo scope/role khi có Keycloak realm. Hiện mọi client có JWT hợp lệ đều gọi được.
+  - ~~Phân quyền theo scope/role khi có Keycloak realm.~~ Xong 21/12/2026: `POST /v1/payments` và `GET /v1/payments/{id}` cần scope `payments:collect`, Keycloak chỉ cấp qua vai trò `payments-collector`. Vai trò này tách khỏi `claims-submitter`/`claims-approver`: người nhập hay duyệt hồ sơ bồi thường đăng nhập cùng trang web nhưng không trừ được tiền của khách. Realm không gán vai trò này cho người dùng demo nào.
   - Nếu cần thu trước kỳ chưa đến hạn: ADR mới với read model kỳ phí từ sự kiện.
 
 ## Phương án đã cân nhắc

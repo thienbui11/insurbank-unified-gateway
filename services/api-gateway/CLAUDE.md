@@ -47,7 +47,4 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 - Scope chỉ cấp qua vai trò (`scopeMappings`), client `fullScopeAllowed = false`.
 - File liệt kê `clientScopes` nên phải tự khai báo `basic` (mapper `sub`) và `profile`; thiếu `basic` thì token không có `sub`.
 - Realm chỉ được import ở lần khởi động đầu của container. Sửa realm thì tạo lại container Keycloak (dev mode không có volume dữ liệu).
-
-## Câu hỏi mở
-
-- Payment `POST /v1/payments` (thu tay, ADR-0013) chỉ đòi đăng nhập, chưa kiểm scope. Qua Gateway, mọi người dùng Keycloak đều gọi được. Chưa sửa ở 10b: cần Thien chốt scope (VD `payments:collect`) hoặc giới hạn method trên route.
+- Thu tay kỳ phí ở Payment (`/v1/payments`, ADR-0013) cần scope `payments:collect`, chỉ cấp qua vai trò `payments-collector` (Thien chốt 21/12). Client `insurbank-web` có scope này trong `defaultClientScopes`, nhưng không người dùng demo nào có vai trò: `officer`/`reviewer` đăng nhập Gateway vẫn bị Payment trả 403. Muốn demo thu tay thì gán vai trò trong admin console Keycloak.
