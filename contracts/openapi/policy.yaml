@@ -239,6 +239,9 @@ paths:
         Quyền: scope `claims:approve:auto` (tài khoản dịch vụ, chỉ fraudScore < 30, approvedBy = system:auto) hoặc
         `claims:approve` (người duyệt, fraudScore < 60, approvedBy = sub của JWT). fraudScore >= 60 không duyệt được.
         Người duyệt và tài khoản nhận tiền không nằm trong body: lấy từ JWT và từ hợp đồng.
+
+        Mỗi hóa đơn chỉ được chi một lần trên mọi hợp đồng (ADR-0017): `invoice` bắt buộc ở cả hai kênh. Hồ sơ không có
+        hóa đơn điện tử phải nộp qua `POST /v1/claims`.
       parameters:
         - name: claimId
           in: path
@@ -265,7 +268,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ClaimDecision' }
         '400':
-          description: Body, header hoặc mã claim không hợp lệ (VALIDATION_FAILED, MISSING_REQUIRED_INPUT, INVALID_AMOUNT, INVALID_CLAIM_ID)
+          description: Body, header hoặc mã claim không hợp lệ (VALIDATION_FAILED, MISSING_REQUIRED_INPUT, INVALID_AMOUNT, INVALID_CLAIM_ID, INVALID_INVOICE)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -289,7 +292,8 @@ paths:
         '422':
           description: |
             IDEMPOTENCY_KEY_REUSED, AI_DECISION_NOT_APPROVABLE, SIU_REFERRAL_REQUIRED, POLICY_NOT_IN_FORCE,
-            EVENT_OUTSIDE_COVERAGE, BENEFIT_NOT_COVERED, CURRENCY_MISMATCH
+            EVENT_OUTSIDE_COVERAGE, BENEFIT_NOT_COVERED, CURRENCY_MISMATCH, DUPLICATE_INVOICE (hóa đơn đã được chi;
+            `detail` nêu mã claim đã dùng, không ghi gì)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -320,7 +324,7 @@ components:
         currency: { type: string, minLength: 3, maxLength: 3 }
     ApproveClaimRequest:
       type: object
-      required: [policyId, benefit, eventDate, claimedAmount, proposedAmount, aiDecision, citedClauses, fraudScore]
+      required: [policyId, benefit, eventDate, claimedAmount, proposedAmount, aiDecision, citedClauses, fraudScore, invoice]
       properties:
         policyId: { type: string, format: uuid }
         benefit: { type: string, enum: [INPATIENT, OUTPATIENT, MOTOR] }
@@ -340,6 +344,17 @@ components:
           items: { type: string, pattern: '^[A-Z]{2,5}-\d{1,2}(\.\d{1,2})?$', examples: [SK-4.1] }
         fraudScore: { type: integer, minimum: 0, maximum: 100 }
         assessmentId: { type: [string, 'null'], format: uuid, description: Id báo cáo thẩm định bên AI Service }
+        invoice: { $ref: '#/components/schemas/InvoiceIdentity' }
+    InvoiceIdentity:
+      type: object
+      description: |
+        Bộ ba định danh in trên hóa đơn. So sánh không phân biệt hoa thường, dấu cách, gạch nối và số 0 ở đầu số hóa
+        đơn. Policy chỉ lưu giá trị băm.
+      required: [sellerTaxCode, symbol, number]
+      properties:
+        sellerTaxCode: { type: string, minLength: 1, maxLength: 20, examples: ['0319000233'] }
+        symbol: { type: string, minLength: 1, maxLength: 20, examples: [1C26TSM] }
+        number: { type: string, minLength: 1, maxLength: 20, examples: ['60862399'] }
     ClaimDecision:
       type: object
       required: [claimId, policyId, benefit, eventDate, status, decision, claimedAmount, proposedAmount, approvedAmount,

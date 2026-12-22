@@ -14,6 +14,7 @@ import com.insurbank.policy.application.port.in.ScanDuePremiumsUseCase;
 import com.insurbank.policy.domain.model.ApprovalChannel;
 import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.ClaimDecision;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.RequestKey;
 import com.insurbank.policy.infrastructure.outbox.OutboxRelay;
@@ -103,7 +104,7 @@ class PolicyKafkaIT extends AbstractKafkaIT {
 
         ApproveClaimResult result = approveClaim.approve(new ApproveClaimCommand(claimId, policy, Benefit.INPATIENT,
                 LocalDate.of(2026, 11, 2), proposed, proposed, ClaimDecision.APPROVE, List.of("SK-4.1"), 0, null,
-                ApprovalChannel.AUTO, "svc-claim-api", new RequestKey("claim-api", "kafka-" + policy, "c".repeat(64))));
+                InvoiceFingerprint.of("0319000233", "1C26TSM", claimId).orElseThrow(), ApprovalChannel.AUTO, "svc-claim-api", new RequestKey("claim-api", "kafka-" + policy, "c".repeat(64))));
         assertThat(result).isInstanceOf(ApproveClaimResult.Decided.class);
         relay.relayPending();
 

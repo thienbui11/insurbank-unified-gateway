@@ -17,6 +17,7 @@ import com.insurbank.policy.domain.model.ClaimLimit;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
 import com.insurbank.policy.domain.model.GracePeriodRule;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.Policy;
 import com.insurbank.policy.domain.model.PolicyCoverage;
 import com.insurbank.policy.domain.model.PolicyStatusChange;
@@ -73,8 +74,10 @@ final class InMemoryPolicyStore
     final Map<UUID, Instant> leaseUntil = new LinkedHashMap<>();
     /** Lịch sử hồ sơ: {@code claimId from→to by reason}. */
     final List<String> submissionHistory = new ArrayList<>();
-    /** Đặt để giả lập INSERT claim lỗi (VD trùng unique do request đồng thời). */
-    RuntimeException claimInsertFailure;
+    /** Đặt để giả lập ghi outbox lỗi, tức sau khi đã lưu claim và trừ hạn mức. */
+    RuntimeException claimEventFailure;
+    /** Chạy ngay trước INSERT claim, VD để giả lập transaction khác vừa commit claim dùng cùng hóa đơn. */
+    Runnable beforeClaimInsert = () -> {};
     /** Thao tác ghi → số transaction chứa nó. */
     final List<String> writes = new ArrayList<>();
     /** Id kỳ phí giả lập bị transaction khác khóa (SKIP LOCKED bỏ qua). */
@@ -252,16 +255,24 @@ final class InMemoryPolicyStore
     }
 
     @Override
-    public void insert(Claim claim) {
-        if (claimInsertFailure != null) {
-            throw claimInsertFailure;
-        }
+    public Optional<Claim> findApprovedByInvoice(InvoiceFingerprint invoice) {
+        return claims.stream().filter(c -> c.isApproved() && invoice.equals(c.invoice())).findFirst();
+    }
+
+    @Override
+    public boolean insert(Claim claim) {
+        beforeClaimInsert.run();
         // Giống hai unique của V5
         if (findByClaimId(claim.claimId()).isPresent() || findByRequestKey(claim.requestKey()).isPresent()) {
             throw new IllegalStateException("unique violation: claim " + claim.claimId());
         }
+        // Giống uq_claim_approved_per_invoice (V7) với ON CONFLICT DO NOTHING
+        if (claim.isApproved() && claim.invoice() != null && findApprovedByInvoice(claim.invoice()).isPresent()) {
+            return false;
+        }
         claims.add(claim);
         recordWrite("claim " + claim.claimId() + " " + claim.status());
+        return true;
     }
 
     @Override
@@ -396,6 +407,9 @@ final class InMemoryPolicyStore
 
     @Override
     public void append(ClaimApproved event) {
+        if (claimEventFailure != null) {
+            throw claimEventFailure;
+        }
         claimEvents.add(event);
         recordWrite("outbox ClaimApproved " + event.claimId());
     }

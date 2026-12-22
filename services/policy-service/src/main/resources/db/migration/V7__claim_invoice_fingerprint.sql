@@ -12,3 +12,14 @@ ALTER TABLE policy.claim_submission
     -- coalesce: so sánh với NULL ra NULL, mà CHECK coi NULL là đạt
     ADD CONSTRAINT ck_claim_submission_invoice
         CHECK ((coalesce(invoice_check, 'MISSING') <> 'MISSING') = (invoice_fingerprint IS NOT NULL));
+
+ALTER TABLE policy.claim ADD COLUMN invoice_fingerprint CHAR(64);
+
+-- Một hóa đơn tối đa một claim được duyệt, trên mọi hợp đồng. REJECTED không chiếm hóa đơn; NULL không đụng nhau.
+-- INSERT ... ON CONFLICT dựa vào index này: đổi điều kiện WHERE thì phải đổi cả câu INSERT.
+CREATE UNIQUE INDEX uq_claim_approved_per_invoice
+    ON policy.claim (invoice_fingerprint) WHERE status = 'APPROVED';
+
+-- Tự duyệt thì phải kiểm được hóa đơn. NOT VALID: chỉ áp cho dòng mới, dòng trước V7 không có dấu vân tay.
+ALTER TABLE policy.claim ADD CONSTRAINT ck_claim_auto_has_invoice
+    CHECK (approved_by <> 'system:auto' OR invoice_fingerprint IS NOT NULL) NOT VALID;

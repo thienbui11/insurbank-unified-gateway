@@ -51,7 +51,7 @@ class ClaimApprovedTest {
                 e2.requestKey(), e2.claimed(), e2.proposed(),
                 ClaimAdjudication.decide(ClaimDecision.APPROVE, e2.proposed(), Optional.of(Money.zero("VND"))),
                 new LimitCharge(ClaimFixtures.POLICY_YEAR.start(), Money.zero("VND")), e2.citedClauses(), 0, null,
-                "system:auto", e2.decidedAt());
+                null, "system:auto", e2.decidedAt());
 
         assertThatThrownBy(() -> ClaimApproved.of(EVENT_ID, rejected, PolicyFixtures.policy(PolicyStatus.ACTIVE)))
                 .isInstanceOf(IllegalArgumentException.class);
