@@ -20,12 +20,14 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 | Claim submission from the web: upload an invoice image, Policy checks the policy, sends the image to AI Service for OCR and stores the submission | `POST /v1/claims` → `SubmitClaimService` | [0016](../../docs/adr/0016-vision-ocr-fallback-and-async.md) |
 | Background pipeline: OCR → AI assessment (with bank behaviour features from Payment) → auto-approval or human review, on every pod | `ClaimSubmissionJob` → `ProcessClaimSubmissionsService` | [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md), [0010](../../docs/adr/0010-deterministic-fraud-score.md) |
 | Reviewer decision on a held claim (lower the amount, never above the covered amount; fraud score ≥ 60 cannot be approved) | `POST /v1/claims/{claimId}/review` → `ReviewClaimService` | [0006](../../docs/adr/0006-idempotency-and-locking.md) |
-| Submission view (status, AI report, money decision) and OCR result proxied from AI Service | `GET /v1/claims/{claimId}`, `GET /v1/claims/{claimId}/ocr` | |
+| One payout per invoice: an invoice fingerprint (hash of seller tax code, symbol and number) with a partial unique index over approved claims; a duplicate gets `422 DUPLICATE_INVOICE` on every approval path | `ClaimDecisionCore`, `InvoiceFingerprint` | [0017](../../docs/adr/0017-one-payout-per-invoice.md) |
+| Submission view (status, invoice check, AI report, money decision) and OCR result proxied from AI Service | `GET /v1/claims/{claimId}`, `GET /v1/claims/{claimId}/ocr` | |
 
 Design points:
 
 - Every decision about one policy (payment result, lapse, claim approval) locks the policy row first, so a policy that has just been paid can never be lapsed, and two claims approved at the same moment can never spend the same limit twice. A 50-thread test approves two claims (15M and 6M VND) against 8M of remaining limit and always pays out exactly 8M; a `CHECK (used_amount <= limit_amount)` is the last safety net.
 - Claim approval is idempotent: the same `Idempotency-Key` returns the stored decision (`Idempotent-Replayed: true`), and a claim id is decided only once (unique constraint). Who may approve depends on the fraud score: a service account (`claims:approve:auto`) only below 30, a human reviewer (`claims:approve`) below 60, nobody from 60 (sent to the fraud unit). The approver comes from the JWT and the payout account from the policy, never from the request body.
+- An invoice is paid at most once, even when it is submitted to two policies at the same time on two pods. The policy row lock cannot help there (two policies are two different rows), so the guard is a unique index on the invoice itself: `INSERT ... ON CONFLICT DO NOTHING` runs before the limit is deducted, and the loser gets zero rows with nothing to roll back. A 50-thread test over two policies always ends with one approved claim and one `ClaimApproved`. Only the hash is stored, because the tax code of a household business is its owner's personal ID number.
 - Status change and outbox event are written in the same transaction; inbox and business change are written in the same transaction.
 - Money that moved without a matching obligation (cancelled installment, inactive policy, installment already paid by another payment) is always recorded and flagged through `policy.payment.results`, never silently dropped.
 - Events that do not match Policy data go to `<topic>.DLT` instead of being retried forever.
@@ -34,7 +36,7 @@ Claim submission (week 10, [design](../../docs/plans/2026-12-21-claim-submission
 
 - No call to AI or Payment happens inside a database transaction. The job leases one submission with `FOR UPDATE SKIP LOCKED` plus a lease token, calls the other services, then writes the result only if it still holds the lease (`WHERE lease_token = ?`). A pod that dies mid-way just lets the lease expire; a test runs 5 "pods" over 10 submissions and each one is assessed and paid exactly once.
 - Saving the AI report and approving the payout happen in the **same transaction**, so a crash can never leave a submission "assessed but never decided". The assessment call is idempotent on AI's side (key derived from the inputs), so a retry gets the stored report back instead of a second LLM run.
-- Auto-approval requires all of: AI proposes APPROVE/PARTIAL, fraud score < 30, a positive proposed amount with cited clauses, and bank behaviour features actually returned by Payment. Missing bank data never counts as "clean": the claim waits for a reviewer.
+- Auto-approval requires all of: AI proposes APPROVE/PARTIAL, fraud score < 30, a positive proposed amount with cited clauses, bank behaviour features actually returned by Payment, and an invoice that AI found in the e-invoice registry (`VERIFIED`). Missing bank data or an unverified invoice never counts as "clean": the claim waits for a reviewer.
 - Policy calls AI and Payment with its own OAuth2 client-credentials token (cached), with per-endpoint timeouts and a Resilience4j circuit breaker. Transient failures back off 10 s → 30 s → 2 min → 10 min and stop after 8 attempts (`FAILED`, `AI_UNAVAILABLE`).
 - Policy stores neither the image nor the OCR JSON (it contains the buyer's name and address); the web page reads OCR through the proxy endpoint, which answers `410` once AI has purged it.
 
@@ -44,7 +46,7 @@ Not yet implemented: policy issuance, schedule generation, and the policy query 
 
 | Item | Location |
 | --- | --- |
-| Migrations | `src/main/resources/db/migration` V1-V6. The next migration is **V7** |
+| Migrations | `src/main/resources/db/migration` V1-V7. The next migration is **V8** |
 | Avro classes | generated from `../../contracts/events` into `target/generated-sources/avro` |
 | Architecture rules | `src/test/java/.../architecture/ArchitectureTest.java` |
 

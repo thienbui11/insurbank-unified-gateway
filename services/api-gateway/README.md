@@ -14,7 +14,7 @@ Spring Cloud Gateway (WebFlux) on port 8080. It is the only entry point for the 
 | Rate limiting | Redis token bucket per user (`sub`) and route: claim submissions and reviews default to 1 request/s with a burst of 5 (`CLAIM_COMMANDS_REPLENISH_RATE`, `CLAIM_COMMANDS_BURST_CAPACITY`); payment calls 20/s, burst 40. Excess requests get `429` |
 | Upload size | `POST` claim bodies above 6 MB get `413` before reaching Policy |
 | Headers | `Cookie` and `X-XSRF-TOKEN` are removed before forwarding; responses carry a strict Content Security Policy (`script-src 'self'`, no inline script or style, `frame-ancestors 'none'`) |
-| Web page | Static HTML + vanilla JavaScript in `src/main/resources/static/`: submit an invoice image, follow OCR, assessment, Fraud Score, behaviour signals and payout, and approve or reject as a reviewer |
+| Web page | Static HTML + vanilla JavaScript in `src/main/resources/static/`: submit an invoice image, follow OCR, invoice check, assessment, Fraud Score, behaviour signals and payout, and approve or reject as a reviewer |
 
 `GET /api/me` returns the user name and granted scopes for the page (to show the reviewer buttons); it never returns a token. Policy still checks the scopes on every call.
 

@@ -20,3 +20,4 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0014](0014-premium-retry-grace-and-lapse.md) | Premium retry, grace period and policy lapse | Accepted | 2026-12-05 |
 | [0015](0015-synthetic-ocr-evaluation.md) | Evaluate invoice OCR on a synthetic dataset whose ground truth is known by construction | Accepted | 2026-12-06 |
 | [0016](0016-vision-ocr-fallback-and-async.md) | Vision OCR: Gemini primary, Qwen3-VL fallback on availability only, asynchronous jobs | Supersedes ADR-0009 | 2026-12-10 |
+| [0017](0017-one-payout-per-invoice.md) | One payout per invoice, enforced by a unique index in Policy | Accepted | 2026-12-22 |
