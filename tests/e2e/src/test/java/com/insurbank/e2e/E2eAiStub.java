@@ -35,10 +35,11 @@ import java.util.regex.Pattern;
 
 /**
  * AI Intelligent Service giả cho e2e hồ sơ bồi thường (thiết kế Tuần 10, mục 3.5). Trả đúng hình dạng hợp đồng
- * {@code contracts/openapi/ai-service.yaml} cho ba endpoint Policy gọi, với báo cáo thẩm định của ca vàng H1 và H5.
+ * {@code contracts/openapi/ai-service.yaml} cho ba endpoint Policy gọi, với báo cáo thẩm định của ca vàng H1 và H5, và
+ * của H1 nộp trùng hóa đơn.
  *
  * <p>Không OCR, không LLM: stub đọc nhãn PNG {@code doc_id} mà bộ sinh dữ liệu ghi lên ảnh vàng ({@code golden-H1},
- * {@code golden-H5}) để chọn báo cáo, nên kết quả cố định và test chạy trong vài giây thay vì 10-25 phút trên CPU. Thứ được kiểm là những gì
+ * {@code golden-H5}) để chọn báo cáo, và nhãn {@code invoice_no} của test làm số hóa đơn "đọc được", nên kết quả cố định và test chạy trong vài giây thay vì 10-25 phút trên CPU. Thứ được kiểm là những gì
  * Policy gửi đi, như AI thật kiểm:
  *
  * <ul>
@@ -54,6 +55,8 @@ import java.util.regex.Pattern;
 final class E2eAiStub implements AutoCloseable {
 
     static final String RULES_VERSION = "SK-2026.1";
+    static final String SELLER_TAX_CODE = "0319000233";
+    static final String INVOICE_SYMBOL = "1C26TSM";
     /** Job OCR "chạy" chừng này rồi mới xong: Policy đi qua nhánh {@code OCR_PENDING} như với AI thật. */
     private static final Duration OCR_DURATION = Duration.ofSeconds(1);
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("^[\\x21-\\x7E]{8,128}$");
@@ -75,7 +78,8 @@ final class E2eAiStub implements AutoCloseable {
     record AssessCall(
             String client, String idempotencyKey, String correlationId, JsonNode body, int status, boolean replayed) {}
 
-    private record Job(UUID id, String owner, String docId, String invoiceType, Instant createdAt) {
+    private record Job(
+            UUID id, String owner, String docId, String invoiceNo, String invoiceType, Instant createdAt) {
 
         boolean known() {
             return "golden-H1".equals(docId) || "golden-H5".equals(docId);
@@ -202,7 +206,9 @@ final class E2eAiStub implements AutoCloseable {
         }
         String sha256 = sha256(image);
         UUID jobId = jobsByImage.computeIfAbsent(client + "|" + sha256, k -> {
-            Job job = new Job(UUID.randomUUID(), client, pngText(image).get("doc_id"), invoiceType, Instant.now());
+            Map<String, String> labels = pngText(image);
+            Job job = new Job(UUID.randomUUID(), client, labels.get("doc_id"), labels.get("invoice_no"), invoiceType,
+                    Instant.now());
             jobs.put(job.id(), job);
             return job.id();
         });
@@ -224,10 +230,29 @@ final class E2eAiStub implements AutoCloseable {
         body.put("completedAt", status.equals("PROCESSING") ? null : job.createdAt().plus(OCR_DURATION).toString());
         body.put("failureReason", status.equals("FAILED") ? "EXTRACTION_UNPARSEABLE" : null);
         body.put("purgedAt", null);
-        body.put("result", status.equals("SUCCEEDED") ? Map.of("invoice", Map.of("invoice_type", job.invoiceType())) : null);
+        body.put("result", status.equals("SUCCEEDED") ? ocrResult(job) : null);
         body.put("extractor", status.equals("PROCESSING") ? null : extractor());
         Map<String, String> headers = status.equals("PROCESSING") ? Map.of("Retry-After", "1") : Map.of();
         return jsonReply(200, headers, body);
+    }
+
+    /** {@code OcrResult}: hóa đơn đọc được đủ bộ ba định danh và tra cứu khớp. */
+    private ObjectNode ocrResult(Job job) {
+        ObjectNode result = json.createObjectNode();
+        ObjectNode extraction = result.putObject("extraction");
+        extraction.put("invoice_type", job.invoiceType());
+        extraction.put("seller_tax_code", SELLER_TAX_CODE);
+        extraction.put("invoice_symbol", INVOICE_SYMBOL);
+        extraction.put("invoice_no", job.invoiceNo());
+        result.putArray("findings");
+        ObjectNode verification = result.putObject("verification");
+        verification.put("status", "VERIFIED");
+        verification.putArray("mismatched_fields");
+        result.putObject("field_confidence");
+        result.putNull("confidence_table");
+        result.put("review_required", false);
+        result.putArray("review_reasons");
+        return result;
     }
 
     private static Map<String, Object> extractor() {
@@ -326,8 +351,10 @@ final class E2eAiStub implements AutoCloseable {
                 || (used.isTextual() && used.asText().matches("^\\d{1,17}(\\.\\d{1,2})?$"));
         boolean behaviorShape = behavior.isMissingNode() || behavior.isNull()
                 || (behavior.isObject() && onlyFields(behavior, BEHAVIOR_FIELDS));
+        JsonNode duplicateOf = history.path("duplicateOfClaimId");
+        boolean duplicateShape = duplicateOf.isMissingNode() || duplicateOf.isNull() || duplicateOf.isTextual();
         boolean historyShape = history.isMissingNode()
-                || (history.isObject() && onlyFields(history, HISTORY_FIELDS) && behaviorShape);
+                || (history.isObject() && onlyFields(history, HISTORY_FIELDS) && behaviorShape && duplicateShape);
         return required && money && historyShape && offsetDateTime(policy.path("effectiveAt").asText());
     }
 
@@ -353,16 +380,22 @@ final class E2eAiStub implements AutoCloseable {
     /**
      * Báo cáo của ca vàng ({@code mock-data/claims/golden_cases.json}). H1: hợp lệ, Fraud Score 0, được tự duyệt. H5:
      * {@code MANUAL_REVIEW}, Fraud Score 50, chưa có số đề xuất (giữ lại chờ xác minh), người duyệt phải nhập số.
+     *
+     * <p>Policy báo {@code history.duplicateOfClaimId}: một tín hiệu {@code DUP_INVOICE} 50 điểm theo SK-6.2, chờ người
+     * duyệt. Số đề xuất vẫn có, như AI thật: chỉ tín hiệu về điều kiện bồi thường (VD {@code EARLY_CLAIM}) mới giữ số lại.
      */
     private ObjectNode report(JsonNode request, Job job) {
         boolean h1 = "golden-H1".equals(job.docId());
+        String duplicateOf = request.at("/history/duplicateOfClaimId").asText("");
+        boolean duplicate = !duplicateOf.isEmpty();
+        boolean clean = h1 && !duplicate;
         ObjectNode a = json.createObjectNode();
         a.put("assessmentId", UUID.randomUUID().toString());
         a.put("claimId", request.path("claimId").asText());
         a.put("ocrJobId", job.id().toString());
         a.put("productVersion", RULES_VERSION);
         a.put("createdAt", Instant.now().toString());
-        a.put("decision", h1 ? "APPROVE" : "MANUAL_REVIEW");
+        a.put("decision", clean ? "APPROVE" : "MANUAL_REVIEW");
         a.put("claimedAmount", h1 ? "21838000.00" : "55200000.00");
         a.put("coveredAmount", h1 ? "21838000.00" : "55200000.00");
         if (h1) {
@@ -374,7 +407,9 @@ final class E2eAiStub implements AutoCloseable {
         a.put("claimKind", "INPATIENT");
         ObjectNode fraud = a.putObject("fraud");
         ArrayNode signals = fraud.putArray("signals");
-        if (!h1) {
+        if (duplicate) {
+            signal(signals, "DUP_INVOICE", 50, "Hóa đơn đã dùng ở hồ sơ " + duplicateOf);
+        } else if (!h1) {
             signal(signals, "EARLY_CLAIM", 15, "Sự kiện 34 ngày sau ngày hiệu lực");
             signal(signals, "NEAR_LIMIT", 10, "Số yêu cầu sát trần quyền lợi");
             signal(signals, "BEHAVIOR_ANOMALY", 20, "Tài khoản mới, không có lương, tiền cá nhân vào ngay trước kỳ phí");
@@ -388,15 +423,15 @@ final class E2eAiStub implements AutoCloseable {
         fraud.put("routing", score < 30 ? "AUTO" : score < 60 ? "MANUAL_REVIEW" : "SIU_REFERRAL");
         ArrayNode reasons = a.putArray("reasons");
         ObjectNode reason = reasons.addObject();
-        reason.put("code", h1 ? "BENEFIT" : "FRAUD_MANUAL_REVIEW");
-        reason.put("clauseId", h1 ? "SK-4.1" : "SK-3.1");
-        reason.put("detail", h1 ? "Chi phí nội trú thuộc phạm vi bảo hiểm" : "Fraud Score 30-59: chuyển người duyệt");
+        reason.put("code", clean ? "BENEFIT" : "FRAUD_MANUAL_REVIEW");
+        reason.put("clauseId", clean ? "SK-4.1" : duplicate ? "SK-6.2" : "SK-3.1");
+        reason.put("detail", clean ? "Chi phí nội trú thuộc phạm vi bảo hiểm" : "Fraud Score 30-59: chuyển người duyệt");
         ArrayNode clauses = a.putArray("citedClauses");
-        (h1 ? List.of("SK-4.1", "SK-4.2") : List.of("SK-3.1", "SK-4.2")).forEach(clauses::add);
+        (clean ? List.of("SK-4.1", "SK-4.2") : List.of(duplicate ? "SK-6.2" : "SK-3.1", "SK-4.2")).forEach(clauses::add);
         a.putArray("lines");
         a.putArray("adjustments");
         a.putNull("customerAction");
-        a.put("customerMessage", h1 ? "Thư chấp thuận (mẫu e2e)" : "Thư hồ sơ đang xem xét (mẫu e2e)");
+        a.put("customerMessage", clean ? "Thư chấp thuận (mẫu e2e)" : "Thư hồ sơ đang xem xét (mẫu e2e)");
         ObjectNode audit = a.putObject("audit");
         audit.put("status", "ACCEPTED");
         audit.set("contextClauses", clauses.deepCopy());

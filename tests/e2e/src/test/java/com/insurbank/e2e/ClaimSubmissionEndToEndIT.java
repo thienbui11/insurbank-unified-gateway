@@ -33,6 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageTypeSpecifier;
@@ -70,6 +71,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @DisplayName("Hồ sơ nộp qua web end-to-end: ảnh → AI (giả) → Policy quyết định → Kafka → Payment chi")
 class ClaimSubmissionEndToEndIT {
 
+    private static final AtomicInteger INVOICE_NUMBERS = new AtomicInteger(60_000_000);
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String PRODUCT = "HEALTH_GOLD_E2E";
     private static final String CUSTOMER = "CUS-E2E";
@@ -125,15 +127,7 @@ class ClaimSubmissionEndToEndIT {
     void shouldAutoApproveCleanClaimAndPayItExactlyOnce() throws Exception {
         LocalDate eventDate = today().minusDays(1);
         LocalDate openedOn = eventDate.minusYears(7);
-        Insured insured = seedInsured(openedOn, eventDate.minusMonths(6), "500000", "MONTHLY");
-        // Tài khoản lương lâu năm: 3 kỳ lương, phí tự trích, không có tiền cá nhân chuyển vào → hành vi sạch
-        book(insured, eventDate.minusDays(75), 'C', "32000000", "32000000", "SALARY");
-        book(insured, eventDate.minusDays(70), 'D', "500000", "31500000", "PREMIUM");
-        book(insured, eventDate.minusDays(45), 'C', "32000000", "63500000", "SALARY");
-        book(insured, eventDate.minusDays(40), 'D', "500000", "63000000", "PREMIUM");
-        book(insured, eventDate.minusDays(15), 'C', "32000000", "95000000", "SALARY");
-        book(insured, eventDate.minusDays(10), 'D', "500000", "94500000", "PREMIUM");
-        book(insured, eventDate.minusDays(5), 'D', "93500000", "1000000", "TRAVEL");
+        Insured insured = seedSalariedInsured(eventDate, openedOn);
         byte[] image = syntheticInvoice("H1");
         String key = "idem-" + UUID.randomUUID();
 
@@ -227,6 +221,85 @@ class ClaimSubmissionEndToEndIT {
         payouts().assertCreditedExactly(insured.accountRef(), 1, new BigDecimal("55250000"));
     }
 
+    @Test
+    @DisplayName("Hóa đơn H1 đã chi, nộp lại bằng ảnh khác → chờ duyệt → duyệt bị 422 → ngân hàng ghi có đúng một lần")
+    void shouldBlockResubmittedInvoiceAfterPayoutAndCreditOnce() throws Exception {
+        LocalDate eventDate = today().minusDays(1);
+        Insured insured = seedSalariedInsured(eventDate, eventDate.minusYears(7));
+        String invoiceNo = nextInvoiceNo();
+        String paid = submitted(submit(
+                policyUrl(0), "idem-" + UUID.randomUUID(), insured, eventDate, syntheticInvoice("H1", invoiceNo)));
+        awaitStatus(paid, "APPROVED");
+        await("Payment chi xong").atMost(DECISION_TIMEOUT).untilAsserted(() ->
+                assertThat(payouts().disbursementStatuses(insured.policyId())).containsExactly("SUCCEEDED"));
+
+        // Quét lại tờ hóa đơn: byte ảnh khác nên AI tạo job OCR mới, chỉ định danh hóa đơn là giống
+        String again = submitted(submit(
+                policyUrl(1), "idem-" + UUID.randomUUID(), insured, eventDate, syntheticInvoice("H1", invoiceNo)));
+        JsonNode held = awaitStatus(again, "AWAITING_REVIEW");
+
+        assertThat(again).isNotEqualTo(paid);
+        assertThat(held.at("/invoice/check").asText()).isEqualTo("VERIFIED");
+        assertThat(held.at("/invoice/duplicateOfClaimId").asText()).isEqualTo(paid);
+        assertThat(held.at("/assessment/fraudScore").asInt()).as("AI chấm DUP_INVOICE").isEqualTo(50);
+        assertThat(env.aiStub().assessCalls(again)).as("Policy báo claim trùng cho AI").isNotEmpty().allSatisfy(call ->
+                assertThat(call.body().at("/history/duplicateOfClaimId").asText()).isEqualTo(paid));
+
+        HttpResponse<String> approval = review(policyUrl(0), again, "idem-" + UUID.randomUUID(), "21838000");
+
+        assertThat(approval.statusCode()).as(approval.body()).isEqualTo(422);
+        assertThat(json.readTree(approval.body()).path("code").asText()).isEqualTo("DUPLICATE_INVOICE");
+        assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id = ?", insured)).isEqualTo(1);
+        assertThat(inpatientUsed(insured)).isEqualByComparingTo("21838000");
+        assertThat(payouts().disbursementStatuses(insured.policyId())).containsExactly("SUCCEEDED");
+        payouts().assertCreditedExactly(insured.accountRef(), 1, new BigDecimal("22838000"));
+    }
+
+    @Test
+    @DisplayName("Hai hợp đồng nộp cùng một hóa đơn qua hai pod → đúng một lần ghi có")
+    void shouldPayOneInvoiceOnceAcrossTwoPoliciesAndPods() throws Exception {
+        LocalDate eventDate = today().minusDays(1);
+        Insured first = seedSalariedInsured(eventDate, eventDate.minusYears(7));
+        Insured second = seedSalariedInsured(eventDate, eventDate.minusYears(7));
+        String invoiceNo = nextInvoiceNo();
+        CountDownLatch start = new CountDownLatch(1);
+        String firstClaim;
+        String secondClaim;
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<HttpResponse<String>> viaPod0 = pool.submit(() -> {
+                start.await();
+                return submit(policyUrl(0), "idem-" + UUID.randomUUID(), first, eventDate,
+                        syntheticInvoice("H1", invoiceNo));
+            });
+            Future<HttpResponse<String>> viaPod1 = pool.submit(() -> {
+                start.await();
+                return submit(policyUrl(1), "idem-" + UUID.randomUUID(), second, eventDate,
+                        syntheticInvoice("H1", invoiceNo));
+            });
+            start.countDown();
+            firstClaim = submitted(viaPod0.get(60, TimeUnit.SECONDS));
+            secondClaim = submitted(viaPod1.get(60, TimeUnit.SECONDS));
+        }
+
+        String firstStatus = awaitStatus(firstClaim, "APPROVED", "AWAITING_REVIEW").path("status").asText();
+        String secondStatus = awaitStatus(secondClaim, "APPROVED", "AWAITING_REVIEW").path("status").asText();
+
+        assertThat(List.of(firstStatus, secondStatus)).as("một hóa đơn, một claim được chi")
+                .containsExactlyInAnyOrder("APPROVED", "AWAITING_REVIEW");
+        boolean firstWon = firstStatus.equals("APPROVED");
+        Insured winner = firstWon ? first : second;
+        Insured loser = firstWon ? second : first;
+        JsonNode held = awaitStatus(firstWon ? secondClaim : firstClaim, "AWAITING_REVIEW");
+        assertThat(held.at("/invoice/duplicateOfClaimId").asText()).isEqualTo(firstWon ? firstClaim : secondClaim);
+
+        await("Payment chi xong").atMost(DECISION_TIMEOUT).untilAsserted(() ->
+                assertThat(payouts().disbursementStatuses(winner.policyId())).containsExactly("SUCCEEDED"));
+        payouts().assertCreditedExactly(winner.accountRef(), 1, new BigDecimal("22838000"));
+        assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id = ?", loser)).isZero();
+        assertThat(payouts().disbursementStatuses(loser.policyId())).isEmpty();
+        payouts().assertCreditedExactly(loser.accountRef(), 0, new BigDecimal("1000000"));
+    }
+
     // ------------------------------------------------------------------ dữ liệu đầu vào
 
     /** Hợp đồng sức khỏe ACTIVE và tài khoản ngân hàng (trích phí, nhận tiền bồi thường, nguồn đặc trưng hành vi). */
@@ -272,6 +345,19 @@ class ClaimSubmissionEndToEndIT {
         return new Insured(policyId, accountId, accountRef);
     }
 
+    /** Tài khoản lương lâu năm: 3 kỳ lương, phí tự trích, không có tiền cá nhân chuyển vào → hành vi sạch. Số dư 1 triệu. */
+    private Insured seedSalariedInsured(LocalDate eventDate, LocalDate openedOn) {
+        Insured insured = seedInsured(openedOn, eventDate.minusMonths(6), "500000", "MONTHLY");
+        book(insured, eventDate.minusDays(75), 'C', "32000000", "32000000", "SALARY");
+        book(insured, eventDate.minusDays(70), 'D', "500000", "31500000", "PREMIUM");
+        book(insured, eventDate.minusDays(45), 'C', "32000000", "63500000", "SALARY");
+        book(insured, eventDate.minusDays(40), 'D', "500000", "63000000", "PREMIUM");
+        book(insured, eventDate.minusDays(15), 'C', "32000000", "95000000", "SALARY");
+        book(insured, eventDate.minusDays(10), 'D', "500000", "94500000", "PREMIUM");
+        book(insured, eventDate.minusDays(5), 'D', "93500000", "1000000", "TRAVEL");
+        return insured;
+    }
+
     /** Một bút toán sổ cái lúc 10:00 giờ Việt Nam: Payment tính đặc trưng theo ngày nghiệp vụ. */
     private void book(Insured insured, LocalDate day, char direction, String amount, String balanceAfter,
             String category) {
@@ -295,8 +381,11 @@ class ClaimSubmissionEndToEndIT {
      * Ảnh hóa đơn PNG mang đúng hai nhãn mà bộ sinh dữ liệu ghi lên ảnh vàng: {@code data_class=SYNTHETIC} (ADR-0016)
      * và {@code doc_id=golden-<ca>}. Ảnh vàng thật không nằm trong git (sinh lại từ seed, ADR-0015), và stub AI chỉ
      * đọc nhãn, không đọc điểm ảnh, nên test tự tạo ảnh. Không vẽ chữ: CI Linux headless có thể thiếu font.
+     *
+     * <p>Hai nhãn chỉ có trong test: {@code invoice_no} là số hóa đơn stub "đọc được"; {@code scan_id} ngẫu nhiên làm mỗi
+     * lần gọi ra byte khác nhau, như quét lại cùng một tờ giấy.
      */
-    private static byte[] syntheticInvoice(String caseId) throws IOException {
+    private static byte[] syntheticInvoice(String caseId, String invoiceNo) throws IOException {
         BufferedImage image = new BufferedImage(320, 200, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         g.setColor(Color.WHITE);
@@ -309,6 +398,8 @@ class ClaimSubmissionEndToEndIT {
             IIOMetadataNode text = new IIOMetadataNode("tEXt");
             text.appendChild(textEntry("data_class", "SYNTHETIC"));
             text.appendChild(textEntry("doc_id", "golden-" + caseId));
+            text.appendChild(textEntry("invoice_no", invoiceNo));
+            text.appendChild(textEntry("scan_id", UUID.randomUUID().toString()));
             IIOMetadataNode root = new IIOMetadataNode("javax_imageio_png_1.0");
             root.appendChild(text);
             metadata.mergeTree("javax_imageio_png_1.0", root);
@@ -321,6 +412,15 @@ class ClaimSubmissionEndToEndIT {
         } finally {
             writer.dispose();
         }
+    }
+
+    /** Ảnh của một hóa đơn chưa hồ sơ nào dùng. */
+    private static byte[] syntheticInvoice(String caseId) throws IOException {
+        return syntheticInvoice(caseId, nextInvoiceNo());
+    }
+
+    private static String nextInvoiceNo() {
+        return "%08d".formatted(INVOICE_NUMBERS.incrementAndGet());
     }
 
     private static IIOMetadataNode textEntry(String keyword, String value) {
@@ -400,10 +500,10 @@ class ClaimSubmissionEndToEndIT {
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    /** Hỏi lại như trang web tới khi hồ sơ tới trạng thái mong đợi; 5xx thoáng qua thì hỏi tiếp. */
-    private JsonNode awaitStatus(String claimId, String status) {
+    /** Hỏi lại như trang web tới khi hồ sơ tới một trong các trạng thái mong đợi; 5xx thoáng qua thì hỏi tiếp. */
+    private JsonNode awaitStatus(String claimId, String... statuses) {
         JsonNode[] last = new JsonNode[1];
-        await("hồ sơ " + claimId + " → " + status).atMost(DECISION_TIMEOUT).pollInterval(Duration.ofMillis(500))
+        await("hồ sơ " + claimId + " → " + String.join("/", statuses)).atMost(DECISION_TIMEOUT).pollInterval(Duration.ofMillis(500))
                 .untilAsserted(() -> {
                     HttpRequest request = HttpRequest.newBuilder(policyUrl(1).resolve("/v1/claims/" + claimId))
                             .timeout(Duration.ofSeconds(10))
@@ -413,9 +513,14 @@ class ClaimSubmissionEndToEndIT {
                     HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
                     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
                     last[0] = json.readTree(response.body());
-                    assertThat(last[0].path("status").asText()).as(response.body()).isEqualTo(status);
+                    assertThat(last[0].path("status").asText()).as(response.body()).isIn((Object[]) statuses);
                 });
         return last[0];
+    }
+
+    private String submitted(HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
+        return claimIdOf(response);
     }
 
     private String claimIdOf(HttpResponse<String> response) {
