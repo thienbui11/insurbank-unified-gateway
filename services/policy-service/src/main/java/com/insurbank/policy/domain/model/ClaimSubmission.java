@@ -15,6 +15,7 @@ import java.util.UUID;
  * ⇔ có {@code decidedAt}. Mọi chuyển trạng thái đi qua method của record, không set field từ service.
  *
  * @param requestKey idempotency của lần nộp ({@code POST /v1/claims})
+ * @param invoice định danh hóa đơn OCR đọc được (ADR-0017); {@code null} khi chưa OCR xong và ở hồ sơ có từ trước V7
  * @param reviewKey idempotency của lần người duyệt quyết định; {@code null} khi chưa duyệt hoặc hệ thống tự quyết
  * @param version optimistic lock đọc từ DB; {@code null} khi chưa lưu
  */
@@ -30,6 +31,7 @@ public record ClaimSubmission(
         String submittedBy,
         ClaimSubmissionStatus status,
         UUID ocrJobId,
+        InvoiceIdentity invoice,
         Assessment assessment,
         BehaviorStatus behaviorStatus,
         String failureCode,
@@ -87,8 +89,8 @@ public record ClaimSubmission(
             UUID ocrJobId,
             Instant now) {
         return new ClaimSubmission(id, claimId, policyId, benefit, eventDate, invoiceType, incident, requestKey,
-                submittedBy, ClaimSubmissionStatus.OCR_PENDING, ocrJobId, null, null, null, null, 0, now, null, null,
-                null, null, now, now);
+                submittedBy, ClaimSubmissionStatus.OCR_PENDING, ocrJobId, null, null, null, null, null, 0, now, null,
+                null, null, null, now, now);
     }
 
     /**
@@ -151,9 +153,17 @@ public record ClaimSubmission(
                 Objects.requireNonNull(reason), key, Objects.requireNonNull(by), now, now);
     }
 
+    /** Gắn định danh hóa đơn vừa đọc từ kết quả OCR. Không đổi trạng thái: được lưu cùng lần chuyển trạng thái kế tiếp. */
+    public ClaimSubmission withInvoice(InvoiceIdentity identity) {
+        return new ClaimSubmission(id, claimId, policyId, benefit, eventDate, invoiceType, incident, requestKey,
+                submittedBy, status, ocrJobId, Objects.requireNonNull(identity, "invoice"), assessment, behaviorStatus,
+                failureCode, rejection, attempts, nextAttemptAt, reviewKey, reviewedBy, decidedAt, version, createdAt,
+                updatedAt);
+    }
+
     public ClaimSubmission withVersion(long newVersion) {
         return new ClaimSubmission(id, claimId, policyId, benefit, eventDate, invoiceType, incident, requestKey,
-                submittedBy, status, ocrJobId, assessment, behaviorStatus, failureCode, rejection, attempts,
+                submittedBy, status, ocrJobId, invoice, assessment, behaviorStatus, failureCode, rejection, attempts,
                 nextAttemptAt, reviewKey, reviewedBy, decidedAt, newVersion, createdAt, updatedAt);
     }
 
@@ -178,8 +188,9 @@ public record ClaimSubmission(
             throw new IllegalStateException("Hồ sơ " + claimId + " không chuyển được " + status + " → " + target);
         }
         return new ClaimSubmission(id, claimId, policyId, benefit, eventDate, invoiceType, incident, requestKey,
-                submittedBy, target, ocrJobId, newAssessment, newBehavior, newFailureCode, newRejection, newAttempts,
-                next, newReviewKey, newReviewedBy, newDecidedAt, version, createdAt, Objects.requireNonNull(now));
+                submittedBy, target, ocrJobId, invoice, newAssessment, newBehavior, newFailureCode, newRejection,
+                newAttempts, next, newReviewKey, newReviewedBy, newDecidedAt, version, createdAt,
+                Objects.requireNonNull(now));
     }
 
     private void requireState(ClaimSubmissionStatus expected) {

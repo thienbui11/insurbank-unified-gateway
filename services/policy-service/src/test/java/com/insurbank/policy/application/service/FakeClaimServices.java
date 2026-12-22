@@ -6,6 +6,7 @@ import com.insurbank.policy.application.port.out.ExternalServiceUnavailableExcep
 import com.insurbank.policy.application.port.out.InvoiceOcrPort;
 import com.insurbank.policy.domain.model.Assessment;
 import com.insurbank.policy.domain.model.AssessmentDecision;
+import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.Money;
 import java.time.Duration;
@@ -29,6 +30,11 @@ final class FakeClaimServices {
                 List.of("SK-4.3"), "{\"decision\":\"" + decision + "\"}");
     }
 
+    /** Hóa đơn {@code 0319000233 / 1C26TSM / 60862399} với kết quả tra cứu cho trước. */
+    static InvoiceIdentity invoice(String lookupStatus) {
+        return InvoiceIdentity.from("0319000233", "1C26TSM", "60862399", lookupStatus);
+    }
+
     static Money vnd(String amount) {
         return amount == null ? null : Money.of(amount, "VND");
     }
@@ -41,7 +47,8 @@ final class FakeClaimServices {
         final UUID jobId = UUID.randomUUID();
         final List<InvoiceType> submitted = new ArrayList<>();
         int stateCalls;
-        Supplier<OcrJobState> state = OcrJobState.Succeeded::new;
+        /** Mặc định: đọc đủ định danh và cổng hóa đơn điện tử xác nhận khớp. */
+        Supplier<OcrJobState> state = () -> new OcrJobState.Succeeded(invoice("VERIFIED"));
         RuntimeException submitFailure;
         Optional<OcrJobDocument> document = Optional.of(new OcrJobDocument("{\"status\":\"SUCCEEDED\"}", false));
 

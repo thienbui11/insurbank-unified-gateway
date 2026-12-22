@@ -7,6 +7,9 @@ import com.insurbank.policy.domain.model.BehaviorStatus;
 import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
+import com.insurbank.policy.domain.model.InvoiceCheck;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
+import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.RequestKey;
 import com.insurbank.policy.domain.model.SubmissionRejection;
@@ -37,9 +40,10 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
 
     private static final String COLUMNS = """
             id, claim_id, policy_id, benefit, event_date, invoice_type, incident::text AS incident, client_id,
-            idempotency_key, request_hash, submitted_by, status, ocr_job_id, assessment::text AS assessment,
-            behavior_status, failure_code, rejection_reason, attempts, next_attempt_at, review_client_id,
-            review_idempotency_key, review_request_hash, reviewed_by, decided_at, version, created_at, updated_at
+            idempotency_key, request_hash, submitted_by, status, ocr_job_id, invoice_check, invoice_fingerprint,
+            assessment::text AS assessment, behavior_status, failure_code, rejection_reason, attempts,
+            next_attempt_at, review_client_id, review_idempotency_key, review_request_hash, reviewed_by, decided_at,
+            version, created_at, updated_at
             """;
 
     private static final String SELECT = "SELECT " + COLUMNS + " FROM policy.claim_submission ";
@@ -74,9 +78,10 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
 
     private static final String UPDATE_SET = """
             UPDATE policy.claim_submission
-            SET status = ?, assessment_id = ?, assessment = CAST(? AS jsonb), behavior_status = ?, failure_code = ?,
-                rejection_reason = ?, attempts = ?, next_attempt_at = ?, review_client_id = ?,
-                review_idempotency_key = ?, review_request_hash = ?, reviewed_by = ?, decided_at = ?, updated_at = ?,
+            SET status = ?, invoice_check = ?, invoice_fingerprint = ?, assessment_id = ?,
+                assessment = CAST(? AS jsonb), behavior_status = ?, failure_code = ?, rejection_reason = ?,
+                attempts = ?, next_attempt_at = ?, review_client_id = ?, review_idempotency_key = ?,
+                review_request_hash = ?, reviewed_by = ?, decided_at = ?, updated_at = ?,
                 lease_token = NULL, lease_until = NULL, version = version + 1
             """;
 
@@ -172,10 +177,13 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
     }
 
     private List<Long> update(String sql, ClaimSubmission s, Object guard) {
+        InvoiceIdentity invoice = s.invoice();
         Assessment a = s.assessment();
         RequestKey review = s.reviewKey();
         return jdbc.query(sql, (rs, row) -> rs.getLong(1),
                 s.status().name(),
+                invoice == null ? null : invoice.check().name(),
+                invoice == null || invoice.fingerprint() == null ? null : invoice.fingerprint().value(),
                 a == null ? null : a.assessmentId(),
                 a == null ? null : a.rawJson(),
                 s.behaviorStatus() == null ? null : s.behaviorStatus().name(),
@@ -231,6 +239,7 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
                 rs.getString("submitted_by"),
                 ClaimSubmissionStatus.valueOf(rs.getString("status")),
                 rs.getObject("ocr_job_id", UUID.class),
+                invoice(rs),
                 assessmentJson == null ? null : json.parseAssessment(assessmentJson),
                 behavior == null ? null : BehaviorStatus.valueOf(behavior),
                 rs.getString("failure_code"),
@@ -244,6 +253,13 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
                 rs.getLong("version"),
                 instant(rs, "created_at"),
                 instant(rs, "updated_at"));
+    }
+
+    private static InvoiceIdentity invoice(ResultSet rs) throws SQLException {
+        String check = rs.getString("invoice_check");
+        String fingerprint = rs.getString("invoice_fingerprint");
+        return check == null ? null : new InvoiceIdentity(InvoiceCheck.valueOf(check),
+                fingerprint == null ? null : new InvoiceFingerprint(fingerprint));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

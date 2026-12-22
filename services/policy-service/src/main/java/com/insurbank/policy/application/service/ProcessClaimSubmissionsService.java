@@ -47,8 +47,8 @@ import org.springframework.transaction.support.TransactionOperations;
  * <pre>
  * nhận hồ sơ: UPDATE ... lease_token WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED)   (một câu lệnh, tự commit)
  * NGOÀI transaction:
- *   OCR_PENDING → hỏi job OCR: chưa xong → hẹn lại; thất bại → FAILED; xong → thẩm định luôn
- *   ASSESSING   → (OCR đã xong) thẩm định luôn
+ *   OCR_PENDING → hỏi job OCR: chưa xong → hẹn lại; thất bại → FAILED; xong → giữ định danh hóa đơn, thẩm định luôn
+ *   ASSESSING   → (OCR đã xong) thẩm định luôn; hồ sơ có từ trước V7 thì hỏi OCR thêm một lần để lấy định danh hóa đơn
  *   thẩm định  = đặc trưng hành vi từ Payment (thử tối đa 3 lần trong lượt) + POST /v1/claims/assess
  * TX ghi: UPDATE ... WHERE lease_token = ?   → mất hạn giữ: bỏ kết quả, không ghi gì
  *         tự duyệt (ClaimDecisionCore, kênh AUTO) trong CÙNG transaction: khóa policy, hạn mức, claim, outbox
@@ -134,13 +134,19 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
     private Outcome process(ClaimSubmission submission, UUID leaseToken) {
         // Giai đoạn đang làm: lỗi tạm thời ở OCR thì giữ OCR_PENDING, sau khi OCR xong thì ASSESSING
         ClaimSubmissionStatus stage = submission.status();
+        // Hồ sơ kèm những gì lượt này đã biết. Khai báo ngoài try để lượt hẹn lại không làm mất định danh hóa đơn
+        ClaimSubmission current = submission;
         try {
-            if (stage == ClaimSubmissionStatus.OCR_PENDING) {
+            // Vế sau: hồ sơ ASSESSING có từ trước V7 chưa có định danh hóa đơn
+            if (stage == ClaimSubmissionStatus.OCR_PENDING || submission.invoice() == null) {
                 OcrJobState state = ocr.state(submission.ocrJobId());
                 switch (state) {
                     case OcrJobState.Pending pending -> {
-                        return saveLeased(submission.waitForOcr(now().plus(pending.retryAfter()), now()),
-                                submission, leaseToken, null, Outcome.WAITING_FOR_OCR);
+                        Instant next = now().plus(pending.retryAfter());
+                        ClaimSubmission waiting = stage == ClaimSubmissionStatus.OCR_PENDING
+                                ? submission.waitForOcr(next, now())
+                                : submission.retryAssessmentLater(next, now());
+                        return saveLeased(waiting, submission, leaseToken, null, Outcome.WAITING_FOR_OCR);
                     }
                     case OcrJobState.Failed failed -> {
                         String code = "OCR_" + (failed.reason() == null ? "FAILED" : failed.reason());
@@ -150,12 +156,15 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
                         return saveLeased(submission.fail("OCR_JOB_NOT_FOUND", now()), submission, leaseToken,
                                 "OCR_JOB_NOT_FOUND", Outcome.FAILED);
                     }
-                    case OcrJobState.Succeeded succeeded -> stage = ClaimSubmissionStatus.ASSESSING;
+                    case OcrJobState.Succeeded succeeded -> {
+                        current = submission.withInvoice(succeeded.invoice());
+                        stage = ClaimSubmissionStatus.ASSESSING;
+                    }
                 }
             }
-            return assess(submission, leaseToken);
+            return assess(current, leaseToken);
         } catch (ExternalServiceUnavailableException e) {
-            ClaimSubmission retry = submission.afterTransientFailure(stage, settings.retry(), now());
+            ClaimSubmission retry = current.afterTransientFailure(stage, settings.retry(), now());
             log.warn("Hồ sơ {}: {} (lần {}), {}", submission.claimId(), e.getMessage(), retry.attempts(),
                     retry.status() == ClaimSubmissionStatus.FAILED ? "dừng thử lại" : "hẹn " + retry.nextAttemptAt());
             return saveLeased(retry, submission, leaseToken, retry.failureCode(),
@@ -207,7 +216,7 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
                 return Outcome.LEASE_LOST;
             }
             ClaimSubmission awaiting = held.get();
-            return switch (assessment.route(behaviorStatus)) {
+            return switch (assessment.route(behaviorStatus, submission.invoice().check())) {
                 case REVIEW -> Outcome.AWAITING_REVIEW;
                 case REJECT -> {
                     submissions.save(awaiting.reject(SubmissionRejection.AI_REJECTED, ClaimSubmission.SYSTEM_ACTOR,

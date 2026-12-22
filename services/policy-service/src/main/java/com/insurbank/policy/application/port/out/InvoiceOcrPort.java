@@ -1,5 +1,6 @@
 package com.insurbank.policy.application.port.out;
 
+import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.InvoiceType;
 import java.time.Duration;
 import java.util.Objects;
@@ -40,7 +41,12 @@ public interface InvoiceOcrPort {
             }
         }
 
-        record Succeeded() implements OcrJobState {}
+        /** Đọc xong. Chỉ mang phần Policy cần để kiểm trùng hóa đơn; JSON OCR không được lưu ở Policy. */
+        record Succeeded(InvoiceIdentity invoice) implements OcrJobState {
+            public Succeeded {
+                Objects.requireNonNull(invoice, "invoice");
+            }
+        }
 
         /** @param reason mã của AI, VD {@code EXTRACTION_UNPARSEABLE} */
         record Failed(String reason) implements OcrJobState {}

@@ -2,6 +2,7 @@ package com.insurbank.policy.application.service;
 
 import static com.insurbank.policy.application.service.FakeClaimServices.assessment;
 import static com.insurbank.policy.application.service.FakeClaimServices.down;
+import static com.insurbank.policy.application.service.FakeClaimServices.invoice;
 import static com.insurbank.policy.application.service.FakeClaimServices.vnd;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,6 +20,7 @@ import com.insurbank.policy.domain.model.ClaimLimit;
 import com.insurbank.policy.domain.model.ClaimStatus;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
+import com.insurbank.policy.domain.model.InvoiceCheck;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.LimitBasis;
 import com.insurbank.policy.domain.model.LineOfBusiness;
@@ -356,12 +358,72 @@ class ProcessClaimSubmissionsServiceTest {
         assertThat(store.claims).isEmpty();
     }
 
+    // ------------------------------------------------------------------ định danh hóa đơn
+
+    @Test
+    @DisplayName("Tra cứu hóa đơn không được → người duyệt, dù AI đề xuất duyệt với Fraud Score 0")
+    void shouldSendUnverifiedInvoiceToReviewEvenWhenAiApproves() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        ocr.state = () -> new OcrJobState.Succeeded(invoice("UNAVAILABLE"));
+
+        assertThat(service.processNext()).contains(Outcome.AWAITING_REVIEW);
+
+        assertThat(stored().invoice()).isEqualTo(invoice("UNAVAILABLE"));
+        assertThat(stored().invoice().check()).isEqualTo(InvoiceCheck.UNVERIFIED);
+        assertThat(store.claims).isEmpty();
+    }
+
+    @Test
+    @DisplayName("AI sập sau khi OCR xong: định danh hóa đơn được lưu cùng lượt hẹn lại, lượt sau dùng luôn")
+    void shouldKeepInvoiceIdentityWhenAssessmentIsRetried() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        assessor.script.add(() -> {
+            throw down("ai");
+        });
+
+        assertThat(service.processNext()).contains(Outcome.RETRY_SCHEDULED);
+        assertThat(stored().invoice()).isEqualTo(invoice("VERIFIED"));
+
+        store.submissions.put(stored().id(), new ClaimSubmissionTestCopy(stored()).dueAt(NOW));
+        assertThat(service.processNext()).contains(Outcome.AUTO_APPROVED);
+        assertThat(stored().invoice()).isEqualTo(invoice("VERIFIED"));
+        assertThat(ocr.stateCalls).isEqualTo(1);
+    }
+
+    @Test
+    void shouldKeepInvoiceIdentityWhenAiAsksToComeBackLater() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        assessor.script.add(() -> new AssessOutcome.NotReady(Duration.ofSeconds(3)));
+
+        assertThat(service.processNext()).contains(Outcome.RETRY_SCHEDULED);
+
+        assertThat(stored().invoice()).isEqualTo(invoice("VERIFIED"));
+    }
+
+    @Test
+    @DisplayName("Hồ sơ ASSESSING có từ trước V7 chưa có định danh hóa đơn: hỏi lại OCR, chờ được, rồi đi tiếp")
+    void shouldAskOcrAgainForAssessingSubmissionFromBeforeV7() {
+        ClaimSubmission submitted = submittedHealthClaim(PolicyStatus.ACTIVE);
+        store.submissions.put(submitted.id(), submitted.retryAssessmentLater(NOW, NOW).withVersion(1L));
+        ocr.state = () -> new OcrJobState.Pending(Duration.ofSeconds(5));
+
+        assertThat(service.processNext()).contains(Outcome.WAITING_FOR_OCR);
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.ASSESSING);
+        assertThat(stored().attempts()).isZero();
+        assertThat(stored().nextAttemptAt()).isEqualTo(NOW.plusSeconds(5));
+
+        store.submissions.put(stored().id(), new ClaimSubmissionTestCopy(stored()).dueAt(NOW));
+        ocr.state = () -> new OcrJobState.Succeeded(invoice("VERIFIED"));
+        assertThat(service.processNext()).contains(Outcome.AUTO_APPROVED);
+        assertThat(ocr.stateCalls).isEqualTo(2);
+    }
+
     /** Dựng lại hồ sơ đã lưu với {@code nextAttemptAt} khác, để giả lập "đã tới hạn". */
     private record ClaimSubmissionTestCopy(ClaimSubmission s) {
         ClaimSubmission dueAt(Instant at) {
             return new ClaimSubmission(s.id(), s.claimId(), s.policyId(), s.benefit(), s.eventDate(), s.invoiceType(),
-                    s.incident(), s.requestKey(), s.submittedBy(), s.status(), s.ocrJobId(), s.assessment(),
-                    s.behaviorStatus(), s.failureCode(), s.rejection(), s.attempts(), at, s.reviewKey(),
+                    s.incident(), s.requestKey(), s.submittedBy(), s.status(), s.ocrJobId(), s.invoice(),
+                    s.assessment(), s.behaviorStatus(), s.failureCode(), s.rejection(), s.attempts(), at, s.reviewKey(),
                     s.reviewedBy(), s.decidedAt(), s.version(), s.createdAt(), s.updatedAt());
         }
     }
