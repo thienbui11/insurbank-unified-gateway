@@ -1,6 +1,7 @@
 package com.insurbank.policy.application.service;
 
 import static com.insurbank.policy.application.service.FakeClaimServices.assessment;
+import static com.insurbank.policy.application.service.FakeClaimServices.invoice;
 import static com.insurbank.policy.application.service.FakeClaimServices.vnd;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -14,6 +15,7 @@ import com.insurbank.policy.domain.model.BehaviorStatus;
 import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.BenefitLimitRule;
 import com.insurbank.policy.domain.model.ClaimDecision;
+import com.insurbank.policy.domain.model.ClaimFixtures;
 import com.insurbank.policy.domain.model.ClaimStatus;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
@@ -197,5 +199,28 @@ class ReviewClaimServiceTest {
 
         assertThat(result).isInstanceOfSatisfying(ReviewClaimResult.Decided.class,
                 d -> assertThat(d.claim().approved()).isEqualTo(Money.of("960000", "VND")));
+    }
+
+    // ------------------------------------------------------------------ hóa đơn trùng (ADR-0017)
+
+    @Test
+    @DisplayName("Hóa đơn đã được chi: người duyệt không duyệt được, hồ sơ vẫn chờ và từ chối được")
+    void shouldRefuseDuplicateInvoiceThenAllowReject() {
+        ClaimSubmission s = awaiting(h5()).withInvoice(invoice("VERIFIED"));
+        store.submissions.put(s.id(), s);
+        store.claims.add(ClaimFixtures.approvedOnOtherPolicy(s.invoice().fingerprint()));
+
+        assertThat(service.review(approve(s.claimId(), "1000000", "review-key-01", HASH_A)))
+                .isInstanceOfSatisfying(ReviewClaimResult.PolicyRefused.class, refused -> {
+                    assertThat(refused.refusal()).isEqualTo(ClaimRefusal.DUPLICATE_INVOICE);
+                    assertThat(refused.detail()).contains("CLM-2026-0000000BB66");
+                });
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.AWAITING_REVIEW);
+
+        assertThat(service.review(new ReviewClaimCommand(s.claimId(), Decision.REJECT, null, "Hóa đơn đã chi",
+                        "reviewer-01", new RequestKey("insurbank-web", "review-key-02", HASH_B))))
+                .isInstanceOf(ReviewClaimResult.Decided.class);
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.REJECTED);
+        assertThat(store.claimEvents).isEmpty();
     }
 }

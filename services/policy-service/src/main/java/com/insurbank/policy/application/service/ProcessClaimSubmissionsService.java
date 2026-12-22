@@ -9,6 +9,7 @@ import com.insurbank.policy.application.port.out.ClaimAssessmentPort;
 import com.insurbank.policy.application.port.out.ClaimAssessmentPort.AssessOutcome;
 import com.insurbank.policy.application.port.out.ClaimAssessmentPort.AssessRequest;
 import com.insurbank.policy.application.port.out.ClaimLimitPersistencePort;
+import com.insurbank.policy.application.port.out.ClaimPersistencePort;
 import com.insurbank.policy.application.port.out.ClaimSubmissionPersistencePort;
 import com.insurbank.policy.application.port.out.ClaimSubmissionPersistencePort.Change;
 import com.insurbank.policy.application.port.out.ExternalServiceUnavailableException;
@@ -21,9 +22,11 @@ import com.insurbank.policy.domain.model.Assessment;
 import com.insurbank.policy.domain.model.BehaviorStatus;
 import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.ClaimIntake;
+import com.insurbank.policy.domain.model.Claim;
 import com.insurbank.policy.domain.model.ClaimLimit;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
+import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.LineOfBusiness;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.PolicyCoverage;
@@ -75,6 +78,7 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
     private final ClaimSubmissionPersistencePort submissions;
     private final PolicyPersistencePort policies;
     private final ClaimLimitPersistencePort limits;
+    private final ClaimPersistencePort claims;
     private final InvoiceOcrPort ocr;
     private final ClaimAssessmentPort assessor;
     private final BehaviorFeaturesPort behavior;
@@ -89,6 +93,7 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
             ClaimSubmissionPersistencePort submissions,
             PolicyPersistencePort policies,
             ClaimLimitPersistencePort limits,
+            ClaimPersistencePort claims,
             InvoiceOcrPort ocr,
             ClaimAssessmentPort assessor,
             BehaviorFeaturesPort behavior,
@@ -101,6 +106,7 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
         this.submissions = Objects.requireNonNull(submissions);
         this.policies = Objects.requireNonNull(policies);
         this.limits = Objects.requireNonNull(limits);
+        this.claims = Objects.requireNonNull(claims);
         this.ocr = Objects.requireNonNull(ocr);
         this.assessor = Objects.requireNonNull(assessor);
         this.behavior = Objects.requireNonNull(behavior);
@@ -190,9 +196,11 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
                 effectiveAt(intake.coverage()),
                 inpatientUsed(intake.coverage(), submission),
                 submission.incident(),
-                features.orElse(null));
+                features.orElse(null),
+                claimThatUsed(submission.invoice()));
         AssessRequest request = new AssessRequest(assessKey(draft), draft.claimId(), draft.productVersion(),
-                draft.ocrJobId(), draft.effectiveAt(), draft.inpatientUsed(), draft.incident(), draft.behavior());
+                draft.ocrJobId(), draft.effectiveAt(), draft.inpatientUsed(), draft.incident(), draft.behavior(),
+                draft.duplicateOfClaimId());
 
         return switch (assessor.assess(request)) {
             case AssessOutcome.NotReady notReady -> saveLeased(
@@ -203,6 +211,16 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
             case AssessOutcome.Assessed assessed -> decide(submission, assessed.assessment(), behaviorStatus,
                     leaseToken);
         };
+    }
+
+    /**
+     * Mã claim đã được chi bằng hóa đơn này, để AI giải thích cho người duyệt. Tra ngoài transaction nên chỉ là ảnh chụp:
+     * hóa đơn có thể bị chi mất ngay sau đó, khi ấy {@link ClaimDecisionCore} mới là chỗ chặn.
+     */
+    private String claimThatUsed(InvoiceIdentity invoice) {
+        return invoice.fingerprint() == null
+                ? null
+                : claims.findApprovedByInvoice(invoice.fingerprint()).map(Claim::claimId).orElse(null);
     }
 
     /** TX ghi: lưu báo cáo (kiểm hạn giữ) rồi quyết định theo luật định tuyến, tất cả trong một transaction. */
@@ -251,7 +269,8 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
                 yield approved ? Outcome.AUTO_APPROVED : Outcome.LIMIT_EXHAUSTED;
             }
             case ApproveClaimResult.Refused refused -> {
-                // VD hợp đồng mất hiệu lực trong lúc chờ thẩm định: không tự chi, để người duyệt xem và quyết định
+                // VD hợp đồng mất hiệu lực, hay hóa đơn vừa được chi ở hồ sơ khác, trong lúc chờ thẩm định: không tự chi,
+                // để người duyệt xem và quyết định
                 log.warn("Hồ sơ {}: không tự duyệt được ({}), chuyển người duyệt", awaiting.claimId(),
                         refused.refusal());
                 yield Outcome.AWAITING_REVIEW;
@@ -301,6 +320,9 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
      * đã lưu) nhận lại đúng bản đã lưu, không gọi LLM lần nữa. Đầu vào đổi giữa hai lượt (Payment lúc có lúc không, hạn
      * mức đã dùng tăng vì claim khác vừa duyệt) thì thẩm định lại theo dữ liệu mới, thay vì nhận 422
      * {@code idempotency-key-reused} làm hồ sơ kẹt {@code FAILED}. Khóa idempotency của request không nằm trong phần băm.
+     *
+     * <p>Mã claim trùng hóa đơn chỉ được nối vào khi có: hồ sơ không trùng giữ nguyên khóa của bản trước V7, nên lượt thử
+     * lại sau khi nâng cấp vẫn nhận bản AI đã lưu.
      */
     static String assessKey(AssessRequest r) {
         StringBuilder text = new StringBuilder()
@@ -318,6 +340,9 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
         BehaviorFeatures b = r.behavior();
         text.append('|').append(b == null ? "-"
                 : b.accountAgeDays() + "," + b.salaryCredits3m() + "," + b.thirdPartyCreditBeforePremium());
+        if (r.duplicateOfClaimId() != null) {
+            text.append("|dup:").append(r.duplicateOfClaimId());
+        }
         return "claim:" + r.claimId() + ":assess:" + SubmissionClaimKeys.sha256(text.toString()).substring(0, 16);
     }
 

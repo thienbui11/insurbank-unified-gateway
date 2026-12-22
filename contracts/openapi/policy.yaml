@@ -225,7 +225,9 @@ paths:
         '422':
           description: |
             IDEMPOTENCY_KEY_REUSED, CLAIM_SIU_REFERRAL, CLAIM_AMOUNT_REQUIRED, CLAIM_AMOUNT_NOT_POSITIVE,
-            CLAIM_AMOUNT_ABOVE_CAP, CLAIM_NOT_APPROVABLE; hoặc POLICY_NOT_IN_FORCE... khi hợp đồng đổi trạng thái
+            CLAIM_AMOUNT_ABOVE_CAP, CLAIM_NOT_APPROVABLE; hoặc POLICY_NOT_IN_FORCE... khi hợp đồng đổi trạng thái;
+            DUPLICATE_INVOICE khi hóa đơn đã được chi ở claim khác (`detail` nêu mã), hồ sơ vẫn AWAITING_REVIEW và chỉ
+            từ chối được
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
   /v1/claims/{claimId}/approval:
     post:
@@ -427,6 +429,22 @@ components:
           type: [string, 'null']
           enum: [PROVIDED, UNAVAILABLE, null]
           description: UNAVAILABLE = thẩm định không có dữ liệu ngân hàng, hồ sơ không được tự duyệt
+        invoice:
+          description: Kiểm tra hóa đơn (ADR-0017); null khi chưa OCR xong. Không chứa số hóa đơn.
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [check, duplicateOfClaimId]
+              properties:
+                check:
+                  type: string
+                  enum: [VERIFIED, UNVERIFIED, MISSING]
+                  description: |
+                    VERIFIED: tra cứu hóa đơn điện tử khớp, mức duy nhất được tự duyệt; UNVERIFIED: đọc được định danh
+                    nhưng tra cứu không khớp hoặc không tra được; MISSING: không đọc được định danh, không kiểm được trùng.
+                duplicateOfClaimId:
+                  type: [string, 'null']
+                  description: Claim khác đã được chi bằng hóa đơn này, tra tại thời điểm đọc
         assessment:
           oneOf:
             - type: 'null'

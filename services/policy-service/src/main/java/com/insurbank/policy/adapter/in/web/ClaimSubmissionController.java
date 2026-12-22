@@ -164,7 +164,7 @@ class ClaimSubmissionController {
     ResponseEntity<Object> get(@PathVariable String claimId) {
         requireClaimId(claimId);
         return submissions.findByClaimId(claimId)
-                .<ResponseEntity<Object>>map(v -> ResponseEntity.ok(ClaimSubmissionResponse.of(v.submission(), v.claim())))
+                .<ResponseEntity<Object>>map(v -> ResponseEntity.ok(ClaimSubmissionResponse.of(v)))
                 .orElseGet(ClaimSubmissionController::notFound);
     }
 
@@ -209,7 +209,8 @@ class ClaimSubmissionController {
         return switch (reviewClaim.review(command)) {
             case ReviewClaimResult.Decided d -> ResponseEntity.ok()
                     .header(ClaimController.REPLAYED, String.valueOf(d.replayed()))
-                    .body(ClaimSubmissionResponse.of(d.submission(), d.claim()));
+                    // Hồ sơ đã quyết định không đổi nữa: đọc lại để trả đúng nội dung của GET, gồm cả claim trùng hóa đơn
+                    .body(submissions.findByClaimId(claimId).map(ClaimSubmissionResponse::of).orElseThrow());
             case ReviewClaimResult.NotFound n -> notFound();
             case ReviewClaimResult.NotAwaitingReview n -> {
                 ProblemDetail problem = Problems.of(HttpStatus.CONFLICT, "CLAIM_NOT_AWAITING_REVIEW",

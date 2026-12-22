@@ -26,9 +26,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -543,6 +545,102 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
 
         assertThat(count("SELECT count(*) FROM policy.claim WHERE claim_id = ?", siu)).isZero();
         assertThat(claimApprovedEvents(siuPolicy)).isZero();
+    }
+
+    // ------------------------------------------------------------------ hóa đơn trùng (ADR-0017)
+
+    /** Mọi hồ sơ nộp từ đây đều là ảnh của cùng một hóa đơn đã tra cứu khớp. */
+    private static void sameInvoice(String invoiceNo) {
+        STUBS.ocrJob = jobId ->
+                Reply.json(200, ServiceStubs.ocrJobJson(jobId, "SUCCEEDED", null, invoiceNo, "VERIFIED"));
+    }
+
+    private static String freshInvoiceNo() {
+        return ServiceStubs.invoiceNo(UUID.randomUUID());
+    }
+
+    private JsonNode assessBody(int index) throws Exception {
+        return json.readTree(STUBS.requests("POST", "/v1/claims/assess").get(index).body());
+    }
+
+    @Test
+    @DisplayName("Nộp lại hóa đơn đã duyệt: AI nhận mã claim cũ, người duyệt bị 422, chỉ từ chối được")
+    void shouldBlockApprovalOfResubmittedInvoiceAndAllowReject() throws Exception {
+        String invoiceNo = freshInvoiceNo();
+        sameInvoice(invoiceNo);
+        String paid = submitted(healthPolicy("ACTIVE"));
+        assertThat(job.processNext()).contains(Outcome.AUTO_APPROVED);
+
+        UUID other = healthPolicy("ACTIVE");
+        String again = submitted(other);
+        heldForReview(50);
+        assertThat(job.processNext()).contains(Outcome.AWAITING_REVIEW);
+
+        assertThat(assessBody(0).get("history").has("duplicateOfClaimId")).isFalse();
+        assertThat(assessBody(1).at("/history/duplicateOfClaimId").asText()).isEqualTo(paid);
+        assertThat(view(paid).at("/invoice/check").asText()).isEqualTo("VERIFIED");
+        assertThat(view(paid).at("/invoice/duplicateOfClaimId").isNull()).isTrue();
+        assertThat(view(again).at("/invoice/duplicateOfClaimId").asText()).isEqualTo(paid);
+        assertThat(view(again).toString()).doesNotContain(invoiceNo).doesNotContain(ServiceStubs.TAX_CODE);
+
+        mvc.perform(review(again, key(),
+                        "{\"decision\":\"APPROVE\",\"approvedAmount\":{\"amount\":\"1000000\",\"currency\":\"VND\"}}",
+                        APPROVE))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("DUPLICATE_INVOICE"))
+                .andExpect(jsonPath("$.detail").value("Hóa đơn này đã được chi ở claim " + paid));
+        mvc.perform(review(again, key(), "{\"decision\":\"REJECT\",\"note\":\"Hóa đơn đã chi\"}", APPROVE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.invoice.duplicateOfClaimId").value(paid));
+        assertThat(claimApprovedEvents(other)).isZero();
+    }
+
+    @Test
+    @DisplayName("Hai hồ sơ cùng hóa đơn được thẩm định song song → một hồ sơ được chi, hồ sơ kia chờ người duyệt")
+    void shouldPayOnceWhenBothSubmissionsPassAssessmentTogether() throws Exception {
+        sameInvoice(freshInvoiceNo());
+        UUID policyA = healthPolicy("ACTIVE");
+        UUID policyB = healthPolicy("ACTIVE");
+        insertInpatientUsage(policyA, "1000000");
+        insertInpatientUsage(policyB, "1000000");
+        String claimA = submitted(policyA);
+        String claimB = submitted(policyB);
+        // Cả hai đã hỏi "hóa đơn này có ai dùng chưa" trước khi bên nào kịp chi
+        CyclicBarrier bothAssessing = new CyclicBarrier(2);
+        STUBS.duringAssess = () -> {
+            try {
+                bothAssessing.await(10, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        List<Optional<Outcome>> outcomes = new ArrayList<>();
+        try (ExecutorService pods = Executors.newFixedThreadPool(2)) {
+            Future<Optional<Outcome>> first = pods.submit(job::processNext);
+            Future<Optional<Outcome>> second = pods.submit(job::processNext);
+            outcomes.add(first.get());
+            outcomes.add(second.get());
+        }
+
+        assertThat(outcomes).containsExactlyInAnyOrder(
+                Optional.of(Outcome.AUTO_APPROVED), Optional.of(Outcome.AWAITING_REVIEW));
+        assertThat(assessBody(0).get("history").has("duplicateOfClaimId")).as("AI không biết trùng").isFalse();
+        assertThat(assessBody(1).get("history").has("duplicateOfClaimId")).as("AI không biết trùng").isFalse();
+        assertThat(claimApprovedEvents(policyA) + claimApprovedEvents(policyB)).isEqualTo(1);
+        boolean aWon = submissionStatus(claimA).equals("APPROVED");
+        assertThat(inpatientUsed(aWon ? policyB : policyA)).isEqualByComparingTo("1000000");
+        JsonNode loser = view(aWon ? claimB : claimA);
+        assertThat(loser.at("/assessment/decision").asText()).as("báo cáo của bên thua vẫn được lưu").isEqualTo("APPROVE");
+        assertThat(loser.at("/invoice/duplicateOfClaimId").asText()).isEqualTo(aWon ? claimA : claimB);
+    }
+
+    @Test
+    void shouldShowNoInvoiceBeforeOcrFinishes() throws Exception {
+        String claimId = submitted(healthPolicy("ACTIVE"));
+
+        assertThat(view(claimId).get("invoice").isNull()).isTrue();
     }
 
     // ------------------------------------------------------------------ proxy OCR

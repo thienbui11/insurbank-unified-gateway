@@ -216,6 +216,9 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
             behavior.put("salaryCredits3m", b.salaryCredits3m());
             behavior.put("thirdPartyCreditBeforePremium", b.thirdPartyCreditBeforePremium());
         }
+        if (r.duplicateOfClaimId() != null) {
+            history.put("duplicateOfClaimId", r.duplicateOfClaimId());
+        }
         return root.toString();
     }
 
