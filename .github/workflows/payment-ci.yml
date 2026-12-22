@@ -6,11 +6,13 @@ on:
     paths:
       - "services/payment-service/**"
       - "contracts/events/**"
+      - "mock-data/seed/payment_seed.sql"
       - ".github/workflows/payment-ci.yml"
   pull_request:
     paths:
       - "services/payment-service/**"
       - "contracts/events/**"
+      - "mock-data/seed/payment_seed.sql"
       - ".github/workflows/payment-ci.yml"
 
 permissions:
