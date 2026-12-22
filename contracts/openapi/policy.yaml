@@ -430,7 +430,7 @@ components:
           enum: [PROVIDED, UNAVAILABLE, null]
           description: UNAVAILABLE = thẩm định không có dữ liệu ngân hàng, hồ sơ không được tự duyệt
         invoice:
-          description: Kiểm tra hóa đơn (ADR-0017); null khi chưa OCR xong. Không chứa số hóa đơn.
+          description: Kiểm tra hóa đơn (ADR-0017); null khi chưa OCR xong, hoặc hồ sơ được thẩm định từ trước V7 (không kiểm được trùng). Không chứa số hóa đơn.
           oneOf:
             - type: 'null'
             - type: object

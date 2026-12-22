@@ -31,10 +31,11 @@ Chỉ gửi trường đó thì chưa đủ:
   - `POST .../approval` thêm trường bắt buộc `invoice` (phá vỡ hợp đồng; trong repo chỉ có test gọi endpoint này). Policy tin bộ ba bên gọi gửi, như đang tin `fraudScore`.
   - Hóa đơn `MISSING` do người duyệt chấp thuận không được DB bảo vệ: không có gì để so.
   - Claim duyệt trước V7 không có dấu vân tay. Production cần điền ngược một lần từ job OCR, trong 7 ngày AI còn giữ kết quả.
+  - Hồ sơ đã ở `AWAITING_REVIEW` mà chưa có kết quả kiểm tra hóa đơn (thẩm định từ trước V7, hoặc ở pod bản cũ lúc triển khai cuốn chiếu) cũng không được bảo vệ khi người duyệt chấp thuận, kể cả sau khi mọi pod đã là bản mới. API trả `invoice: null`, trang web cảnh báo; muốn được kiểm thì từ chối rồi nộp lại.
   - Chặn oan có thể xảy ra: người duyệt chấp thuận một hồ sơ `UNVERIFIED` bị đọc nhầm thành số của hóa đơn khác, thì hóa đơn thật mang số đó về sau bị từ chối. Gỡ bằng sửa dữ liệu có kiểm soát.
   - Lệnh chi thất bại hẳn không trả lại hóa đơn, cũng như không hoàn hạn mức (đã ghi ngoài phạm vi tuần 9).
   - Thiếu sổ hóa đơn điện tử (`EINVOICE_REGISTRY_PATH`) thì không hồ sơ nào được tự duyệt.
-- Việc phải làm kèm theo: khi triển khai cuốn chiếu, tạm dừng duyệt tay cho tới khi mọi pod là bản mới (claim duyệt qua pod cũ không có dấu vân tay; tự duyệt ở pod cũ bị `CHECK` chặn nên an toàn). So ảnh gần trùng (`imagePhashSimilarity`) chưa làm, nên ca H3 đạt 50 điểm thay vì 70.
+- Việc phải làm kèm theo: khi triển khai cuốn chiếu, tạm dừng duyệt tay cho tới khi mọi pod là bản mới (claim duyệt qua pod cũ không có dấu vân tay; tự duyệt ở pod cũ bị `CHECK` chặn nên an toàn). Khi mở lại duyệt tay, xem riêng các hồ sơ `AWAITING_REVIEW` có `invoice_check IS NULL`. So ảnh gần trùng (`imagePhashSimilarity`) chưa làm, nên ca H3 đạt 50 điểm thay vì 70.
 
 ## Phương án đã cân nhắc
 

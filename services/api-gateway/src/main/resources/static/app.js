@@ -44,6 +44,7 @@ const INVOICE_CHECK = {
   VERIFIED: ['ok', 'Hóa đơn điện tử: tra cứu khớp'],
   UNVERIFIED: ['warn', 'Hóa đơn điện tử: chưa xác minh được, hãy đối chiếu với ảnh'],
   MISSING: ['warn', 'Không đọc được định danh hóa đơn, hệ thống không kiểm được trùng'],
+  UNCHECKED: ['warn', 'Hồ sơ này chưa được kiểm hóa đơn, hệ thống không kiểm được trùng'],
 };
 const PAYOUT_TERMINAL = new Set(['SUCCEEDED', 'FAILED']);
 
@@ -506,7 +507,9 @@ function renderPayout(claim, payout) {
 
 /** Vẽ theo từng lượt hỏi, không nằm trong loadOcr: hàm đó chỉ chạy một lần cho mỗi hồ sơ. */
 function renderInvoice(claim) {
-  const [cls, text] = INVOICE_CHECK[claim.invoice?.check] || [];
+  // Đã tới người duyệt mà không có mức kiểm tra: thẩm định từ trước V7, hoặc ở pod bản cũ lúc triển khai cuốn chiếu
+  const check = claim.invoice?.check || (claim.status === 'AWAITING_REVIEW' ? 'UNCHECKED' : '');
+  const [cls, text] = INVOICE_CHECK[check] || [];
   $('invoice-check').replaceChildren(...(text ? [el('p', { className: 'invoice-check ' + cls, text })] : []));
 }
 

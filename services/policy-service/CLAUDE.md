@@ -74,6 +74,7 @@ Thiết kế: [`docs/plans/2026-12-22-duplicate-invoice-design.md`](../../docs/p
 - Không ghi mã số thuế, ký hiệu, số hóa đơn hay giá trị băm ra log, thông báo lỗi hay API. Lỗi trùng chỉ nêu mã claim.
 - `ClaimDecisionCore`: tìm replay **trước** kiểm trùng (nếu không, gửi lại lệnh đã thành công sẽ trùng với chính nó); INSERT **trước** trừ hạn mức (bên thua không có gì phải rollback).
 - Câu `ON CONFLICT` của `JdbcClaimPersistenceAdapter` lặp lại điều kiện `WHERE` của index: sửa một chỗ phải sửa cả hai.
+- `AWAITING_REVIEW` mà `invoice_check IS NULL` (thẩm định từ trước V7, hoặc ở pod bản cũ): duyệt được nhưng không có dấu vân tay, nên không được bảo vệ. Trang web cảnh báo.
 - Không thêm cờ bỏ qua kiểm trùng.
 
 ## Thứ tự khóa (đừng đổi nếu chưa nghĩ kỹ)
