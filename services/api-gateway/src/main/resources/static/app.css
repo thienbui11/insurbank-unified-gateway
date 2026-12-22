@@ -78,6 +78,9 @@ button:disabled { opacity: .55; cursor: progress; }
 .score { font-size: 2rem; font-weight: 700; }
 .score.ok { color: var(--ok); }
 .score.warn { color: var(--warn); }
+.invoice-check { margin: 0 0 .5rem; font-weight: 600; }
+.invoice-check.ok { color: var(--ok); }
+.invoice-check.warn { color: var(--warn); }
 .score.bad { color: var(--bad); }
 
 table { width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: .5rem; }

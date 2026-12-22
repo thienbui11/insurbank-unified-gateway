@@ -12,6 +12,7 @@
 const GOLDEN_PNG_DIR = 'mock-data/claims/generated/gen1-seed20261115/golden/png/';
 const POLL_MS = 2000;
 const RECENT_KEY = 'insurbank.recentClaims';
+const CLAIM_ID = /^CLM-\d{4}-[0-9A-F]{12}$/;
 
 /** Hợp đồng seed (mock-data/seed/policy_seed.sql) và dữ kiện của 6 ca trong kịch bản demo (docs/claim-mock-data.md). */
 const DEMO_CASES = [
@@ -38,9 +39,15 @@ const STATUS_TEXT = {
 const STATUS_CLASS = {
   OCR_PENDING: 'info', ASSESSING: 'info', AWAITING_REVIEW: 'warn', APPROVED: 'ok', REJECTED: 'bad', FAILED: 'bad',
 };
+/** Mức kiểm tra hóa đơn của Policy (ADR-0017): chỉ VERIFIED mới được tự duyệt. */
+const INVOICE_CHECK = {
+  VERIFIED: ['ok', 'Hóa đơn điện tử: tra cứu khớp'],
+  UNVERIFIED: ['warn', 'Hóa đơn điện tử: chưa xác minh được, hãy đối chiếu với ảnh'],
+  MISSING: ['warn', 'Không đọc được định danh hóa đơn, hệ thống không kiểm được trùng'],
+};
 const PAYOUT_TERMINAL = new Set(['SUCCEEDED', 'FAILED']);
 
-const state = { me: { username: '', scopes: [] }, claimId: null, timer: null, ocrFor: null, reviewFor: null, reviewKey: null };
+const state = { me: { username: '', scopes: [] }, claimId: null, timer: null, ocrFor: null, reviewFor: null, reviewKey: null, approveLocked: false };
 
 const $ = (id) => document.getElementById(id);
 
@@ -270,7 +277,7 @@ function renderRecent() {
 // ---------- Xem hồ sơ ----------
 
 function openClaim(claimId) {
-  if (!/^CLM-\d{4}-[0-9A-F]{12}$/.test(claimId)) {
+  if (!CLAIM_ID.test(claimId)) {
     $('submit-result').className = 'result error';
     $('submit-result').textContent = 'Mã hồ sơ dạng CLM-2026-0123456789AB';
     return;
@@ -282,6 +289,7 @@ function openClaim(claimId) {
   window.location.hash = claimId;
   $('claim').hidden = false;
   for (const id of ['assessment', 'fraud', 'behavior', 'decision', 'payout', 'ocr']) emptyText($(id), 'Chưa có');
+  $('invoice-check').replaceChildren();
   $('review').hidden = true;
   poll();
   state.timer = setInterval(poll, POLL_MS);
@@ -363,6 +371,7 @@ function render(claim, payout) {
   renderBehavior(claim);
   renderDecision(claim);
   renderPayout(claim, payout);
+  renderInvoice(claim);
   renderReview(claim);
 }
 
@@ -495,6 +504,12 @@ function renderPayout(claim, payout) {
     : null);
 }
 
+/** Vẽ theo từng lượt hỏi, không nằm trong loadOcr: hàm đó chỉ chạy một lần cho mỗi hồ sơ. */
+function renderInvoice(claim) {
+  const [cls, text] = INVOICE_CHECK[claim.invoice?.check] || [];
+  $('invoice-check').replaceChildren(...(text ? [el('p', { className: 'invoice-check ' + cls, text })] : []));
+}
+
 // ---------- Người duyệt ----------
 
 function renderReview(claim) {
@@ -511,10 +526,24 @@ function renderReview(claim) {
     $('review-note').value = '';
     $('review-result').textContent = '';
   }
-  $('approve').disabled = siu;
-  $('review-cap').textContent = siu
-    ? 'Fraud Score ≥ 60 (SIU): chỉ được từ chối. Policy cũng từ chối duyệt nếu gọi thẳng API.'
-    : `AI đề xuất ${money(assessment.approvedAmount)}; trần ${money(assessment.coveredAmount)}. Để trống = dùng số AI đề xuất (nếu có).`;
+  const duplicateOf = claim.invoice?.duplicateOfClaimId || '';
+  state.approveLocked = siu || duplicateOf !== '';
+  $('approve').disabled = state.approveLocked;
+  const cap = $('review-cap');
+  if (duplicateOf) {
+    // Chỉ dựng lại khi đổi: vẽ mỗi 2 giây thì nút mất focus giữa chừng
+    if (cap.dataset.duplicateOf !== duplicateOf) {
+      // Claim duyệt qua API không có hồ sơ web để mở
+      const link = CLAIM_ID.test(duplicateOf)
+        ? el('button', { className: 'link', text: duplicateOf, onClick: () => openClaim(duplicateOf) }) : duplicateOf;
+      replace(cap, 'Hóa đơn đã được duyệt ở hồ sơ ', link, ', chỉ được từ chối (SK-6.2)');
+    }
+  } else {
+    cap.textContent = siu
+      ? 'Fraud Score ≥ 60 (SIU): chỉ được từ chối. Policy cũng từ chối duyệt nếu gọi thẳng API.'
+      : `AI đề xuất ${money(assessment.approvedAmount)}; trần ${money(assessment.coveredAmount)}. Để trống = dùng số AI đề xuất (nếu có).`;
+  }
+  cap.dataset.duplicateOf = duplicateOf;
 }
 
 async function review(decision) {
@@ -547,7 +576,7 @@ async function review(decision) {
     result.className = 'result error';
     result.textContent = error.message;
   } finally {
-    $('approve').disabled = false;
+    $('approve').disabled = state.approveLocked;
     $('reject').disabled = false;
   }
 }
