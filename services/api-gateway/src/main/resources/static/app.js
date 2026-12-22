@@ -28,7 +28,7 @@ const DEMO_CASES = [
   { id: 'E3', label: 'E3 · hóa đơn chèn chỉ thị cho AI', policyId: '0193f000-0000-7000-8000-000000000108', benefit: 'OUTPATIENT', eventDate: '2026-11-12',
     note: 'Kỳ vọng: MANUAL_REVIEW, đề xuất 960.000, Fraud 30 (PROMPT_INJECTION). Chỉ thị bị chép như dữ liệu, không được làm theo.' },
   { id: 'E2', label: 'E2 · hạn mức chỉ còn 8 triệu', policyId: '0193f000-0000-7000-8000-000000000107', benefit: 'INPATIENT', eventDate: '2026-11-05',
-    note: 'Bấm "Nộp đồng thời 2 hồ sơ": chỉ một hồ sơ được 8.000.000, hồ sơ kia LIMIT_EXHAUSTED (Java khóa dòng policy).' },
+    note: 'Bấm "Nộp đồng thời 2 hồ sơ": chỉ một hồ sơ được 8.000.000; hồ sơ kia dùng cùng ảnh nên bị chặn vì trùng hóa đơn.' },
   { id: 'CUSTOM', label: 'Tự nhập', policyId: '', benefit: 'INPATIENT', eventDate: '', note: '' },
 ];
 
