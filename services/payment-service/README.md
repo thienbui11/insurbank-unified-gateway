@@ -22,6 +22,18 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 | Account behaviour features for claim assessment (aggregates only, never raw transactions) | `GET /v1/accounts/{accountRef}/behavior-features` → `GetBehaviorFeaturesService` | [0010](../../docs/adr/0010-deterministic-fraud-score.md) |
 | Payout status of a claim for the claims web page | `GET /v1/disbursements?claimId=` → `GetDisbursementService` | |
 
+### Access
+
+Every endpoint checks the JWT itself, even behind the Gateway. Each group of endpoints needs its own scope, and Keycloak only grants a scope through a role:
+
+| Endpoints | Scope | Who has it |
+| --- | --- | --- |
+| `POST /v1/payments`, `GET /v1/payments/{paymentId}` | `payments:collect` | Users with the `payments-collector` role. Claims officers and reviewers do not have it, so logging in to the claims page does not let anyone debit a customer. No demo user has this role |
+| `GET /v1/accounts/{accountRef}/behavior-features` | `accounts:behavior:read` | The `policy-service` client only (client credentials) |
+| `GET /v1/disbursements` | `claims:submit` or `claims:approve` | Claims officers and reviewers |
+
+A request rejected for a missing scope (`403`) never reaches the use case: nothing is debited and no idempotency key is stored.
+
 ### Claim payout (week 9)
 
 - Same two-short-transactions pattern as auto-debit: TX1 records the inbox row and the `disbursement` (`PENDING → PROCESSING`), the bank credit runs outside any transaction with `external_ref = disbursement.id`, TX2 stores `SUCCEEDED`, `FAILED` or `UNKNOWN`.

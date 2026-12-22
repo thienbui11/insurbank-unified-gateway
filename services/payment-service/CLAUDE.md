@@ -37,8 +37,9 @@
 | Use case | `application/service/CreateManualPaymentService.java`, `GetPaymentService.java`; `BankDebitStep.java` (gọi ngân hàng + chốt kết quả, dùng chung với auto-debit) |
 | Idempotency | `application/port/out/IdempotencyPort.java`, `infrastructure/idempotency/JdbcIdempotencyAdapter.java` |
 | Web | `adapter/in/web/PaymentController.java` (POST, GET `/v1/payments/{id}`), `infrastructure/error/ProblemDetailsHandler.java`, `infrastructure/security/SecurityConfig.java` |
-| Test | `CreateManualPaymentServiceTest`, `PaymentApiIT` (MockMvc + `jwt()`, 20 request song song cùng khóa / khác khóa) |
+| Test | `CreateManualPaymentServiceTest`, `PaymentApiIT` (MockMvc + `jwt()` có scope `payments:collect`, 20 request song song cùng khóa / khác khóa, token chỉ có `claims:*` bị 403) |
 
+- Cả `/v1/payments` và `/v1/payments/**` (mọi method) cần `SCOPE_payments:collect` (`SecurityConfig`). Keycloak chỉ cấp scope này qua vai trò `payments-collector`, tách khỏi vai trò bồi thường. 403 xảy ra ở filter, trước use case: không ghi khóa idempotency, không trừ tiền.
 - Chỉ thu lại kỳ có payment mới nhất `FAILED`; `InstallmentCharge` (kể cả tài khoản) lấy từ payment đó, KHÔNG từ client. `amount` của client chỉ để đối chiếu (422 `AMOUNT_MISMATCH`). Q1: kỳ đang PENDING/PROCESSING/UNKNOWN → 409 `PAYMENT_IN_PROGRESS`.
 - Idempotency ở use case (không filter): claim (TX riêng) → tìm payment theo `payment.idempotency_key` = `manual:` + SHA-256(clientId, key, hash) → chọn nguồn → lock → TX1 → ngân hàng → TX2 (kết quả + outbox + `COMPLETED`). Lỗi nghiệp vụ 4xx được lưu; lock bận và 5xx thì xóa khóa.
 - `client_id` = JWT `azp`, không có thì `sub`. `request_hash` tính từ DTO đã parse (`"250000"` = `"250000.00"`). Response trả lại có header `Idempotent-Replayed: true`.

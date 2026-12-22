@@ -16,7 +16,8 @@
   "roles": {
     "realm": [
       { "name": "claims-submitter", "description": "Nhân viên nhập hồ sơ bồi thường" },
-      { "name": "claims-approver", "description": "Người duyệt hồ sơ bồi thường" }
+      { "name": "claims-approver", "description": "Người duyệt hồ sơ bồi thường" },
+      { "name": "payments-collector", "description": "Nhân viên thu tay kỳ phí thất bại (ADR-0013); tách khỏi vai trò bồi thường" }
     ]
   },
   "clientScopes": [
@@ -89,11 +90,18 @@
       "description": "Đọc đặc trưng hành vi tài khoản ở Payment; chỉ client policy-service có scope này",
       "protocol": "openid-connect",
       "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    },
+    {
+      "name": "payments:collect",
+      "description": "Thu tay kỳ phí thất bại và tra kết quả ở Payment; chỉ vào token của người có role payments-collector",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
     }
   ],
   "scopeMappings": [
     { "clientScope": "claims:submit", "roles": ["claims-submitter"] },
-    { "clientScope": "claims:approve", "roles": ["claims-approver"] }
+    { "clientScope": "claims:approve", "roles": ["claims-approver"] },
+    { "clientScope": "payments:collect", "roles": ["payments-collector"] }
   ],
   "defaultDefaultClientScopes": ["basic", "profile"],
   "defaultOptionalClientScopes": [],
@@ -118,7 +126,7 @@
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:8080/"
       },
-      "defaultClientScopes": ["basic", "profile", "claims:submit", "claims:approve"],
+      "defaultClientScopes": ["basic", "profile", "claims:submit", "claims:approve", "payments:collect"],
       "optionalClientScopes": []
     },
     {

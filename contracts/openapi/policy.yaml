@@ -95,7 +95,7 @@ paths:
               type: object
               required: [image, policyId, benefit, eventDate]
               properties:
-                image: { type: string, contentMediaType: application/octet-stream, description: PNG hoặc JPEG, tối đa 5 MB }
+                image: { type: string, contentMediaType: application/octet-stream, description: 'PNG hoặc JPEG, tối đa 5 MB' }
                 policyId: { type: string, format: uuid }
                 benefit: { type: string, enum: [INPATIENT, OUTPATIENT, MOTOR] }
                 eventDate: { type: string, format: date, description: Ngày nhập viện hoặc tai nạn }

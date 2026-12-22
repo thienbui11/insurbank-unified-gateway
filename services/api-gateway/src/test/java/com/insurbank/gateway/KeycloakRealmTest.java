@@ -33,6 +33,16 @@ class KeycloakRealmTest {
     }
 
     @Test
+    @DisplayName("Scope payments:collect (thu tay, ADR-0013) chỉ qua role payments-collector; người nhập và duyệt hồ sơ không có")
+    void shouldGrantCollectScopeOnlyToPaymentCollectors() {
+        assertThat(texts(realm.path("roles").path("realm"), "name")).contains("payments-collector");
+        assertThat(scopeMappingRoles("payments:collect")).containsExactly("payments-collector");
+        assertThat(texts(client("insurbank-web").path("defaultClientScopes"))).contains("payments:collect");
+        assertThat(realm.path("users")).allSatisfy(user ->
+                assertThat(texts(user.path("realmRoles"))).doesNotContain("payments-collector"));
+    }
+
+    @Test
     @DisplayName("Client web: chỉ Authorization Code + PKCE S256, có secret, chỉ một redirect URI về Gateway")
     void shouldKeepWebClientOnAuthorizationCodeWithPkce() {
         JsonNode web = client("insurbank-web");
@@ -112,6 +122,10 @@ class KeycloakRealmTest {
 
     private static List<String> texts(JsonNode array) {
         return StreamSupport.stream(array.spliterator(), false).map(JsonNode::asText).toList();
+    }
+
+    private static List<String> texts(JsonNode array, String field) {
+        return StreamSupport.stream(array.spliterator(), false).map(node -> node.path(field).asText()).toList();
     }
 
     private static JsonNode read() {
