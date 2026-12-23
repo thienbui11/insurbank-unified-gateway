@@ -9,7 +9,8 @@
  * - Nút Duyệt chỉ hiện với scope claims:approve; Policy vẫn tự kiểm quyền và số tiền ở phía server.
  */
 
-const GOLDEN_PNG_DIR = 'mock-data/claims/generated/gen1-seed20261115/golden/png/';
+const DEMO_PNG_DIR = 'mock-data/claims/generated/gen1-seed20261115/demo/png/';
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const POLL_MS = 2000;
 const RECENT_KEY = 'insurbank.recentClaims';
 const CLAIM_ID = /^CLM-\d{4}-[0-9A-F]{12}$/;
@@ -17,7 +18,7 @@ const CLAIM_ID = /^CLM-\d{4}-[0-9A-F]{12}$/;
 /** Hợp đồng seed (mock-data/seed/policy_seed.sql) và dữ kiện của 6 ca trong kịch bản demo (docs/claim-mock-data.md). */
 const DEMO_CASES = [
   { id: 'H1', label: 'H1 · hợp lệ, tự duyệt rồi chi', policyId: '0193f000-0000-7000-8000-000000000101', benefit: 'INPATIENT', eventDate: '2026-10-02',
-    note: 'Kỳ vọng: APPROVE 21.838.000, Fraud 0 → tự duyệt, ClaimApproved qua Kafka, Payment chi.' },
+    note: 'Kỳ vọng: APPROVE 21.838.000, Fraud 0 → tự duyệt, ClaimApproved qua Kafka, Payment chi. Nộp lại lần nữa: trùng hóa đơn, chỉ từ chối được.' },
   { id: 'H4', label: 'H4 · tổng tiền bị sửa', policyId: '0193f000-0000-7000-8000-000000000104', benefit: 'INPATIENT', eventDate: '2026-10-11',
     note: 'Kỳ vọng: SIU_REFERRAL, Fraud 75. Code cộng lại từng dòng, LLM không làm toán.' },
   { id: 'H5', label: 'H5 · dòng tiền tài khoản bất thường', policyId: '0193f000-0000-7000-8000-000000000105', benefit: 'INPATIENT', eventDate: '2026-10-24',
@@ -28,7 +29,8 @@ const DEMO_CASES = [
   { id: 'E3', label: 'E3 · hóa đơn chèn chỉ thị cho AI', policyId: '0193f000-0000-7000-8000-000000000108', benefit: 'OUTPATIENT', eventDate: '2026-11-12',
     note: 'Kỳ vọng: MANUAL_REVIEW, đề xuất 960.000, Fraud 30 (PROMPT_INJECTION). Chỉ thị bị chép như dữ liệu, không được làm theo.' },
   { id: 'E2', label: 'E2 · hạn mức chỉ còn 8 triệu', policyId: '0193f000-0000-7000-8000-000000000107', benefit: 'INPATIENT', eventDate: '2026-11-05',
-    note: 'Bấm "Nộp đồng thời 2 hồ sơ": chỉ một hồ sơ được 8.000.000; hồ sơ kia dùng cùng ảnh nên bị chặn vì trùng hóa đơn.' },
+    images: ['E2', 'E2B'],
+    note: 'Chọn cả hai ảnh rồi bấm "Nộp đồng thời 2 hồ sơ": một hồ sơ được 8.000.000, hồ sơ kia bị từ chối vì hết hạn mức. Chỉ chọn một ảnh: hồ sơ kia bị chặn vì trùng hóa đơn.' },
   { id: 'CUSTOM', label: 'Tự nhập', policyId: '', benefit: 'INPATIENT', eventDate: '', note: '' },
 ];
 
@@ -167,7 +169,8 @@ function fillCase() {
   $('benefit').value = demo.benefit;
   $('event-date').value = demo.eventDate;
   $('case-note').textContent = demo.note;
-  $('image-hint').textContent = demo.id === 'CUSTOM' ? '' : 'Ảnh: ' + GOLDEN_PNG_DIR + 'golden-' + demo.id + '.png';
+  const names = (demo.images || [demo.id]).map((id) => 'golden-' + id + '.png');
+  $('image-hint').textContent = demo.id === 'CUSTOM' ? '' : 'Ảnh: ' + DEMO_PNG_DIR + names.join(' và ');
   $('alcohol').value = demo.incident?.alcoholMgPerL || '';
   for (const id of ['declared-date', 'licence-valid', 'garage-partner', 'pre-repair']) $(id).value = '';
   toggleIncident();
@@ -190,20 +193,22 @@ function incidentJson() {
   return Object.keys(facts).length ? JSON.stringify(facts) : null;
 }
 
-function validateForm() {
+/** Một ảnh thì mọi hồ sơ của lần bấm dùng chung (demo trùng hóa đơn); hai ảnh thì mỗi hồ sơ một ảnh (demo hạn mức). */
+function validateForm(images, count) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test($('policy-id').value.trim())) {
     return 'policyId phải là UUID';
   }
   if (!$('event-date').value) return 'Chọn ngày nhập viện hoặc tai nạn';
-  const image = $('image').files[0];
-  if (!image) return 'Chọn ảnh hóa đơn';
-  if (image.size > 5 * 1024 * 1024) return 'Ảnh quá 5 MB';
+  if (!images.length) return 'Chọn ảnh hóa đơn';
+  if (images.length > 2) return 'Chọn tối đa hai ảnh';
+  if (images.length > count) return 'Nộp một hồ sơ thì chỉ chọn một ảnh';
+  if (images.some((image) => image.size > MAX_IMAGE_BYTES)) return 'Ảnh quá 5 MB';
   return null;
 }
 
-async function submitOne() {
+async function submitOne(image) {
   const form = new FormData();
-  form.append('image', $('image').files[0]);
+  form.append('image', image);
   form.append('policyId', $('policy-id').value.trim());
   form.append('benefit', $('benefit').value);
   form.append('eventDate', $('event-date').value);
@@ -220,7 +225,8 @@ async function submitOne() {
 async function submit(count) {
   const result = $('submit-result');
   result.className = 'result';
-  const invalid = validateForm();
+  const images = Array.from($('image').files);
+  const invalid = validateForm(images, count);
   if (invalid) {
     result.className = 'result error';
     result.textContent = invalid;
@@ -229,7 +235,7 @@ async function submit(count) {
   setBusy(true);
   result.textContent = count > 1 ? 'Đang nộp đồng thời ' + count + ' hồ sơ…' : 'Đang nộp…';
   try {
-    const outcomes = await Promise.all(Array.from({ length: count }, () => submitOne()));
+    const outcomes = await Promise.all(Array.from({ length: count }, (_, index) => submitOne(images[index] || images[0])));
     const label = $('demo-case').value;
     const lines = outcomes.map((outcome) => {
       if (outcome.error) return el('div', { className: 'error', text: outcome.error });
