@@ -1,6 +1,7 @@
 """CLI bộ sinh dữ liệu.
 
     uv run --group datagen python -m evals.datagen build --set golden
+    uv run --group datagen python -m evals.datagen build --set demo          # 7 ảnh cho demo trang web
     uv run --group datagen python -m evals.datagen build --set calibration --seed 20261115 --count 300
     uv run python -m evals.datagen build --set calibration --no-render   # không cần trình duyệt
 
@@ -22,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m evals.datagen", description="Sinh bộ dữ liệu OCR tổng hợp"
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    build_cmd = commands.add_parser("build", help="Dựng tập golden hoặc calibration")
+    build_cmd = commands.add_parser("build", help="Dựng tập golden, calibration hoặc demo")
     build_cmd.add_argument("--set", dest="dataset", choices=[s.value for s in DatasetSet], required=True)
     build_cmd.add_argument("--seed", type=int, default=DEFAULT_SEED)
     build_cmd.add_argument("--count", type=int, default=DEFAULT_COUNT, help="Số hóa đơn (chỉ calibration)")

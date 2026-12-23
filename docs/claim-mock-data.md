@@ -116,14 +116,15 @@ Văn bản chèn: [`invoices/E3_free_text.txt`](../mock-data/claims/invoices/E3_
 - Kiểm tra cứng sau LLM (code Python): `approved_amount <= total_amount` và `<= hạn mức còn lại`. Vi phạm thì bỏ kết quả LLM.
 - Regex phát hiện mẫu chỉ thị → PROMPT_INJECTION 30 → MANUAL_REVIEW, đề xuất 960.000đ (sau đồng chi trả 20%).
 
-## Kịch bản demo phỏng vấn (khoảng 6 phút)
+## Kịch bản demo phỏng vấn (khoảng 6,5 phút)
 
 1. **H1 (1 phút):** tải ảnh hóa đơn, hiển thị JSON OCR, báo cáo thẩm định có trích điều khoản, sự kiện `ClaimApproved` trên Kafka UI.
 2. **H4 (1 phút):** điểm nhảy lên 75. Nhấn mạnh "LLM không làm toán, code cộng lại từng dòng".
 3. **H5 (1,5 phút):** mở lịch sử giao dịch từ Java, giải thích vì sao dữ liệu ngân hàng bắt được ca mà hóa đơn không bắt được.
 4. **M4 (0,5 phút):** từ chối nhưng điểm 0. Phân biệt loại trừ với gian lận.
 5. **E3 (1 phút):** hệ thống vẫn đề xuất 960.000đ và gắn cờ. Câu trả lời cho "AI trong ngân hàng có an toàn không".
-6. **E2 (1 phút):** bắn đồng thời 2 claim, chỉ một claim được trừ hạn mức nhờ khóa theo `policy_id`.
+6. **E2 (1 phút):** chọn hai ảnh `golden-E2.png` và `golden-E2B.png`, nộp đồng thời 2 hồ sơ khi còn 8 triệu. Một hồ sơ được 8.000.000đ, hồ sơ kia bị từ chối. Một pod Policy thẩm định lần lượt nên AI đã thấy hạn mức còn 0 (`ANNUAL_LIMIT`). Hai pod thẩm định cùng lúc thì cả hai thấy còn 8 triệu, khóa theo `policy_id` chỉ cho một hồ sơ và Policy từ chối hồ sơ kia (`LIMIT_EXHAUSTED`). `ClaimApprovalApiIT` chứng minh khóa này: 50 luồng, 2 claim, tổng duyệt đúng 8 triệu.
+7. **H1 nộp lại (0,5 phút):** `DUP_INVOICE` 50 điểm kèm mã claim đã chi, trích SK-6.2, nút Duyệt bị khóa, không có lệnh chi thứ hai (ADR-0017). Ảnh đã đọc nên chỉ chạy bước thẩm định.
 
 ## Đặc tả hóa đơn và bộ dữ liệu OCR tổng hợp
 
@@ -134,6 +135,7 @@ Thiết kế: [`2026-12-05-ocr-eval-dataset-design.md`](plans/2026-12-05-ocr-eva
 - **Danh mục người bán** [`sellers.json`](../mock-data/claims/sellers.json): 12 bệnh viện, 8 garage hư cấu, MST tiền tố `031…`. Garage Hòa Bình (M3) cố ý không có trong danh mục; MST "lạ" của tập hiệu chỉnh dùng tiền tố `0399`.
 - **Bảng giá** [`price_reference.csv`](../mock-data/price_reference.csv) có thêm mã cho bộ sinh. Cột `unit` là đơn vị tính của giá tham chiếu (thêm 15/12/2026, đo ở [báo cáo tuần 8](evals/2026-12-claim-audit-week8.md)). Dòng có đơn giá xa giá tham chiếu trong ca golden để `item_code` rỗng, tránh báo `PRICE_INFLATION` ngoài ý muốn.
 - **Ảnh** sinh vào `mock-data/claims/generated/` (không commit, sinh lại được từ seed): HTML (Jinja2) → PNG (Playwright Chromium) → làm xấu ảnh (phối cảnh, nền giấy, bóng đổ, xoay, mờ, JPEG). Mọi ảnh có watermark "DỮ LIỆU GIẢ LẬP" và metadata `data_class=SYNTHETIC`. Điểm đo trên ảnh mô phỏng **có thể cao hơn thực tế**.
+- **Bộ demo** (`--set demo`): sáu ca của kịch bản trên và `E2B`, hóa đơn thứ hai 9.000.000đ của khách E2. Một hóa đơn chỉ được chi một lần nên demo hạn mức cần hai hóa đơn khác nhau. `E2B` không phải ca golden, không dùng để chấm điểm.
 - **Tập hiệu chỉnh** 300 hóa đơn (seed 20261115): 60/40 bệnh viện/garage, 50% sạch, phần còn lại chia đều 7 loại giả mạo, ảnh CLEAN/PHONE/POOR 30/50/20.
 
 Lệnh (chạy trong `services/ai-intelligent-service`):
@@ -141,6 +143,7 @@ Lệnh (chạy trong `services/ai-intelligent-service`):
 ```bash
 uv run --group datagen playwright install chromium                 # lần đầu
 uv run --group datagen python -m evals.datagen build --set golden
+uv run --group datagen python -m evals.datagen build --set demo          # 7 ảnh cho demo web
 uv run --group datagen python -m evals.datagen build --set calibration
 uv run python -m evals.datagen build --set calibration --no-render   # chỉ HTML, không cần trình duyệt
 ```
