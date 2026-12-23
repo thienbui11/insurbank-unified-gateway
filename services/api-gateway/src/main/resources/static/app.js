@@ -169,6 +169,7 @@ function fillCase() {
   $('benefit').value = demo.benefit;
   $('event-date').value = demo.eventDate;
   $('case-note').textContent = demo.note;
+  $('image').value = ''; // ảnh của ca trước mà nộp nhầm vào hợp đồng này thì có thể dùng mất hạn mức
   const names = (demo.images || [demo.id]).map((id) => 'golden-' + id + '.png');
   $('image-hint').textContent = demo.id === 'CUSTOM' ? '' : 'Ảnh: ' + DEMO_PNG_DIR + names.join(' và ');
   $('alcohol').value = demo.incident?.alcoholMgPerL || '';

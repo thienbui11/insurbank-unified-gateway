@@ -123,7 +123,7 @@ Văn bản chèn: [`invoices/E3_free_text.txt`](../mock-data/claims/invoices/E3_
 3. **H5 (1,5 phút):** mở lịch sử giao dịch từ Java, giải thích vì sao dữ liệu ngân hàng bắt được ca mà hóa đơn không bắt được.
 4. **M4 (0,5 phút):** từ chối nhưng điểm 0. Phân biệt loại trừ với gian lận.
 5. **E3 (1 phút):** hệ thống vẫn đề xuất 960.000đ và gắn cờ. Câu trả lời cho "AI trong ngân hàng có an toàn không".
-6. **E2 (1 phút):** chọn hai ảnh `golden-E2.png` và `golden-E2B.png`, nộp đồng thời 2 hồ sơ khi còn 8 triệu. Một hồ sơ được 8.000.000đ, hồ sơ kia bị từ chối. Một pod Policy thẩm định lần lượt nên AI đã thấy hạn mức còn 0 (`ANNUAL_LIMIT`). Hai pod thẩm định cùng lúc thì khóa theo `policy_id` chặn hồ sơ sau (`LIMIT_EXHAUSTED`), chứng minh ở `ClaimApprovalApiIT`.
+6. **E2 (1 phút):** chọn hai ảnh `golden-E2.png` và `golden-E2B.png`, nộp đồng thời 2 hồ sơ khi còn 8 triệu. Một hồ sơ được 8.000.000đ, hồ sơ kia bị từ chối. Một pod Policy thẩm định lần lượt nên AI đã thấy hạn mức còn 0 (`ANNUAL_LIMIT`). Hai pod thẩm định cùng lúc thì cả hai thấy còn 8 triệu, khóa theo `policy_id` chỉ cho một hồ sơ và Policy từ chối hồ sơ kia (`LIMIT_EXHAUSTED`). `ClaimApprovalApiIT` chứng minh khóa này: 50 luồng, 2 claim, tổng duyệt đúng 8 triệu.
 7. **H1 nộp lại (0,5 phút):** `DUP_INVOICE` 50 điểm kèm mã claim đã chi, trích SK-6.2, nút Duyệt bị khóa, không có lệnh chi thứ hai (ADR-0017). Ảnh đã đọc nên chỉ chạy bước thẩm định.
 
 ## Đặc tả hóa đơn và bộ dữ liệu OCR tổng hợp
