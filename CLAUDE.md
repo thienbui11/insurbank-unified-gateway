@@ -96,7 +96,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Constructor injection (`final` field), không `@Autowired` trên field. Không Lombok trong `domain`.
 - Lỗi HTTP theo RFC 9457 `ProblemDetail` (`type` = `https://insurbank.dev/problems/<ma-loi>`), không lộ stack trace hay SQL.
 - Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client.
-- Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`.
+- Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`. Listener chạy luồng thường, không luồng ảo (`KafkaConsumerConfig`): trên Java 21 luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
 - Cập nhật `contracts/openapi/<service>.yaml` cùng PR khi thêm/sửa endpoint.
 

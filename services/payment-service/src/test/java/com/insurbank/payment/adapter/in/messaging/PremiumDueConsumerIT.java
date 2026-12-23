@@ -19,6 +19,7 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 
 /**
  * Luồng thu phí qua Kafka thật: Policy phát {@code PremiumDue} → consumer → use case → outbox → relay →
@@ -28,6 +29,21 @@ class PremiumDueConsumerIT extends AbstractKafkaIT {
 
     @Autowired
     private OutboxRelay relay;
+
+    @Autowired
+    private KafkaListenerEndpointRegistry listeners;
+
+    @Test
+    @DisplayName("Consumer Kafka chạy trên luồng thường: luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod (Java 21)")
+    void shouldRunKafkaListenersOnPlatformThreads() {
+        assertThat(listeners.getListenerContainers()).isNotEmpty().allSatisfy(container -> assertThat(container
+                        .getContainerProperties()
+                        .getListenerTaskExecutor()
+                        .submit(() -> Thread.currentThread().isVirtual())
+                        .get())
+                .as("luồng ảo ở listener %s", container.getListenerId())
+                .isFalse());
+    }
 
     @Test
     @DisplayName("PremiumDue bị phát 3 lần → trừ tiền 1 lần, inbox 1 dòng; relay phát PaymentSucceeded giữ correlation_id")
