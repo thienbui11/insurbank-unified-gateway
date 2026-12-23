@@ -8,6 +8,12 @@ spring:
   threads:
     virtual:
       enabled: true                       # Java 21 virtual threads cho I/O chờ mạng
+  task:
+    execution:
+      mode: force                         # bean taskScheduler cũng là Executor: không có dòng này Boot bỏ applicationTaskExecutor
+    scheduling:
+      pool:
+        size: 4                           # mỗi @Scheduled một luồng: ClaimSubmissionJob, DuePremiumJob, PolicyLapseJob, OutboxRelay
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/policy_db
     username: ${DB_USER:policy_app}

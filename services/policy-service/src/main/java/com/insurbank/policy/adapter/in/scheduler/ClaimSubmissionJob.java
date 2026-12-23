@@ -16,9 +16,9 @@ import org.springframework.stereotype.Component;
  * khóa phân tán: mỗi hồ sơ được nhận bằng {@code FOR UPDATE SKIP LOCKED} + hạn giữ, pod chết thì hết hạn giữ và pod
  * khác nhận lại.
  *
- * <p>Mỗi lượt xử lý tối đa {@code max-per-run} hồ sơ liên tiếp rồi nhường. Một hồ sơ có thể chờ AI tới 2 phút; với
- * virtual threads, scheduler của Spring Boot chạy mỗi job trên luồng riêng nên job này không chặn
- * {@code DuePremiumJob} hay {@code OutboxRelay}.
+ * <p>Mỗi lượt xử lý tối đa {@code max-per-run} hồ sơ liên tiếp rồi nhường. Một hồ sơ có thể chờ AI tới 2 phút; job này
+ * không chặn {@code DuePremiumJob} hay {@code OutboxRelay} vì mỗi job có luồng riêng ({@code PolicyConfig.taskScheduler},
+ * kiểm bằng {@code SlowJobIsolationIT}).
  */
 @Component
 @ConditionalOnProperty(prefix = "insurbank.claim-submission", name = "enabled", havingValue = "true", matchIfMissing = true)

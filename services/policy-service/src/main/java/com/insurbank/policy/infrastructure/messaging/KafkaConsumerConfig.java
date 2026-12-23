@@ -57,7 +57,7 @@ public class KafkaConsumerConfig {
     private static final Logger log = LoggerFactory.getLogger(KafkaConsumerConfig.class);
 
     /**
-     * Consumer chạy trên luồng thường, dù HTTP và job chạy luồng ảo ({@code spring.threads.virtual.enabled}).
+     * Consumer chạy trên luồng thường, dù HTTP chạy luồng ảo ({@code spring.threads.virtual.enabled}).
      *
      * <p>Kafka client ghi log bên trong phương thức {@code synchronized} khi rebalance. Trên Java 21, luồng ảo chờ khóa
      * log ở đó giữ luôn luồng mang (carrier); luồng ảo kế tiếp được cấp khóa thì không còn luồng mang để chạy. Số luồng

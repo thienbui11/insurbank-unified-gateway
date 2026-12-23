@@ -22,15 +22,18 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Nơi duy nhất nối use case với adapter. Application service không mang annotation Spring nên đọc và unit test như
- * Java thuần. {@code @EnableScheduling} cho {@code DuePremiumJob}, {@code PolicyLapseJob}, {@code OutboxRelay}.
+ * Java thuần. {@code @EnableScheduling} cho {@code ClaimSubmissionJob}, {@code DuePremiumJob}, {@code PolicyLapseJob},
+ * {@code OutboxRelay}.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -42,6 +45,20 @@ public class PolicyConfig {
     @Bean
     Clock clock() {
         return Clock.systemUTC();
+    }
+
+    /**
+     * Mỗi {@code @Scheduled} một luồng ({@code spring.task.scheduling.pool.size}), để job chậm không giữ chân
+     * {@code OutboxRelay}: {@code ClaimSubmissionJob} chờ AI tới 120 giây mỗi hồ sơ.
+     *
+     * <p>Thay scheduler mặc định của Spring Boot: khi bật luồng ảo, nó chạy <b>mọi</b> tác vụ {@code fixedDelay} trên
+     * một luồng duy nhất. Pool này dùng luồng thường: job ít và cố định nên luồng ảo không có lợi, và relay gọi Kafka
+     * client, nơi luồng ảo có thể bị ghim trên Java 21 (xem {@code KafkaConsumerConfig}). Một job vẫn không chạy chồng
+     * lên chính nó: lượt sau chỉ được hẹn khi lượt trước xong.
+     */
+    @Bean
+    ThreadPoolTaskScheduler taskScheduler(ThreadPoolTaskSchedulerBuilder builder) {
+        return builder.build();
     }
 
     @Bean

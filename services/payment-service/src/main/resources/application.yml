@@ -8,6 +8,12 @@ spring:
   threads:
     virtual:
       enabled: true                       # Java 21 virtual threads cho I/O chờ mạng
+  task:
+    execution:
+      mode: force                         # bean taskScheduler cũng là Executor: không có dòng này Boot bỏ applicationTaskExecutor
+    scheduling:
+      pool:
+        size: 3                           # mỗi @Scheduled một luồng: PaymentReconciliationJob, HousekeepingJob, OutboxRelay
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5434}/payment_db
     username: ${DB_USER:payment_app}
