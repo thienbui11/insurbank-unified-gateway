@@ -12,6 +12,9 @@ insurbank:
   outbox:
     relay:
       enabled: false
+      # AbstractKafkaIT bật relay nhưng không để nó tự chạy: test gọi relayPending(). SlowJobIsolationIT đặt chu kỳ ngắn
+      initial-delay-ms: 3600000
+      poll-interval-ms: 3600000
   # Job đối soát không tự chạy trong IT: test gọi ReconcilePaymentsUseCase trực tiếp
   reconciliation:
     enabled: false

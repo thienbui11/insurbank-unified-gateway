@@ -156,4 +156,4 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 - `auto.register.schemas: false` ở mặc định; chỉ profile local bật true. Subject `insurbank.policy.premium-due.v1.DLT-value` và `insurbank.claim.approved.v1.DLT-value` cũng phải được đăng ký (cùng schema với topic gốc).
 - Lỗi consumer (`KafkaConsumerConfig`): lỗi tạm thời retry vô hạn, backoff 1 s → 60 s; `InvalidMessageException` / deserialize lỗi → `<topic>.DLT`. Ack từng record, `max-poll-records: 20`.
 - Relay: lỗi Kafka giữ `NEW` (`attempts` + `last_error`); payload không chuyển được sang Avro → `FAILED`. Metric `outbox.oldest.new.age` (giây), `outbox.relay.events{result}`.
-- Profile `test` tắt listener và relay (`insurbank.kafka.listeners.auto-startup`, `insurbank.outbox.relay.enabled`); `AbstractKafkaIT` bật lại. Relay trong IT không tự chạy, test gọi `relayPending()`.
+- Profile `test` tắt listener và relay (`insurbank.kafka.listeners.auto-startup`, `insurbank.outbox.relay.enabled`); `AbstractKafkaIT` bật lại. Relay trong IT không tự chạy, test gọi `relayPending()`; riêng `SlowJobIsolationIT` cho job tự chạy để kiểm ngân hàng chậm không chặn relay.

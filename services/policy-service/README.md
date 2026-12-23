@@ -31,6 +31,7 @@ Design points:
 - Status change and outbox event are written in the same transaction; inbox and business change are written in the same transaction.
 - Money that moved without a matching obligation (cancelled installment, inactive policy, installment already paid by another payment) is always recorded and flagged through `policy.payment.results`, never silently dropped.
 - Events that do not match Policy data go to `<topic>.DLT` instead of being retried forever.
+- Every `@Scheduled` job has its own platform thread, so a claim waiting for AI (up to 120 s) never delays the outbox relay or the due-premium scan. Spring Boot's default scheduler with virtual threads runs all fixed-delay jobs on a single thread; `SlowJobIsolationIT` reproduces that stall and `SchedulerPoolSizeTest` fails when a job is added without a thread for it.
 
 Claim submission (week 10, [design](../../docs/plans/2026-12-21-claim-submission-week10-design.md)):
 

@@ -79,8 +79,6 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
         registry.add("insurbank.kafka.retry.initial-interval-ms", () -> "200");
         registry.add("insurbank.kafka.retry.max-interval-ms", () -> "1000");
         registry.add("insurbank.outbox.relay.enabled", () -> "true");
-        registry.add("insurbank.outbox.relay.initial-delay-ms", () -> "3600000");
-        registry.add("insurbank.outbox.relay.poll-interval-ms", () -> "3600000");
         registry.add("insurbank.outbox.relay.batch-size", () -> "10");
     }
 

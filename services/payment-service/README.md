@@ -34,6 +34,10 @@ Every endpoint checks the JWT itself, even behind the Gateway. Each group of end
 
 A request rejected for a missing scope (`403`) never reaches the use case: nothing is debited and no idempotency key is stored.
 
+### Scheduled jobs
+
+Every `@Scheduled` job has its own platform thread, so reconciliation waiting for a slow bank never delays the outbox relay. Spring Boot's default scheduler with virtual threads runs all fixed-delay jobs on a single thread; `SlowJobIsolationIT` reproduces that stall and `SchedulerPoolSizeTest` fails when a job is added without a thread for it.
+
 ### Claim payout (week 9)
 
 - Same two-short-transactions pattern as auto-debit: TX1 records the inbox row and the `disbursement` (`PENDING → PROCESSING`), the bank credit runs outside any transaction with `external_ref = disbursement.id`, TX2 stores `SUCCEEDED`, `FAILED` or `UNKNOWN`.
