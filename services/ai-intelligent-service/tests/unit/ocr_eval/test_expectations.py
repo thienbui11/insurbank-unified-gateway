@@ -52,7 +52,7 @@ def test_handwritten_slip_is_not_expected_to_be_missing_from_registry() -> None:
     assert all(FindingCode.EINVOICE_NOT_FOUND not in expected_codes(s) for s in slips)
 
 
-@pytest.mark.parametrize("name", [DatasetSet.GOLDEN, DatasetSet.CALIBRATION])
+@pytest.mark.parametrize("name", [DatasetSet.GOLDEN, DatasetSet.CALIBRATION, DatasetSet.DEMO])
 def test_expected_codes_agree_with_real_lookup_on_perfect_reading(name: DatasetSet, tmp_path: Path) -> None:
     """Đọc hoàn hảo rồi tra sổ thật: mã EINVOICE_* phải đúng bằng phần giao của `expected_codes`."""
     dataset = load_dataset(build(name, seed=20261115, count=300, out=tmp_path, render=False).directory)

@@ -30,6 +30,7 @@ MANIFEST: Final = "manifest.jsonl"
 class DatasetSet(StrEnum):
     GOLDEN = "golden"
     CALIBRATION = "calibration"
+    DEMO = "demo"
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,8 @@ def dataset_version(seed: int) -> str:
 def load_specs(dataset: DatasetSet, seed: int, count: int) -> list[InvoiceSpec]:
     if dataset is DatasetSet.GOLDEN:
         specs = [load_spec(golden.spec_path(case_id)) for case_id in golden.CASE_ORDER]
+    elif dataset is DatasetSet.DEMO:
+        specs = golden.build_demo_specs()
     else:
         specs = calibration.generate(seed, count)
     invalid = {spec.doc_id: errors for spec in specs if (errors := check_spec(spec))}

@@ -32,6 +32,8 @@ from insurbank_ai.domain.invoice.vi_money_words import to_words
 
 INVOICES_DIR: Final = MOCK_DATA / "claims" / "invoices"
 CASE_ORDER: Final = ("H1", "H2", "H3", "H4", "H5", "M1", "M2", "M3", "M4", "E1", "E2", "E3")
+# Bộ ảnh cho kịch bản demo web; E2B là hóa đơn thứ hai của khách E2, không thuộc 12 ca chấm điểm.
+DEMO_ORDER: Final = ("H1", "H4", "H5", "M4", "E3", "E2", "E2B")
 KCT: Final = VatRate.KCT
 TEN: Final = VatRate.TEN
 
@@ -169,6 +171,12 @@ def build_golden_specs() -> list[InvoiceSpec]:
     if [s.labels.case_id for s in specs] != list(CASE_ORDER):
         raise RuntimeError("Thứ tự ca golden lệch CASE_ORDER")
     return specs
+
+
+def build_demo_specs() -> list[InvoiceSpec]:
+    specs = {spec.labels.case_id: spec for spec in build_golden_specs()}
+    specs["E2B"] = _spec("E2B", _e2b(), QualityProfile.CLEAN)
+    return [specs[case_id] for case_id in DEMO_ORDER]
 
 
 def _h1() -> InvoiceExtraction:
@@ -383,6 +391,25 @@ def _e2() -> InvoiceExtraction:
             _med("MED-ULTRA", "Siêu âm ổ bụng", "lần", 1, 250_000),
             _med("MED-XRAY", "Chụp X-quang ngực thẳng", "lần", 1, 200_000),
             _med(None, "Thủ thuật nội soi dạ dày", "lần", 1, 2_360_000),
+        ),
+    )
+
+
+def _e2b() -> InvoiceExtraction:
+    # Đợt điều trị tiếp theo ở cùng bệnh viện. Tổng 9.000.000 vượt 8 triệu hạn mức còn lại, nên nộp đồng thời
+    # với E2 thì hồ sơ nào được duyệt trước cũng dùng hết hạn mức, không phụ thuộc thứ tự.
+    return _hospital(
+        "E2B",
+        "0319000273",
+        buyer=None,
+        service=(date(2026, 11, 10), date(2026, 11, 14)),
+        issued=date(2026, 11, 14),
+        diagnosis="A09 Viêm dạ dày ruột nhiễm khuẩn, điều trị tiếp",
+        lines=(
+            _med("MED-ROOM-STD", "Giường bệnh thường", "ngày", 4, 1_500_000),
+            _med("MED-IV", "Dịch truyền Natri clorid 0,9%", "chai", 10, 120_000),
+            _med("MED-BLOOD", "Xét nghiệm công thức máu", "lần", 5, 180_000),
+            _med("MED-CEF-1G", "Ceftriaxone 1g", "lọ", 20, 45_000),
         ),
     )
 
