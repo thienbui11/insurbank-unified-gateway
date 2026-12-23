@@ -32,61 +32,81 @@ class AssessmentTest {
         @Test
         @DisplayName("H1: APPROVE, điểm 0, có số, có dữ liệu ngân hàng → tự duyệt")
         void shouldAutoApproveCleanCaseWithBehaviorData() {
-            assertThat(h1().route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.AUTO_APPROVE);
+            assertThat(h1().route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.AUTO_APPROVE);
         }
 
         @Test
         @DisplayName("Thiếu dữ liệu ngân hàng → người duyệt, dù AI đề xuất duyệt (ca H5 không được lọt lưới)")
         void shouldSendToReviewWithoutBehaviorData() {
-            assertThat(h1().route(BehaviorStatus.UNAVAILABLE)).isEqualTo(AssessmentRoute.REVIEW);
+            assertThat(h1().route(BehaviorStatus.UNAVAILABLE, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
         }
 
         @Test
         void shouldSendScoreThirtyToReview() {
             Assessment e3 = assessment(AssessmentDecision.PARTIAL, "1200000", "1200000", "960000", 30);
-            assertThat(e3.route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.REVIEW);
+            assertThat(e3.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
 
             Assessment score29 = assessment(AssessmentDecision.PARTIAL, "1200000", "1200000", "960000", 29);
-            assertThat(score29.route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.AUTO_APPROVE);
+            assertThat(score29.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.AUTO_APPROVE);
         }
 
         @Test
         @DisplayName("H5: MANUAL_REVIEW, AI tạm giữ không ghi số → người duyệt")
         void shouldSendManualReviewToReview() {
             Assessment h5 = assessment(AssessmentDecision.MANUAL_REVIEW, "55200000", "50000000", null, 50);
-            assertThat(h5.route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.REVIEW);
+            assertThat(h5.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
         }
 
         @Test
         void shouldSendSiuReferralToReview() {
             Assessment h4 = assessment(AssessmentDecision.SIU_REFERRAL, "30000000", "30000000", null, 75);
-            assertThat(h4.route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.REVIEW);
+            assertThat(h4.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
         }
 
         @Test
         @DisplayName("M4: AI REJECT (lái xe có cồn) → từ chối, không qua người duyệt")
         void shouldRejectWhenAiRejects() {
             Assessment m4 = assessment(AssessmentDecision.REJECT, "15000000", "0", "0", 0);
-            assertThat(m4.route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.REJECT);
+            assertThat(m4.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REJECT);
         }
 
         @Test
         void shouldNotAutoApproveWithoutPositiveAmountOrScoreOrClauses() {
-            assertThat(assessment(AssessmentDecision.APPROVE, "100", "100", null, 0).route(BehaviorStatus.PROVIDED))
+            assertThat(assessment(AssessmentDecision.APPROVE, "100", "100", null, 0).route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED))
                     .isEqualTo(AssessmentRoute.REVIEW);
-            assertThat(assessment(AssessmentDecision.APPROVE, "100", "100", "0", 0).route(BehaviorStatus.PROVIDED))
+            assertThat(assessment(AssessmentDecision.APPROVE, "100", "100", "0", 0).route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED))
                     .isEqualTo(AssessmentRoute.REVIEW);
-            assertThat(assessment(AssessmentDecision.APPROVE, "100", "100", "100", null).route(BehaviorStatus.PROVIDED))
+            assertThat(assessment(AssessmentDecision.APPROVE, "100", "100", "100", null).route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED))
                     .isEqualTo(AssessmentRoute.REVIEW);
             Assessment noClauses = new Assessment(UUID.randomUUID(), AssessmentDecision.APPROVE, vnd("100"),
                     vnd("100"), vnd("100"), 0, List.of(), "{}");
-            assertThat(noClauses.route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.REVIEW);
+            assertThat(noClauses.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
         }
 
         @Test
         void shouldNotAutoApproveAmountAboveClaimed() {
             Assessment inconsistent = assessment(AssessmentDecision.APPROVE, "100", "200", "200", 0);
-            assertThat(inconsistent.route(BehaviorStatus.PROVIDED)).isEqualTo(AssessmentRoute.REVIEW);
+            assertThat(inconsistent.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
+        }
+    }
+
+    @Nested
+    class InvoiceRoute {
+
+        @Test
+        @DisplayName("Chỉ hóa đơn đã tra cứu khớp mới được tự duyệt: đọc sai một chữ số là lọt qua kiểm trùng")
+        void shouldAutoApproveOnlyVerifiedInvoice() {
+            assertThat(h1().route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED))
+                    .isEqualTo(AssessmentRoute.AUTO_APPROVE);
+            assertThat(h1().route(BehaviorStatus.PROVIDED, InvoiceCheck.UNVERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
+            assertThat(h1().route(BehaviorStatus.PROVIDED, InvoiceCheck.MISSING)).isEqualTo(AssessmentRoute.REVIEW);
+        }
+
+        @Test
+        void shouldStillRejectWhenAiRejectsUnverifiedInvoice() {
+            Assessment m4 = assessment(AssessmentDecision.REJECT, "15000000", "0", "0", 0);
+
+            assertThat(m4.route(BehaviorStatus.PROVIDED, InvoiceCheck.MISSING)).isEqualTo(AssessmentRoute.REJECT);
         }
     }
 

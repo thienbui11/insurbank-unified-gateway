@@ -17,9 +17,11 @@ import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.BenefitLimitRule;
 import com.insurbank.policy.domain.model.Claim;
 import com.insurbank.policy.domain.model.ClaimDecision;
+import com.insurbank.policy.domain.model.ClaimFixtures;
 import com.insurbank.policy.domain.model.ClaimLimit;
 import com.insurbank.policy.domain.model.ClaimRejectionReason;
 import com.insurbank.policy.domain.model.ClaimStatus;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.LimitBasis;
 import com.insurbank.policy.domain.model.LineOfBusiness;
 import com.insurbank.policy.domain.model.Money;
@@ -45,6 +47,7 @@ class ApproveClaimServiceTest {
     private static final PolicyPeriod YEAR_1 = new PolicyPeriod(EFFECTIVE, EFFECTIVE.plusYears(1));
     private static final String HASH_A = "a".repeat(64);
     private static final String HASH_B = "b".repeat(64);
+    private static final InvoiceFingerprint INVOICE = invoiceNo("60862399");
 
     private final InMemoryPolicyStore store = new InMemoryPolicyStore();
     private final AtomicLong idSeq = new AtomicLong();
@@ -74,6 +77,12 @@ class ApproveClaimServiceTest {
     }
 
     private static ApproveClaimCommand command(
+            String claimId, String proposed, String key, String hash, InvoiceFingerprint invoice) {
+        return command(claimId, Benefit.INPATIENT, EVENT, proposed, 0, ApprovalChannel.AUTO, key, hash, invoice);
+    }
+
+    /** Mặc định mỗi claim một hóa đơn riêng (số hóa đơn = mã claim). */
+    private static ApproveClaimCommand command(
             String claimId,
             Benefit benefit,
             LocalDate eventDate,
@@ -82,9 +91,26 @@ class ApproveClaimServiceTest {
             ApprovalChannel channel,
             String key,
             String hash) {
+        return command(claimId, benefit, eventDate, proposed, fraudScore, channel, key, hash, invoiceNo(claimId));
+    }
+
+    private static ApproveClaimCommand command(
+            String claimId,
+            Benefit benefit,
+            LocalDate eventDate,
+            String proposed,
+            int fraudScore,
+            ApprovalChannel channel,
+            String key,
+            String hash,
+            InvoiceFingerprint invoice) {
         return new ApproveClaimCommand(claimId, POLICY_ID, benefit, eventDate, vnd(proposed), vnd(proposed),
-                ClaimDecision.APPROVE, List.of("SK-4.1"), fraudScore, null, channel, "svc-claim-api",
+                ClaimDecision.APPROVE, List.of("SK-4.1"), fraudScore, null, invoice, channel, "svc-claim-api",
                 new RequestKey("claim-api", key, hash));
+    }
+
+    private static InvoiceFingerprint invoiceNo(String number) {
+        return InvoiceFingerprint.of("0319000233", "1C26TSM", number).orElseThrow();
     }
 
     private static Claim decided(ApproveClaimResult result) {
@@ -125,7 +151,7 @@ class ApproveClaimServiceTest {
         assertThat(event.payoutAccountRef()).isEqualTo(PolicyFixtures.policy(PolicyStatus.ACTIVE).debitAccountRef());
         assertThat(event.eventId()).isNotEqualTo(claim.id());
         assertThat(store.writes).as("một transaction").allMatch(w -> w.startsWith("1:"))
-                .containsExactly("1:claim_limit used 100000000.00", "1:claim CLM-2026-1302 APPROVED",
+                .containsExactly("1:claim CLM-2026-1302 APPROVED", "1:claim_limit used 100000000.00",
                         "1:outbox ClaimApproved CLM-2026-1302");
     }
 
@@ -351,17 +377,17 @@ class ApproveClaimServiceTest {
         healthPolicy(PolicyStatus.ACTIVE);
         ApproveClaimCommand usd = new ApproveClaimCommand("CLM-2026-0004", POLICY_ID, Benefit.INPATIENT, EVENT,
                 Money.of("100", "USD"), Money.of("100", "USD"), ClaimDecision.APPROVE, List.of("SK-4.1"), 0, null,
-                ApprovalChannel.AUTO, "svc-claim-api", new RequestKey("claim-api", "key-cu-0001", HASH_A));
+                INVOICE, ApprovalChannel.AUTO, "svc-claim-api", new RequestKey("claim-api", "key-cu-0001", HASH_A));
 
         assertThat(refusal(service.approve(usd))).isEqualTo(ClaimRefusal.CURRENCY_MISMATCH);
     }
 
     @Test
     @DisplayName("Lỗi giữa chừng: hạn mức, claim, outbox cùng rollback")
-    void shouldRollBackEverythingWhenInsertFails() {
+    void shouldRollBackEverythingWhenOutboxFails() {
         e2Policy();
-        // INSERT claim lỗi sau khi đã trừ hạn mức (VD trùng unique do request đồng thời ở hợp đồng khác)
-        store.claimInsertFailure = new IllegalStateException("unique violation");
+        // Outbox ghi sau cùng: lúc này claim đã INSERT và hạn mức đã trừ
+        store.claimEventFailure = new IllegalStateException("outbox");
 
         assertThatThrownBy(() -> service.approve(command("CLM-2026-1302", "15000000", "key-e2-0001", HASH_A)))
                 .isInstanceOf(IllegalStateException.class);
@@ -369,5 +395,72 @@ class ApproveClaimServiceTest {
         assertThat(inpatientYear1().used()).isEqualTo(vnd("92000000"));
         assertThat(store.claims).isEmpty();
         assertThat(store.claimEvents).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ một hóa đơn một claim (ADR-0017)
+
+    @Test
+    @DisplayName("Hóa đơn đã được chi ở hợp đồng khác: từ chối, nêu mã claim đã dùng, không ghi gì")
+    void shouldRefuseInvoiceAlreadyApprovedOnAnotherPolicy() {
+        e2Policy();
+        store.claims.add(ClaimFixtures.approvedOnOtherPolicy(INVOICE));
+
+        ApproveClaimResult result =
+                service.approve(command("CLM-2026-1302", "5000000", "key-dup-0001", HASH_A, INVOICE));
+
+        assertThat(refusal(result)).isEqualTo(ClaimRefusal.DUPLICATE_INVOICE);
+        assertThat(((Refused) result).detail()).contains("CLM-2026-0000000BB66").doesNotContain(INVOICE.value());
+        assertThat(store.writes).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Hợp đồng khác vừa chi cùng hóa đơn giữa lúc kiểm và lúc INSERT: thua, chưa trừ hạn mức đồng nào")
+    void shouldLeaveLimitUntouchedWhenInsertLosesTheRace() {
+        e2Policy();
+        store.beforeClaimInsert = () -> store.claims.add(ClaimFixtures.approvedOnOtherPolicy(INVOICE));
+
+        ApproveClaimResult result =
+                service.approve(command("CLM-2026-1302", "5000000", "key-race-0001", HASH_A, INVOICE));
+
+        assertThat(refusal(result)).isEqualTo(ClaimRefusal.DUPLICATE_INVOICE);
+        assertThat(((Refused) result).detail()).contains("CLM-2026-0000000BB66");
+        assertThat(inpatientYear1().used()).isEqualTo(vnd("92000000"));
+        assertThat(store.claimEvents).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Gửi lại lệnh đã thành công: nhận lại kết quả cũ, không bị báo trùng với chính nó")
+    void shouldReplayApprovedCommandInsteadOfReportingDuplicate() {
+        e2Policy();
+        ApproveClaimCommand command = command("CLM-2026-1302", "5000000", "key-self-0001", HASH_A, INVOICE);
+        Claim first = decided(service.approve(command));
+
+        assertThat(service.approve(command)).isEqualTo(new Decided(first, true));
+    }
+
+    @Test
+    @DisplayName("Claim bị từ chối vì hết hạn mức không chiếm hóa đơn: chưa đồng nào được chi")
+    void shouldNotReserveInvoiceWhenLimitIsExhausted() {
+        healthPolicy(PolicyStatus.ACTIVE)
+                .with(new ClaimLimit(POLICY_ID, Benefit.INPATIENT, YEAR_1, vnd("100000000"), vnd("100000000"), 9L));
+
+        Claim rejected = decided(service.approve(command("CLM-2026-1303", "5000000", "key-exh-0001", HASH_A, INVOICE)));
+        Claim outpatient = decided(service.approve(command("CLM-2026-1304", Benefit.OUTPATIENT, EVENT, "5000000", 0,
+                ApprovalChannel.AUTO, "key-exh-0002", HASH_B, INVOICE)));
+
+        assertThat(rejected.status()).isEqualTo(ClaimStatus.REJECTED);
+        assertThat(outpatient.isApproved()).isTrue();
+        assertThat(outpatient.invoice()).isEqualTo(INVOICE);
+    }
+
+    @Test
+    @DisplayName("Kênh AUTO phải kèm định danh hóa đơn; người duyệt thì được duyệt hồ sơ không có hóa đơn điện tử")
+    void shouldRequireInvoiceOnAutoChannelOnly() {
+        healthPolicy(PolicyStatus.ACTIVE);
+
+        assertThatThrownBy(() -> command("CLM-2026-1305", "880000", "key-noinv-001", HASH_A, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(decided(service.approve(command("CLM-2026-1305", Benefit.OUTPATIENT, EVENT, "880000", 0,
+                ApprovalChannel.MANUAL, "key-noinv-002", HASH_A, null))).invoice()).isNull();
     }
 }

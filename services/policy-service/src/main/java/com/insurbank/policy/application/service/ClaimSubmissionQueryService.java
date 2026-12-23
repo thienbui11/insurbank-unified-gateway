@@ -6,6 +6,7 @@ import com.insurbank.policy.application.port.out.ClaimPersistencePort;
 import com.insurbank.policy.application.port.out.ClaimSubmissionPersistencePort;
 import com.insurbank.policy.application.port.out.ExternalServiceUnavailableException;
 import com.insurbank.policy.application.port.out.InvoiceOcrPort;
+import com.insurbank.policy.domain.model.Claim;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import java.time.Duration;
 import java.util.Objects;
@@ -34,7 +35,17 @@ public class ClaimSubmissionQueryService implements GetClaimSubmissionQuery, Get
     @Override
     public Optional<View> findByClaimId(String claimId) {
         return submissions.findSubmission(claimId)
-                .map(s -> new View(s, claims.findByClaimId(s.claimId()).orElse(null)));
+                .map(s -> new View(s, claims.findByClaimId(s.claimId()).orElse(null), duplicateOf(s)));
+    }
+
+    private String duplicateOf(ClaimSubmission submission) {
+        if (submission.invoice() == null || submission.invoice().fingerprint() == null) {
+            return null;
+        }
+        return claims.findApprovedByInvoice(submission.invoice().fingerprint())
+                .map(Claim::claimId)
+                .filter(owner -> !owner.equals(submission.claimId()))
+                .orElse(null);
     }
 
     @Override

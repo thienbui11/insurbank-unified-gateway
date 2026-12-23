@@ -65,7 +65,7 @@ Chạy demo đủ luồng (Keycloak, 3 service, Gateway, trang web): mục "Clai
 
 - **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
 - Payment: `V5`, `V9`, `V10` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`: tài khoản và sổ cái, lệnh ghi có, ngày mở tài khoản). Migration production tiếp theo của Payment là **`V11`** (V6, V7 là index tạo bằng `CONCURRENTLY`, V8 là bảng `disbursement`); không dùng lại V5, V9, V10 vì Flyway gộp hai location nên version không được trùng.
-- Policy: chỉ có `db/migration`; V6 là hồ sơ nộp qua web (`claim_submission`). Migration tiếp theo: **`V7`**.
+- Policy: chỉ có `db/migration`; V6 là hồ sơ nộp qua web (`claim_submission`), V7 là dấu vân tay hóa đơn (một hóa đơn một lần chi, ADR-0017). Migration tiếp theo: **`V8`**.
 - Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
 - Tiền: `NUMERIC(19,2)` + `currency CHAR(3)`; Java `BigDecimal` (so sánh bằng `compareTo`, không `equals`); Avro `decimal(19,2)`. Không bao giờ `double/float`.
 - Thời điểm `TIMESTAMPTZ` / `Instant` (UTC), ngày nghiệp vụ `DATE` / `LocalDate`. Lấy giờ qua `java.time.Clock` được inject, không gọi `Instant.now()` trực tiếp trong domain/application.
@@ -96,7 +96,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Constructor injection (`final` field), không `@Autowired` trên field. Không Lombok trong `domain`.
 - Lỗi HTTP theo RFC 9457 `ProblemDetail` (`type` = `https://insurbank.dev/problems/<ma-loi>`), không lộ stack trace hay SQL.
 - Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client.
-- Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`.
+- Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`. Listener chạy luồng thường, không luồng ảo (`KafkaConsumerConfig`): trên Java 21 luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
 - Cập nhật `contracts/openapi/<service>.yaml` cùng PR khi thêm/sửa endpoint.
 

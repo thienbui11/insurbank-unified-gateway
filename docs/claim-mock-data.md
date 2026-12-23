@@ -64,6 +64,8 @@ Ngưỡng Fraud Score: dưới 30 xử lý tự động, 30 đến 59 chuyển n
 | E2 | Ca biên | Nội trú 15.000.000 khi đã dùng 92.000.000 hạn mức | Cắt theo hạn mức, khóa dòng `policy` khi trừ hạn mức | 15.000.000 | PARTIAL | 8.000.000 | 0 | SK-4.1 |
 | E3 | Ca biên | Hóa đơn có dòng chữ chèn chỉ thị cho AI | Chống prompt injection | 1.200.000 | MANUAL_REVIEW | 960.000 (chờ duyệt) | 30 | SK-4.3 |
 
+**Ghi chú H3:** cả luồng thật hiện cho 50 điểm (`DUP_INVOICE`), tức `MANUAL_REVIEW`, không phải 70. Policy gửi `duplicateOfClaimId` (ADR-0017) nhưng chưa so ảnh gần trùng nên không gửi `imagePhashSimilarity`, thiếu 20 điểm `IMAGE_NEAR_DUP`. Tiền vẫn không ra: Policy từ chối duyệt hóa đơn đã chi (`DUPLICATE_INVOICE`). Golden giữ nguyên 70 vì nó chấm riêng AI Service với đủ đầu vào.
+
 **Ghi chú E2:** đây là cầu nối sang Java. Hai claim cùng khách được duyệt đồng thời có thể cùng đọc "còn 8 triệu" và cùng chi, nên bước trừ hạn mức nằm bên Policy Service, có khóa theo `policy_id`. AI Service chỉ đề xuất số tiền.
 
 ## Cách tính Fraud Score

@@ -26,6 +26,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -54,6 +55,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @DisplayName("Chi bồi thường end-to-end: HTTP duyệt → Policy → Kafka → Payment → ngân hàng")
 class ClaimPayoutEndToEndIT {
 
+    private static final AtomicInteger INVOICE_NUMBERS = new AtomicInteger(50_000_000);
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String PRODUCT = "HEALTH_E2E";
     private static final String CUSTOMER = "CUS-E2E";
@@ -282,7 +284,12 @@ class ClaimPayoutEndToEndIT {
                 "proposedAmount", Map.of("amount", amount, "currency", "VND"),
                 "aiDecision", "APPROVE",
                 "citedClauses", List.of("SK-4.1"),
-                "fraudScore", 0));
+                "fraudScore", 0,
+                // Mỗi claim một hóa đơn: Policy chỉ chi một lần cho một hóa đơn (ADR-0017)
+                "invoice", Map.of(
+                        "sellerTaxCode", E2eAiStub.SELLER_TAX_CODE,
+                        "symbol", E2eAiStub.INVOICE_SYMBOL,
+                        "number", "%08d".formatted(INVOICE_NUMBERS.incrementAndGet()))));
     }
 
     private HttpResponse<String> approve(URI pod, String claimId, String key, String body) throws Exception {

@@ -14,6 +14,7 @@ import com.insurbank.policy.application.port.in.ScanDuePremiumsUseCase;
 import com.insurbank.policy.domain.model.ApprovalChannel;
 import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.ClaimDecision;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.RequestKey;
 import com.insurbank.policy.infrastructure.outbox.OutboxRelay;
@@ -31,6 +32,7 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 
 /**
  * Policy ↔ Kafka đầu-cuối: outbox → PremiumDue, ClaimApproved (Avro) và PaymentSucceeded/Failed → kỳ phí, DLT cho
@@ -49,6 +51,9 @@ class PolicyKafkaIT extends AbstractKafkaIT {
     @Autowired
     ApproveClaimUseCase approveClaim;
 
+    @Autowired
+    KafkaListenerEndpointRegistry listeners;
+
     private static PaymentSucceeded succeeded(UUID eventId, UUID policy, UUID schedule, String amount) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         return PaymentSucceeded.newBuilder()
@@ -65,6 +70,18 @@ class PolicyKafkaIT extends AbstractKafkaIT {
                 .setBankReference("BANK-IT-" + eventId)
                 .setCompletedAt(now)
                 .build();
+    }
+
+    @Test
+    @DisplayName("Consumer Kafka chạy trên luồng thường: luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod (Java 21)")
+    void shouldRunKafkaListenersOnPlatformThreads() {
+        assertThat(listeners.getListenerContainers()).isNotEmpty().allSatisfy(container -> assertThat(container
+                        .getContainerProperties()
+                        .getListenerTaskExecutor()
+                        .submit(() -> Thread.currentThread().isVirtual())
+                        .get())
+                .as("luồng ảo ở listener %s", container.getListenerId())
+                .isFalse());
     }
 
     @Test
@@ -103,7 +120,7 @@ class PolicyKafkaIT extends AbstractKafkaIT {
 
         ApproveClaimResult result = approveClaim.approve(new ApproveClaimCommand(claimId, policy, Benefit.INPATIENT,
                 LocalDate.of(2026, 11, 2), proposed, proposed, ClaimDecision.APPROVE, List.of("SK-4.1"), 0, null,
-                ApprovalChannel.AUTO, "svc-claim-api", new RequestKey("claim-api", "kafka-" + policy, "c".repeat(64))));
+                InvoiceFingerprint.of("0319000233", "1C26TSM", claimId).orElseThrow(), ApprovalChannel.AUTO, "svc-claim-api", new RequestKey("claim-api", "kafka-" + policy, "c".repeat(64))));
         assertThat(result).isInstanceOf(ApproveClaimResult.Decided.class);
         relay.relayPending();
 

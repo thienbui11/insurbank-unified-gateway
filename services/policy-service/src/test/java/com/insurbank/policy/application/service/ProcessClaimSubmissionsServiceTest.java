@@ -2,6 +2,7 @@ package com.insurbank.policy.application.service;
 
 import static com.insurbank.policy.application.service.FakeClaimServices.assessment;
 import static com.insurbank.policy.application.service.FakeClaimServices.down;
+import static com.insurbank.policy.application.service.FakeClaimServices.invoice;
 import static com.insurbank.policy.application.service.FakeClaimServices.vnd;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -11,17 +12,20 @@ import com.insurbank.policy.application.port.out.ClaimAssessmentPort.AssessOutco
 import com.insurbank.policy.application.port.out.ClaimAssessmentPort.AssessRequest;
 import com.insurbank.policy.application.port.out.InvoiceOcrPort.OcrJobState;
 import com.insurbank.policy.domain.model.AssessmentDecision;
-import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.BehaviorStatus;
+import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.BenefitLimitRule;
 import com.insurbank.policy.domain.model.Claim;
+import com.insurbank.policy.domain.model.ClaimFixtures;
 import com.insurbank.policy.domain.model.ClaimLimit;
 import com.insurbank.policy.domain.model.ClaimStatus;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
+import com.insurbank.policy.domain.model.InvoiceCheck;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.LimitBasis;
 import com.insurbank.policy.domain.model.LineOfBusiness;
+import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.PolicyCoverage;
 import com.insurbank.policy.domain.model.PolicyFixtures;
 import com.insurbank.policy.domain.model.PolicyPeriod;
@@ -42,6 +46,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ProcessClaimSubmissionsServiceTest {
 
@@ -65,7 +71,7 @@ class ProcessClaimSubmissionsServiceTest {
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private final ProcessClaimSubmissionsService service = new ProcessClaimSubmissionsService(
-            store, store, store, ocr, assessor, behavior,
+            store, store, store, store, ocr, assessor, behavior,
             new ClaimDecisionCore(store, store, store, store, this::nextId, clock),
             this::nextId, clock, store, SETTINGS, sleeper);
 
@@ -120,6 +126,7 @@ class ProcessClaimSubmissionsServiceTest {
             assertThat(claim.requestKey().idempotencyKey()).isEqualTo("submission:" + submitted.id());
         });
         assertThat(store.claimEvents).hasSize(1);
+        assertThat(assessor.requests.getFirst().duplicateOfClaimId()).isNull();
         // Lưu báo cáo và duyệt chi nằm trong MỘT transaction
         assertThat(store.writes).allMatch(w -> w.startsWith(store.txCount + ":"));
         assertThat(store.submissionHistory).containsExactly(
@@ -356,12 +363,120 @@ class ProcessClaimSubmissionsServiceTest {
         assertThat(store.claims).isEmpty();
     }
 
+    // ------------------------------------------------------------------ định danh hóa đơn
+
+    @Test
+    @DisplayName("Tra cứu hóa đơn không được → người duyệt, dù AI đề xuất duyệt với Fraud Score 0")
+    void shouldSendUnverifiedInvoiceToReviewEvenWhenAiApproves() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        ocr.state = () -> new OcrJobState.Succeeded(invoice("UNAVAILABLE"));
+
+        assertThat(service.processNext()).contains(Outcome.AWAITING_REVIEW);
+
+        assertThat(stored().invoice()).isEqualTo(invoice("UNAVAILABLE"));
+        assertThat(stored().invoice().check()).isEqualTo(InvoiceCheck.UNVERIFIED);
+        assertThat(store.claims).isEmpty();
+    }
+
+    @Test
+    @DisplayName("AI sập sau khi OCR xong: định danh hóa đơn được lưu cùng lượt hẹn lại, lượt sau dùng luôn")
+    void shouldKeepInvoiceIdentityWhenAssessmentIsRetried() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        assessor.script.add(() -> {
+            throw down("ai");
+        });
+
+        assertThat(service.processNext()).contains(Outcome.RETRY_SCHEDULED);
+        assertThat(stored().invoice()).isEqualTo(invoice("VERIFIED"));
+
+        store.submissions.put(stored().id(), new ClaimSubmissionTestCopy(stored()).dueAt(NOW));
+        assertThat(service.processNext()).contains(Outcome.AUTO_APPROVED);
+        assertThat(stored().invoice()).isEqualTo(invoice("VERIFIED"));
+        assertThat(ocr.stateCalls).isEqualTo(1);
+    }
+
+    @Test
+    void shouldKeepInvoiceIdentityWhenAiAsksToComeBackLater() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        assessor.script.add(() -> new AssessOutcome.NotReady(Duration.ofSeconds(3)));
+
+        assertThat(service.processNext()).contains(Outcome.RETRY_SCHEDULED);
+
+        assertThat(stored().invoice()).isEqualTo(invoice("VERIFIED"));
+    }
+
+    @Test
+    @DisplayName("Hồ sơ ASSESSING có từ trước V7 chưa có định danh hóa đơn: hỏi lại OCR, chờ được, rồi đi tiếp")
+    void shouldAskOcrAgainForAssessingSubmissionFromBeforeV7() {
+        ClaimSubmission submitted = submittedHealthClaim(PolicyStatus.ACTIVE);
+        store.submissions.put(submitted.id(), submitted.retryAssessmentLater(NOW, NOW).withVersion(1L));
+        ocr.state = () -> new OcrJobState.Pending(Duration.ofSeconds(5));
+
+        assertThat(service.processNext()).contains(Outcome.WAITING_FOR_OCR);
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.ASSESSING);
+        assertThat(stored().attempts()).isZero();
+        assertThat(stored().nextAttemptAt()).isEqualTo(NOW.plusSeconds(5));
+
+        store.submissions.put(stored().id(), new ClaimSubmissionTestCopy(stored()).dueAt(NOW));
+        ocr.state = () -> new OcrJobState.Succeeded(invoice("VERIFIED"));
+        assertThat(service.processNext()).contains(Outcome.AUTO_APPROVED);
+        assertThat(ocr.stateCalls).isEqualTo(2);
+    }
+
+    // ------------------------------------------------------------------ hóa đơn trùng (ADR-0017)
+
+    private static AssessRequest sampleRequest(String duplicateOfClaimId) {
+        return new AssessRequest("pending", "CLM-2026-0000000AA55", "SK-2026.1",
+                UUID.fromString("0193a9e2-0000-7000-8000-000000000a55"),
+                OffsetDateTime.parse("2026-09-20T00:00:00+07:00"), vnd("12000000"), null,
+                new BehaviorFeatures(400, 3, false), duplicateOfClaimId);
+    }
+
+    @Test
+    @DisplayName("Khóa assess chỉ đổi khi hóa đơn trùng: hồ sơ đang thử lại lúc nâng cấp vẫn nhận bản AI đã lưu")
+    void shouldKeepAssessKeyUnchangedUnlessInvoiceIsDuplicate() {
+        // Hai giá trị tính độc lập với code; giá trị đầu là khóa của bản trước khi có kiểm trùng
+        assertThat(ProcessClaimSubmissionsService.assessKey(sampleRequest(null)))
+                .isEqualTo("claim:CLM-2026-0000000AA55:assess:0191292e9ec2f893");
+        assertThat(ProcessClaimSubmissionsService.assessKey(sampleRequest("CLM-2026-0000000BB66")))
+                .isEqualTo("claim:CLM-2026-0000000AA55:assess:ba1ae56d1951b660");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"VERIFIED", "NOT_FOUND"})
+    @DisplayName("Hóa đơn đã được chi: AI nhận mã claim cũ, kể cả khi tra cứu hóa đơn không khớp")
+    void shouldTellAiWhichClaimAlreadyUsedTheInvoice(String verification) {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        ocr.state = () -> new OcrJobState.Succeeded(invoice(verification));
+        store.claims.add(ClaimFixtures.approvedOnOtherPolicy(invoice(verification).fingerprint()));
+
+        service.processNext();
+
+        assertThat(assessor.requests.getFirst().duplicateOfClaimId()).isEqualTo("CLM-2026-0000000BB66");
+    }
+
+    @Test
+    @DisplayName("Hóa đơn bị chi mất trong lúc AI thẩm định: giữ báo cáo, chờ người duyệt, không trừ hạn mức")
+    void shouldLeaveSubmissionToReviewerWhenInvoiceIsTakenDuringAssessment() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        assessor.during = () ->
+                store.claims.add(ClaimFixtures.approvedOnOtherPolicy(invoice("VERIFIED").fingerprint()));
+
+        assertThat(service.processNext()).contains(Outcome.AWAITING_REVIEW);
+
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.AWAITING_REVIEW);
+        assertThat(stored().assessment()).isNotNull();
+        assertThat(store.claimLimits.values()).allMatch(limit -> limit.used().equals(Money.zero("VND")));
+        assertThat(store.claimEvents).isEmpty();
+        assertThat(store.claims).extracting(Claim::claimId).containsExactly("CLM-2026-0000000BB66");
+    }
+
     /** Dựng lại hồ sơ đã lưu với {@code nextAttemptAt} khác, để giả lập "đã tới hạn". */
     private record ClaimSubmissionTestCopy(ClaimSubmission s) {
         ClaimSubmission dueAt(Instant at) {
             return new ClaimSubmission(s.id(), s.claimId(), s.policyId(), s.benefit(), s.eventDate(), s.invoiceType(),
-                    s.incident(), s.requestKey(), s.submittedBy(), s.status(), s.ocrJobId(), s.assessment(),
-                    s.behaviorStatus(), s.failureCode(), s.rejection(), s.attempts(), at, s.reviewKey(),
+                    s.incident(), s.requestKey(), s.submittedBy(), s.status(), s.ocrJobId(), s.invoice(),
+                    s.assessment(), s.behaviorStatus(), s.failureCode(), s.rejection(), s.attempts(), at, s.reviewKey(),
                     s.reviewedBy(), s.decidedAt(), s.version(), s.createdAt(), s.updatedAt());
         }
     }

@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.insurbank.policy.application.port.in.ProcessClaimSubmissionsUseCase;
 import com.insurbank.policy.application.port.in.ProcessClaimSubmissionsUseCase.Outcome;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.support.AbstractPolicyIT;
 import com.insurbank.policy.support.ServiceStubs;
 import com.insurbank.policy.support.ServiceStubs.Recorded;
@@ -21,15 +22,20 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -150,6 +156,10 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
                 claimId);
     }
 
+    private Map<String, Object> submissionRow(String claimId) {
+        return jdbc.queryForMap("SELECT * FROM policy.claim_submission WHERE claim_id = ?", claimId);
+    }
+
     private int claimApprovedEvents(UUID policy) {
         return count("SELECT count(*) FROM policy.outbox_event WHERE event_type = 'ClaimApproved' AND aggregate_id = ?",
                 policy);
@@ -187,6 +197,10 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
         assertThat(submissionStatus(claimId)).isEqualTo("APPROVED");
         assertThat(claimApprovedEvents(policy)).isEqualTo(1);
         assertThat(inpatientUsed(policy)).isEqualByComparingTo("21838000");
+        Map<String, Object> row = submissionRow(claimId);
+        assertThat(row).containsEntry("invoice_check", "VERIFIED");
+        assertThat(row.get("invoice_fingerprint")).isEqualTo(InvoiceFingerprint.of(ServiceStubs.TAX_CODE,
+                ServiceStubs.SYMBOL, ServiceStubs.invoiceNo((UUID) row.get("ocr_job_id"))).orElseThrow().value());
         JsonNode view = view(claimId);
         assertThat(view.get("behaviorStatus").asText()).isEqualTo("PROVIDED");
         assertThat(view.at("/assessment/report/decision").asText()).isEqualTo("APPROVE");
@@ -401,6 +415,70 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
                 String.class, claimId)).isEqualTo("claim-ocr-result-purged");
     }
 
+    // ------------------------------------------------------------------ định danh hóa đơn (ADR-0017)
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NOT_FOUND", "UNAVAILABLE"})
+    @DisplayName("AI đề xuất duyệt, Fraud Score 0, nhưng hóa đơn chưa tra cứu khớp → người duyệt, không tự chi")
+    void shouldNotAutoApproveInvoiceThatLookupDidNotVerify(String verification) throws Exception {
+        UUID policy = healthPolicy("ACTIVE");
+        String claimId = submitted(policy);
+        STUBS.ocrJob = jobId -> Reply.json(200, ServiceStubs.ocrJobJson(jobId, "SUCCEEDED", null,
+                ServiceStubs.invoiceNo(jobId), verification));
+
+        assertThat(job.processNext()).contains(Outcome.AWAITING_REVIEW);
+
+        assertThat(submissionRow(claimId)).containsEntry("invoice_check", "UNVERIFIED");
+        assertThat(submissionRow(claimId).get("invoice_fingerprint")).isNotNull();
+        assertThat(claimApprovedEvents(policy)).isZero();
+        assertThat(count("SELECT count(*) FROM policy.claim WHERE claim_id = ?", claimId)).isZero();
+    }
+
+    @Test
+    @DisplayName("AI trả invoice_no = null (phiếu viết tay, ảnh mờ) → MISSING, không băm chuỗi \"null\"")
+    void shouldTreatJsonNullInvoiceNumberAsMissing() throws Exception {
+        UUID policy = healthPolicy("ACTIVE");
+        String claimId = submitted(policy);
+        STUBS.ocrJob = jobId -> Reply.json(200,
+                ServiceStubs.ocrJobJson(jobId, "SUCCEEDED", null, null, "NOT_ELIGIBLE"));
+
+        assertThat(job.processNext()).contains(Outcome.AWAITING_REVIEW);
+
+        assertThat(submissionRow(claimId)).containsEntry("invoice_check", "MISSING");
+        assertThat(submissionRow(claimId).get("invoice_fingerprint")).isNull();
+        assertThat(claimApprovedEvents(policy)).isZero();
+    }
+
+    @Test
+    @DisplayName("AI đã dọn kết quả OCR (result = null) → MISSING, hồ sơ dừng với mã lỗi của AI")
+    void shouldTreatPurgedOcrResultAsMissingInvoice() throws Exception {
+        UUID policy = healthPolicy("ACTIVE");
+        String claimId = submitted(policy);
+        STUBS.ocrJob = jobId -> Reply.json(200, ServiceStubs.ocrJobJson(jobId, "SUCCEEDED", "2026-11-10T00:00:00Z"));
+        STUBS.assessScript.add(Reply.problem(422, "claim-ocr-result-purged"));
+
+        assertThat(job.processNext()).contains(Outcome.FAILED);
+
+        assertThat(submissionRow(claimId))
+                .containsEntry("invoice_check", "MISSING")
+                .containsEntry("failure_code", "claim-ocr-result-purged");
+    }
+
+    @Test
+    @DisplayName("Định danh hóa đơn đọc lại từ DB được: AI sập một lần, lượt sau vẫn tự duyệt mà không hỏi lại OCR")
+    void shouldReuseStoredInvoiceIdentityOnRetry() throws Exception {
+        UUID policy = healthPolicy("ACTIVE");
+        String claimId = submitted(policy);
+        STUBS.assessScript.add(Reply.problem(503, "ai-down"));
+
+        assertThat(job.processNext()).contains(Outcome.RETRY_SCHEDULED);
+        assertThat(submissionRow(claimId)).containsEntry("invoice_check", "VERIFIED");
+        makeDue(claimId);
+
+        assertThat(job.processNext()).contains(Outcome.AUTO_APPROVED);
+        assertThat(STUBS.requests("GET", "/v1/ocr/jobs/")).hasSize(1);
+    }
+
     // ------------------------------------------------------------------ người duyệt
 
     @Test
@@ -469,6 +547,102 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
         assertThat(claimApprovedEvents(siuPolicy)).isZero();
     }
 
+    // ------------------------------------------------------------------ hóa đơn trùng (ADR-0017)
+
+    /** Mọi hồ sơ nộp từ đây đều là ảnh của cùng một hóa đơn đã tra cứu khớp. */
+    private static void sameInvoice(String invoiceNo) {
+        STUBS.ocrJob = jobId ->
+                Reply.json(200, ServiceStubs.ocrJobJson(jobId, "SUCCEEDED", null, invoiceNo, "VERIFIED"));
+    }
+
+    private static String freshInvoiceNo() {
+        return ServiceStubs.invoiceNo(UUID.randomUUID());
+    }
+
+    private JsonNode assessBody(int index) throws Exception {
+        return json.readTree(STUBS.requests("POST", "/v1/claims/assess").get(index).body());
+    }
+
+    @Test
+    @DisplayName("Nộp lại hóa đơn đã duyệt: AI nhận mã claim cũ, người duyệt bị 422, chỉ từ chối được")
+    void shouldBlockApprovalOfResubmittedInvoiceAndAllowReject() throws Exception {
+        String invoiceNo = freshInvoiceNo();
+        sameInvoice(invoiceNo);
+        String paid = submitted(healthPolicy("ACTIVE"));
+        assertThat(job.processNext()).contains(Outcome.AUTO_APPROVED);
+
+        UUID other = healthPolicy("ACTIVE");
+        String again = submitted(other);
+        heldForReview(50);
+        assertThat(job.processNext()).contains(Outcome.AWAITING_REVIEW);
+
+        assertThat(assessBody(0).get("history").has("duplicateOfClaimId")).isFalse();
+        assertThat(assessBody(1).at("/history/duplicateOfClaimId").asText()).isEqualTo(paid);
+        assertThat(view(paid).at("/invoice/check").asText()).isEqualTo("VERIFIED");
+        assertThat(view(paid).at("/invoice/duplicateOfClaimId").isNull()).isTrue();
+        assertThat(view(again).at("/invoice/duplicateOfClaimId").asText()).isEqualTo(paid);
+        assertThat(view(again).toString()).doesNotContain(invoiceNo).doesNotContain(ServiceStubs.TAX_CODE);
+
+        mvc.perform(review(again, key(),
+                        "{\"decision\":\"APPROVE\",\"approvedAmount\":{\"amount\":\"1000000\",\"currency\":\"VND\"}}",
+                        APPROVE))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("DUPLICATE_INVOICE"))
+                .andExpect(jsonPath("$.detail").value("Hóa đơn này đã được chi ở claim " + paid));
+        mvc.perform(review(again, key(), "{\"decision\":\"REJECT\",\"note\":\"Hóa đơn đã chi\"}", APPROVE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.invoice.duplicateOfClaimId").value(paid));
+        assertThat(claimApprovedEvents(other)).isZero();
+    }
+
+    @Test
+    @DisplayName("Hai hồ sơ cùng hóa đơn được thẩm định song song → một hồ sơ được chi, hồ sơ kia chờ người duyệt")
+    void shouldPayOnceWhenBothSubmissionsPassAssessmentTogether() throws Exception {
+        sameInvoice(freshInvoiceNo());
+        UUID policyA = healthPolicy("ACTIVE");
+        UUID policyB = healthPolicy("ACTIVE");
+        insertInpatientUsage(policyA, "1000000");
+        insertInpatientUsage(policyB, "1000000");
+        String claimA = submitted(policyA);
+        String claimB = submitted(policyB);
+        // Cả hai đã hỏi "hóa đơn này có ai dùng chưa" trước khi bên nào kịp chi
+        CyclicBarrier bothAssessing = new CyclicBarrier(2);
+        STUBS.duringAssess = () -> {
+            try {
+                bothAssessing.await(10, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        List<Optional<Outcome>> outcomes = new ArrayList<>();
+        try (ExecutorService pods = Executors.newFixedThreadPool(2)) {
+            Future<Optional<Outcome>> first = pods.submit(job::processNext);
+            Future<Optional<Outcome>> second = pods.submit(job::processNext);
+            outcomes.add(first.get());
+            outcomes.add(second.get());
+        }
+
+        assertThat(outcomes).containsExactlyInAnyOrder(
+                Optional.of(Outcome.AUTO_APPROVED), Optional.of(Outcome.AWAITING_REVIEW));
+        assertThat(assessBody(0).get("history").has("duplicateOfClaimId")).as("AI không biết trùng").isFalse();
+        assertThat(assessBody(1).get("history").has("duplicateOfClaimId")).as("AI không biết trùng").isFalse();
+        assertThat(claimApprovedEvents(policyA) + claimApprovedEvents(policyB)).isEqualTo(1);
+        boolean aWon = submissionStatus(claimA).equals("APPROVED");
+        assertThat(inpatientUsed(aWon ? policyB : policyA)).isEqualByComparingTo("1000000");
+        JsonNode loser = view(aWon ? claimB : claimA);
+        assertThat(loser.at("/assessment/decision").asText()).as("báo cáo của bên thua vẫn được lưu").isEqualTo("APPROVE");
+        assertThat(loser.at("/invoice/duplicateOfClaimId").asText()).isEqualTo(aWon ? claimA : claimB);
+    }
+
+    @Test
+    void shouldShowNoInvoiceBeforeOcrFinishes() throws Exception {
+        String claimId = submitted(healthPolicy("ACTIVE"));
+
+        assertThat(view(claimId).get("invoice").isNull()).isTrue();
+    }
+
     // ------------------------------------------------------------------ proxy OCR
 
     @Test
@@ -480,7 +654,7 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
                         .with(jwt().authorities(new SimpleGrantedAuthority(SUBMIT))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"))
-                .andExpect(jsonPath("$.result.invoice.invoice_type").value("HOSPITAL"));
+                .andExpect(jsonPath("$.result.extraction.invoice_type").value("HOSPITAL"));
 
         STUBS.ocrJob = jobId -> Reply.json(200, ServiceStubs.ocrJobJson(jobId, "SUCCEEDED", "2026-11-10T00:00:00Z"));
         mvc.perform(get("/v1/claims/" + claimId + "/ocr")

@@ -118,12 +118,50 @@ public final class ServiceStubs {
 
     // ------------------------------------------------------------------ dữ liệu mẫu
 
+    public static final String TAX_CODE = "0319000233";
+    public static final String SYMBOL = "1C26TSM";
+
+    /** Số hóa đơn 8 chữ số suy ra từ job: mặc định mỗi hồ sơ một hóa đơn, các test không đụng nhau. */
+    public static String invoiceNo(UUID jobId) {
+        return "%08d".formatted(1 + Math.floorMod(jobId.getLeastSignificantBits(), 99_999_998L));
+    }
+
     public static String ocrJobJson(UUID jobId, String status, String purgedAt) {
-        return "{\"jobId\":\"" + jobId + "\",\"status\":\"" + status + "\",\"createdAt\":\"2026-11-02T01:00:00Z\","
-                + "\"completedAt\":null,\"failureReason\":" + (status.equals("FAILED") ? "\"EXTRACTION_UNPARSEABLE\"" : "null")
-                + ",\"purgedAt\":" + (purgedAt == null ? "null" : "\"" + purgedAt + "\"")
-                + ",\"result\":" + (purgedAt == null ? "{\"invoice\":{\"invoice_type\":\"HOSPITAL\"}}" : "null")
-                + ",\"extractor\":null}";
+        return ocrJobJson(jobId, status, purgedAt, invoiceNo(jobId), "VERIFIED");
+    }
+
+    /**
+     * Job OCR đúng hợp đồng {@code OcrJob} của AI Service.
+     *
+     * @param invoiceNo {@code null} = AI không đọc được số hóa đơn (JSON {@code null})
+     * @param verification kết quả tra cứu hóa đơn điện tử
+     */
+    public static String ocrJobJson(
+            UUID jobId, String status, String purgedAt, String invoiceNo, String verification) {
+        ObjectNode job = JSON.createObjectNode();
+        job.put("jobId", jobId.toString());
+        job.put("status", status);
+        job.put("createdAt", "2026-11-02T01:00:00Z");
+        job.putNull("completedAt");
+        job.put("failureReason", status.equals("FAILED") ? "EXTRACTION_UNPARSEABLE" : null);
+        job.put("purgedAt", purgedAt);
+        if (purgedAt != null || !status.equals("SUCCEEDED")) {
+            job.putNull("result");
+        } else {
+            ObjectNode result = job.putObject("result");
+            ObjectNode extraction = result.putObject("extraction");
+            extraction.put("invoice_type", "HOSPITAL");
+            extraction.put("seller_tax_code", TAX_CODE);
+            extraction.put("invoice_symbol", SYMBOL);
+            extraction.put("invoice_no", invoiceNo);
+            result.putArray("findings");
+            ObjectNode lookup = result.putObject("verification");
+            lookup.put("status", verification);
+            lookup.putArray("mismatched_fields");
+            result.put("review_required", !verification.equals("VERIFIED"));
+        }
+        job.putNull("extractor");
+        return job.toString();
     }
 
     /** Báo cáo thẩm định đúng hợp đồng {@code ClaimAssessment}; số tiền {@code null} truyền chuỗi null Java. */

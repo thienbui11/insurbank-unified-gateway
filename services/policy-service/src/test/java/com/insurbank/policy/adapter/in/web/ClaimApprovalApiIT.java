@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.insurbank.policy.support.AbstractPolicyIT;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -66,20 +67,33 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
         return "idem-" + UUID.randomUUID();
     }
 
+    /** Mỗi lần gọi một hóa đơn mới. Test gửi lại phải dùng lại đúng chuỗi body hoặc truyền {@code invoiceNo}. */
     private String body(UUID policy, String benefit, String amount, String aiDecision, int fraudScore) {
-        try {
-            return json.writeValueAsString(Map.of(
-                    "policyId", policy.toString(),
-                    "benefit", benefit,
-                    "eventDate", "2026-11-02",
-                    "claimedAmount", Map.of("amount", amount, "currency", "VND"),
-                    "proposedAmount", Map.of("amount", amount, "currency", "VND"),
-                    "aiDecision", aiDecision,
-                    "citedClauses", List.of("SK-4.1"),
-                    "fraudScore", fraudScore));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
+        return body(policy, benefit, amount, aiDecision, fraudScore, invoiceNo());
+    }
+
+    private String body(
+            UUID policy, String benefit, String amount, String aiDecision, int fraudScore, String invoiceNo) {
+        ObjectNode body = json.createObjectNode();
+        body.put("policyId", policy.toString());
+        body.put("benefit", benefit);
+        body.put("eventDate", "2026-11-02");
+        body.putObject("claimedAmount").put("amount", amount).put("currency", "VND");
+        body.putObject("proposedAmount").put("amount", amount).put("currency", "VND");
+        body.put("aiDecision", aiDecision);
+        body.putArray("citedClauses").add("SK-4.1");
+        body.put("fraudScore", fraudScore);
+        if (invoiceNo != null) {
+            body.putObject("invoice")
+                    .put("sellerTaxCode", "0319000233")
+                    .put("symbol", "1C26TSM")
+                    .put("number", invoiceNo);
         }
+        return body.toString();
+    }
+
+    private static String invoiceNo() {
+        return UUID.randomUUID().toString().substring(0, 18);
     }
 
     private static MockHttpServletRequestBuilder approve(String claimId, String key, String body, String scope) {
@@ -172,8 +186,9 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
         UUID policy = e2Policy();
         String claim = claimId();
         String key = key();
+        String invoice = invoiceNo();
 
-        String first = mvc.perform(approve(claim, key, body(policy, "INPATIENT", "15000000", "APPROVE", 0), AUTO))
+        String first = mvc.perform(approve(claim, key, body(policy, "INPATIENT", "15000000", "APPROVE", 0, invoice), AUTO))
                 .andExpect(status().isCreated())
                 .andExpect(header().string(ClaimController.REPLAYED, "false"))
                 .andExpect(jsonPath("$.status").value("APPROVED"))
@@ -186,7 +201,7 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
                 .getContentAsString();
 
         // "15000000.00" và "15000000" là cùng nội dung sau chuẩn hóa
-        String replay = mvc.perform(approve(claim, key, body(policy, "INPATIENT", "15000000.00", "APPROVE", 0), AUTO))
+        String replay = mvc.perform(approve(claim, key, body(policy, "INPATIENT", "15000000.00", "APPROVE", 0, invoice), AUTO))
                 .andExpect(status().isCreated())
                 .andExpect(header().string(ClaimController.REPLAYED, "true"))
                 .andReturn()
@@ -194,11 +209,16 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
                 .getContentAsString();
         assertThat(json.readTree(replay)).isEqualTo(json.readTree(first));
 
-        mvc.perform(approve(claim, key, body(policy, "INPATIENT", "14000000", "APPROVE", 0), AUTO))
+        mvc.perform(approve(claim, key, body(policy, "INPATIENT", "14000000", "APPROVE", 0, invoice), AUTO))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
 
-        mvc.perform(approve(claim, key(), body(policy, "INPATIENT", "15000000", "APPROVE", 0), AUTO))
+        // Cùng khóa nhưng hóa đơn khác là nội dung khác: không được trả lại kết quả của hóa đơn trước
+        mvc.perform(approve(claim, key, body(policy, "INPATIENT", "15000000", "APPROVE", 0, invoiceNo()), AUTO))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+
+        mvc.perform(approve(claim, key(), body(policy, "INPATIENT", "15000000", "APPROVE", 0, invoice), AUTO))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CLAIM_ALREADY_DECIDED"))
                 .andExpect(jsonPath("$.type").value("https://insurbank.dev/problems/claim-already-decided"))
@@ -222,6 +242,109 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
                 .andExpect(jsonPath("$.approvedAmount.amount").value("0.00"));
 
         assertThat(claimApprovedEvents(policy)).isZero();
+    }
+
+    // ------------------------------------------------------------------ một hóa đơn một claim (ADR-0017)
+
+    @Test
+    @DisplayName("50 luồng, 50 claim, một hóa đơn trên hai hợp đồng → đúng một claim được duyệt, một ClaimApproved")
+    void shouldApproveOneInvoiceOnceAcrossPolicies() throws Exception {
+        UUID a = e2Policy();
+        UUID b = e2Policy();
+        String invoice = invoiceNo();
+
+        int threads = 50;
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<MockHttpServletResponse>> futures = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            for (int i = 0; i < threads; i++) {
+                // Khóa theo policyId không tuần tự hóa được hai hợp đồng: chỉ còn unique index chặn
+                String request = body(i % 2 == 0 ? a : b, "INPATIENT", "5000000", "APPROVE", 0, invoice);
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return mvc.perform(approve(claimId(), key(), request, AUTO)).andReturn().getResponse();
+                }));
+            }
+            start.countDown();
+        }
+
+        List<String> outcomes = new ArrayList<>();
+        for (Future<MockHttpServletResponse> f : futures) {
+            JsonNode node = json.readTree(f.get().getContentAsString());
+            outcomes.add(f.get().getStatus() + " " + node.path("code").asText(node.path("status").asText()));
+        }
+        assertThat(outcomes).filteredOn("201 APPROVED"::equals).hasSize(1);
+        assertThat(outcomes).filteredOn("422 DUPLICATE_INVOICE"::equals).hasSize(49);
+        assertThat(claimApprovedEvents(a) + claimApprovedEvents(b)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id IN (?, ?)", a, b)).isEqualTo(1);
+        assertThat(List.of(inpatientUsed(a).intValueExact(), inpatientUsed(b).intValueExact()))
+                .as("chỉ hợp đồng thắng bị trừ hạn mức")
+                .containsExactlyInAnyOrder(97_000_000, 92_000_000);
+    }
+
+    @Test
+    @DisplayName("Người duyệt cũng không chi được hóa đơn đã chi; lỗi nêu mã claim cũ, không nêu số hóa đơn")
+    void shouldRefuseDuplicateInvoiceForReviewerToo() throws Exception {
+        String invoice = invoiceNo();
+        String paid = claimId();
+        mvc.perform(approve(paid, key(), body(e2Policy(), "INPATIENT", "5000000", "APPROVE", 0, invoice), AUTO))
+                .andExpect(status().isCreated());
+        UUID other = e2Policy();
+
+        String problem = mvc.perform(approve(
+                        claimId(), key(), body(other, "INPATIENT", "5000000", "APPROVE", 40, invoice), MANUAL))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("DUPLICATE_INVOICE"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        assertThat(problem).contains(paid).doesNotContain(invoice);
+        assertThat(inpatientUsed(other)).isEqualByComparingTo("92000000");
+    }
+
+    @Test
+    @DisplayName("Claim bị từ chối vì hết hạn mức không chiếm hóa đơn")
+    void shouldKeepInvoiceUsableAfterLimitExhaustedRejection() throws Exception {
+        insertHealthBenefitLimits();
+        UUID exhausted = insertPolicy("ACTIVE", 30);
+        insertInpatientUsage(exhausted, "100000000");
+        String invoice = invoiceNo();
+
+        mvc.perform(approve(claimId(), key(), body(exhausted, "INPATIENT", "5000000", "APPROVE", 0, invoice), AUTO))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+        mvc.perform(approve(claimId(), key(), body(e2Policy(), "INPATIENT", "5000000", "APPROVE", 0, invoice), AUTO))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+    }
+
+    @Test
+    @DisplayName("Thiếu hóa đơn, hoặc rỗng sau chuẩn hóa → 400 ở cả hai kênh: không có đường vòng qua kiểm trùng")
+    void shouldRequireInvoiceIdentity() throws Exception {
+        UUID policy = e2Policy();
+
+        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0, null), MANUAL))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.detail").value("Field không hợp lệ: invoice"));
+        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0, "---"), MANUAL))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INVOICE"));
+        assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id = ?", policy)).isZero();
+    }
+
+    @Test
+    @DisplayName("CHECK ck_claim_auto_has_invoice là lưới cuối: SQL sai cũng không tạo được claim tự duyệt thiếu hóa đơn")
+    void shouldRejectAutoApprovedClaimWithoutFingerprintAtDatabaseLevel() throws Exception {
+        String claim = claimId();
+        mvc.perform(approve(claim, key(), body(e2Policy(), "INPATIENT", "5000000", "APPROVE", 0), AUTO))
+                .andExpect(status().isCreated());
+
+        assertThatThrownBy(() ->
+                        jdbc.update("UPDATE policy.claim SET invoice_fingerprint = NULL WHERE claim_id = ?", claim))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_claim_auto_has_invoice");
     }
 
     // ------------------------------------------------------------------ quyền duyệt

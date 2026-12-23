@@ -32,7 +32,7 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 - HTML + JavaScript thuần, không build, không thư viện ngoài. Mọi dữ liệu từ server đi qua `textContent` (không `innerHTML`).
 - `api()` thêm `X-XSRF-TOKEN` cho request khác GET; 401 thì chuyển về `/`. Mỗi lần bấm nộp/duyệt sinh `Idempotency-Key` mới bằng `crypto.randomUUID()`; gửi lại do lỗi mạng thì giữ khóa cũ.
 - Poll `GET /api/policy/v1/claims/{id}` mỗi 2 s, chỉ dừng ở trạng thái cuối hoặc 404 (lỗi 5xx tạm thời thì poll tiếp).
-- Nút Duyệt chỉ là giao diện: Policy kiểm lại scope, trạng thái và trần số tiền.
+- Nút Duyệt chỉ là giao diện: Policy kiểm lại scope, trạng thái, trần số tiền và trùng hóa đơn. Nút khóa khi SIU hoặc khi `invoice.duplicateOfClaimId` có giá trị (`state.approveLocked`).
 - Kiểm cú pháp: `node --check src/main/resources/static/app.js` (nếu có Node).
 
 ## Test

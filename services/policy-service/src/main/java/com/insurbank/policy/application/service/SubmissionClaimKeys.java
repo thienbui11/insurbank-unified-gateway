@@ -5,6 +5,7 @@ import com.insurbank.policy.domain.model.ApprovalChannel;
 import com.insurbank.policy.domain.model.Assessment;
 import com.insurbank.policy.domain.model.ClaimDecision;
 import com.insurbank.policy.domain.model.ClaimSubmission;
+import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.RequestKey;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +40,7 @@ final class SubmissionClaimKeys {
             ApprovalChannel channel,
             String approver) {
         Assessment a = submission.assessment();
+        InvoiceIdentity invoice = submission.invoice();
         String canonical = String.join("\n",
                 submission.claimId(),
                 submission.policyId().toString(),
@@ -55,7 +57,7 @@ final class SubmissionClaimKeys {
         RequestKey key = new RequestKey(CLIENT_ID, "submission:" + submission.id(), sha256(canonical));
         return new ApproveClaimCommand(submission.claimId(), submission.policyId(), submission.benefit(),
                 submission.eventDate(), a.claimed(), proposed, decision, a.citedClauses(), a.fraudScore(),
-                a.assessmentId(), channel, approver, key);
+                a.assessmentId(), invoice == null ? null : invoice.fingerprint(), channel, approver, key);
     }
 
     static String sha256(String text) {

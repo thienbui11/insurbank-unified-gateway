@@ -16,7 +16,7 @@ class ClaimTest {
     private static Claim claim(Money claimed, Money proposed, ClaimAdjudication adjudication, int fraudScore) {
         return new Claim(ClaimFixtures.CLAIM_ROW_ID, ClaimFixtures.CLAIM_ID, PolicyFixtures.POLICY_ID,
                 Benefit.INPATIENT, ClaimFixtures.EVENT_DATE, ClaimFixtures.REQUEST_KEY, claimed, proposed,
-                adjudication, null, List.of("SK-4.1"), fraudScore, null, "system:auto", PolicyFixtures.NOW);
+                adjudication, null, List.of("SK-4.1"), fraudScore, null, null, "system:auto", PolicyFixtures.NOW);
     }
 
     private static ClaimAdjudication approve(String amount) {
@@ -65,14 +65,14 @@ class ClaimTest {
         List<String> clauses = new ArrayList<>(List.of("SK-4.1"));
         Claim c = new Claim(ClaimFixtures.CLAIM_ROW_ID, ClaimFixtures.CLAIM_ID, PolicyFixtures.POLICY_ID,
                 Benefit.INPATIENT, ClaimFixtures.EVENT_DATE, ClaimFixtures.REQUEST_KEY, vnd("100"), vnd("100"),
-                approve("100"), null, clauses, 0, null, "system:auto", PolicyFixtures.NOW);
+                approve("100"), null, clauses, 0, null, null, "system:auto", PolicyFixtures.NOW);
         clauses.add("SK-9.9");
 
         assertThat(c.citedClauses()).containsExactly("SK-4.1");
         assertThatThrownBy(() -> new Claim(ClaimFixtures.CLAIM_ROW_ID, ClaimFixtures.CLAIM_ID,
                         PolicyFixtures.POLICY_ID, Benefit.INPATIENT, ClaimFixtures.EVENT_DATE,
                         ClaimFixtures.REQUEST_KEY, vnd("100"), vnd("100"), approve("100"), null, List.of(), 0, null,
-                        "system:auto", PolicyFixtures.NOW))
+                        null, "system:auto", PolicyFixtures.NOW))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

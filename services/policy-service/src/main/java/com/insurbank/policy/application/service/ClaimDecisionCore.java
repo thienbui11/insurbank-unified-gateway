@@ -30,9 +30,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Lõi duyệt chi của 9a, chạy trong transaction bên gọi đã mở: khóa {@code policy} → kiểm hợp đồng → lấy/mở
- * {@code claim_limit} → {@code approved = min(đề xuất, hạn mức còn lại)} → {@code INSERT claim} → outbox
- * {@code ClaimApproved}.
+ * Lõi duyệt chi của 9a, chạy trong transaction bên gọi đã mở: khóa {@code policy} → kiểm hợp đồng → kiểm hóa đơn đã chi
+ * chưa → lấy/mở {@code claim_limit} → {@code approved = min(đề xuất, hạn mức còn lại)} → {@code INSERT claim} → trừ hạn
+ * mức → outbox {@code ClaimApproved}.
+ *
+ * <p>Mỗi hóa đơn chi một lần trên toàn hệ thống (ADR-0017). Khóa {@code policy} không chặn được hai hợp đồng khác nhau
+ * cùng chi một hóa đơn, nên đúng đắn nằm ở unique index lúc {@code INSERT}; lần tra trước đó chỉ để trả lời nhanh. Trừ hạn
+ * mức sau {@code INSERT} để bên thua chưa đổi gì, không phải rollback: transaction của nó còn phải lưu báo cáo thẩm định.
  *
  * <p>Tách khỏi {@link ApproveClaimService} để dùng chung ba đường: API duyệt 9a (tự mở transaction), job xử lý hồ sơ
  * nộp qua web (Tuần 10, tự duyệt kênh AUTO, cùng transaction với lưu kết quả thẩm định) và người duyệt (kênh MANUAL,
@@ -116,18 +120,23 @@ public class ClaimDecisionCore {
             return new Refused(ClaimRefusal.CURRENCY_MISMATCH, "Đơn vị tiền khác đơn vị tiền của hợp đồng");
         }
 
+        if (command.invoice() != null) {
+            Optional<Claim> paid = claims.findApprovedByInvoice(command.invoice());
+            if (paid.isPresent()) {
+                return duplicateInvoice(command, paid.get());
+            }
+        }
+
         Optional<ClaimLimit> limit = annualLimit.map(amount -> limits.openIfAbsent(ClaimLimit.open(
                 policy.id(), command.benefit(), coverage.policyYearOf(command.eventDate()), amount)));
         ClaimAdjudication adjudication = ClaimAdjudication.decide(
                 command.aiDecision(), command.proposed(), limit.map(ClaimLimit::remaining));
-        LimitCharge charge = null;
-        if (limit.isPresent()) {
-            ClaimLimit current = limit.get();
-            if (adjudication.approved().isPositive()) {
-                current = limits.update(current.consume(adjudication.approved()));
-            }
-            charge = new LimitCharge(current.period().start(), current.remaining());
-        }
+        Optional<ClaimLimit> charged = adjudication.approved().isPositive()
+                ? limit.map(current -> current.consume(adjudication.approved()))
+                : Optional.empty();
+        LimitCharge charge = charged.or(() -> limit)
+                .map(after -> new LimitCharge(after.period().start(), after.remaining()))
+                .orElse(null);
 
         Claim claim = new Claim(
                 ids.newId(),
@@ -143,16 +152,28 @@ public class ClaimDecisionCore {
                 command.citedClauses(),
                 command.fraudScore(),
                 command.assessmentId(),
+                command.invoice(),
                 command.channel().approvedBy(command.approverSubject()),
                 // TIMESTAMPTZ lưu tới micro giây: cắt trước để lần gửi lại trả đúng giá trị của lần đầu
                 clock.instant().truncatedTo(ChronoUnit.MICROS));
-        claims.insert(claim);
+        if (!claims.insert(claim)) {
+            // Hợp đồng khác vừa commit claim cùng hóa đơn sau lần tra ở trên. READ COMMITTED nên giờ đọc thấy được
+            return duplicateInvoice(command, claims.findApprovedByInvoice(command.invoice()).orElseThrow());
+        }
+        charged.ifPresent(limits::update);
         if (claim.isApproved()) {
             outbox.append(ClaimApproved.of(ids.newId(), claim, policy));
         }
         log.info("Claim {} của hợp đồng {}: {} {} (đề xuất {}, kênh {})", claim.claimId(), policy.id(),
                 claim.status(), claim.approved(), command.proposed(), command.channel());
         return new Decided(claim, false);
+    }
+
+    /** Chỉ nêu mã claim đã dùng hóa đơn, không nêu số hóa đơn hay dấu vân tay. */
+    private static Refused duplicateInvoice(ApproveClaimCommand command, Claim paid) {
+        log.warn("Claim {}: hóa đơn đã được chi ở claim {} (kênh {})", command.claimId(), paid.claimId(),
+                command.channel());
+        return new Refused(ClaimRefusal.DUPLICATE_INVOICE, "Hóa đơn này đã được chi ở claim " + paid.claimId());
     }
 
     /** Quyền theo Fraud Score: từ 60 không ai duyệt (SIU), kênh AUTO chỉ dưới 30. */

@@ -23,6 +23,8 @@ import java.util.UUID;
  * @param proposed số AI đề xuất ({@code approvedAmount} trong báo cáo thẩm định)
  * @param limitCharge {@code null} khi quyền lợi không có hạn mức năm
  * @param assessmentId id báo cáo thẩm định bên AI Service, có thể {@code null}
+ * @param invoice dấu vân tay hóa đơn đã chi (ADR-0017); {@code null} khi hồ sơ không có hóa đơn điện tử (chỉ người duyệt
+ *     duyệt được) và ở claim có từ trước V7, kể cả claim tự duyệt, nên không kiểm theo kênh ở đây
  */
 public record Claim(
         UUID id,
@@ -38,6 +40,7 @@ public record Claim(
         List<String> citedClauses,
         int fraudScore,
         UUID assessmentId,
+        InvoiceFingerprint invoice,
         String approvedBy,
         Instant decidedAt) {
 

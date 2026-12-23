@@ -24,6 +24,8 @@ public interface ClaimAssessmentPort {
      * @param inpatientUsed hạn mức nội trú đã dùng trong năm hợp đồng; {@code null} cho hợp đồng xe
      * @param incident {@code null} nếu người nhập không khai
      * @param behavior {@code null} khi Payment không trả đặc trưng: AI coi là không có tín hiệu
+     * @param duplicateOfClaimId claim đã được chi bằng chính hóa đơn này (ADR-0017); {@code null} nếu chưa có. AI dùng để
+     *     tính tín hiệu {@code DUP_INVOICE} và giải thích cho người duyệt; việc chặn tiền không dựa vào nó
      */
     record AssessRequest(
             String idempotencyKey,
@@ -33,7 +35,8 @@ public interface ClaimAssessmentPort {
             OffsetDateTime effectiveAt,
             Money inpatientUsed,
             IncidentFacts incident,
-            BehaviorFeaturesPort.BehaviorFeatures behavior) {
+            BehaviorFeaturesPort.BehaviorFeatures behavior,
+            String duplicateOfClaimId) {
 
         public AssessRequest {
             Objects.requireNonNull(idempotencyKey, "idempotencyKey");

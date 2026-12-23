@@ -18,8 +18,11 @@ import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.kafka.config.ContainerCustomizer;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
@@ -50,6 +53,20 @@ public class KafkaConsumerConfig {
     public static final String DLT_SUFFIX = ".DLT";
 
     private static final Logger log = LoggerFactory.getLogger(KafkaConsumerConfig.class);
+
+    /**
+     * Consumer chạy trên luồng thường, dù HTTP và job chạy luồng ảo ({@code spring.threads.virtual.enabled}).
+     *
+     * <p>Kafka client ghi log bên trong phương thức {@code synchronized} khi rebalance. Trên Java 21, luồng ảo chờ khóa
+     * log ở đó giữ luôn luồng mang (carrier); luồng ảo kế tiếp được cấp khóa thì không còn luồng mang để chạy. Số luồng
+     * mang bằng số CPU nên chỉ vài consumer là cả pod đứng, kể cả HTTP. Consumer ít và sống suốt đời pod nên luồng ảo
+     * cũng không có lợi gì. Java 24 trở lên (JEP 491) hết lỗi này.
+     */
+    @Bean
+    ContainerCustomizer<Object, Object, ConcurrentMessageListenerContainer<Object, Object>> listenersOnPlatformThreads() {
+        SimpleAsyncTaskExecutor platformThreads = new SimpleAsyncTaskExecutor("kafka-");
+        return container -> container.getContainerProperties().setListenerTaskExecutor(platformThreads);
+    }
 
     @Bean
     DefaultErrorHandler kafkaErrorHandler(

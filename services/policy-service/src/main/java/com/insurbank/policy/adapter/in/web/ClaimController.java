@@ -6,6 +6,7 @@ import com.insurbank.policy.application.port.in.ApproveClaimUseCase;
 import com.insurbank.policy.domain.model.ApprovalChannel;
 import com.insurbank.policy.domain.model.Benefit;
 import com.insurbank.policy.domain.model.ClaimDecision;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.RequestKey;
 import com.insurbank.policy.infrastructure.error.InvalidRequestException;
@@ -88,6 +89,10 @@ class ClaimController {
             throw new InvalidRequestException("INVALID_AMOUNT",
                     "Số đề xuất phải dương, cùng đơn vị tiền và không vượt số yêu cầu");
         }
+        InvoiceFingerprint invoice = InvoiceFingerprint.of(
+                        body.invoice().sellerTaxCode(), body.invoice().symbol(), body.invoice().number())
+                .orElseThrow(() -> new InvalidRequestException("INVALID_INVOICE",
+                        "Mã số thuế, ký hiệu và số hóa đơn phải có ít nhất một chữ hoặc số"));
         Jwt jwt = authentication.getToken();
         ApproveClaimCommand command = new ApproveClaimCommand(
                 claimId,
@@ -100,9 +105,10 @@ class ClaimController {
                 body.citedClauses(),
                 body.fraudScore(),
                 body.assessmentId(),
+                invoice,
                 channel(authentication),
                 subject(jwt),
-                new RequestKey(clientId(jwt), idempotencyKey, requestHash(claimId, body, claimed, proposed)));
+                new RequestKey(clientId(jwt), idempotencyKey, requestHash(claimId, body, claimed, proposed, invoice)));
 
         return switch (approveClaim.approve(command)) {
             case ApproveClaimResult.Decided d -> ResponseEntity.status(HttpStatus.CREATED)
@@ -155,7 +161,8 @@ class ClaimController {
         return id;
     }
 
-    static String requestHash(String claimId, ApproveClaimRequest body, Money claimed, Money proposed) {
+    static String requestHash(
+            String claimId, ApproveClaimRequest body, Money claimed, Money proposed, InvoiceFingerprint invoice) {
         String canonical = String.join("\n",
                 "POST",
                 "/v1/claims/" + claimId + "/approval",
@@ -168,7 +175,8 @@ class ClaimController {
                 body.aiDecision(),
                 String.join(",", body.citedClauses()),
                 body.fraudScore().toString(),
-                String.valueOf(body.assessmentId()));
+                String.valueOf(body.assessmentId()),
+                invoice.value());
         try {
             return HexFormat.of()
                     .formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));

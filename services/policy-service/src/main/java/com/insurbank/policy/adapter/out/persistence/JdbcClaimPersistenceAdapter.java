@@ -10,6 +10,7 @@ import com.insurbank.policy.domain.model.ClaimDecision;
 import com.insurbank.policy.domain.model.ClaimLimit;
 import com.insurbank.policy.domain.model.ClaimRejectionReason;
 import com.insurbank.policy.domain.model.ClaimStatus;
+import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.LimitBasis;
 import com.insurbank.policy.domain.model.LimitCharge;
 import com.insurbank.policy.domain.model.Money;
@@ -43,11 +44,18 @@ class JdbcClaimPersistenceAdapter implements ClaimPersistencePort, ClaimLimitPer
     private static final String CLAIM_COLUMNS = """
             id, claim_id, policy_id, benefit, event_date, client_id, idempotency_key, request_hash, status, decision,
             rejection_reason, claimed_amount, proposed_amount, approved_amount, currency, limit_period_start,
-            remaining_limit_after, cited_clauses, fraud_score, assessment_id, approved_by, decided_at
+            remaining_limit_after, cited_clauses, fraud_score, assessment_id, invoice_fingerprint,
+            approved_by, decided_at
             """;
 
+    /**
+     * {@code ON CONFLICT} chỉ rõ index một-hóa-đơn-một-claim (V7) nên trùng mã claim hay khóa idempotency vẫn ném lỗi.
+     * {@code DO NOTHING} thay vì để lỗi trùng khóa: lỗi SQL làm hỏng cả transaction PostgreSQL, mà bên thua còn phải lưu
+     * hồ sơ trong chính transaction đó.
+     */
     private static final String INSERT_CLAIM = "INSERT INTO policy.claim (" + CLAIM_COLUMNS
-            + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            + " ON CONFLICT (invoice_fingerprint) WHERE status = 'APPROVED' DO NOTHING";
 
     private static final String SELECT_CLAIM = "SELECT " + CLAIM_COLUMNS + " FROM policy.claim ";
 
@@ -98,8 +106,16 @@ class JdbcClaimPersistenceAdapter implements ClaimPersistencePort, ClaimLimitPer
     }
 
     @Override
-    public void insert(Claim c) {
-        jdbc.update(con -> {
+    public Optional<Claim> findApprovedByInvoice(InvoiceFingerprint invoice) {
+        return jdbc.query(SELECT_CLAIM + "WHERE invoice_fingerprint = ? AND status = 'APPROVED'",
+                        JdbcClaimPersistenceAdapter::toClaim, invoice.value())
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public boolean insert(Claim c) {
+        int inserted = jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(INSERT_CLAIM);
             int i = 0;
             ps.setObject(++i, c.id());
@@ -124,10 +140,12 @@ class JdbcClaimPersistenceAdapter implements ClaimPersistencePort, ClaimLimitPer
             ps.setArray(++i, con.createArrayOf("text", c.citedClauses().toArray()));
             ps.setInt(++i, c.fraudScore());
             ps.setObject(++i, c.assessmentId());
+            ps.setString(++i, c.invoice() == null ? null : c.invoice().value());
             ps.setString(++i, c.approvedBy());
             ps.setTimestamp(++i, Timestamp.from(c.decidedAt()));
             return ps;
         });
+        return inserted == 1;
     }
 
     private static Claim toClaim(ResultSet rs, int row) throws SQLException {
@@ -135,6 +153,7 @@ class JdbcClaimPersistenceAdapter implements ClaimPersistencePort, ClaimLimitPer
         String reason = rs.getString("rejection_reason");
         LocalDate periodStart = rs.getObject("limit_period_start", LocalDate.class);
         BigDecimal remaining = rs.getBigDecimal("remaining_limit_after");
+        String fingerprint = rs.getString("invoice_fingerprint");
         String[] clauses = (String[]) rs.getArray("cited_clauses").getArray();
         return new Claim(
                 rs.getObject("id", UUID.class),
@@ -155,6 +174,7 @@ class JdbcClaimPersistenceAdapter implements ClaimPersistencePort, ClaimLimitPer
                 List.copyOf(Arrays.asList(clauses)),
                 rs.getInt("fraud_score"),
                 rs.getObject("assessment_id", UUID.class),
+                fingerprint == null ? null : new InvoiceFingerprint(fingerprint),
                 rs.getString("approved_by"),
                 rs.getObject("decided_at", OffsetDateTime.class).toInstant());
     }

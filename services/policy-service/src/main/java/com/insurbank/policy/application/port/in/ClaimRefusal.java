@@ -10,6 +10,8 @@ public enum ClaimRefusal {
     EVENT_OUTSIDE_COVERAGE(422),
     BENEFIT_NOT_COVERED(422),
     CURRENCY_MISMATCH(422),
+    /** Hóa đơn đã được chi cho claim khác, có thể ở hợp đồng khác (ADR-0017). */
+    DUPLICATE_INVOICE(422),
     /** Kênh tự động gặp hồ sơ Fraud Score 30-59: cần người duyệt. */
     MANUAL_APPROVAL_REQUIRED(403),
     /** Fraud Score từ 60: chuyển SIU, không ai được duyệt chi. */

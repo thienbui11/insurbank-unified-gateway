@@ -103,6 +103,7 @@ class ClaimSubmissionConfig {
             ClaimSubmissionPersistencePort submissions,
             PolicyPersistencePort policies,
             ClaimLimitPersistencePort limits,
+            ClaimPersistencePort claims,
             AiServiceClient ai,
             BehaviorFeaturesPort behavior,
             ClaimDecisionCore core,
@@ -110,8 +111,8 @@ class ClaimSubmissionConfig {
             Clock clock,
             ClaimSubmissionSettings settings,
             PlatformTransactionManager txManager) {
-        return new ProcessClaimSubmissionsService(submissions, policies, limits, ai, ai, behavior, core, ids, clock,
-                writeTx(txManager), settings, duration -> Thread.sleep(duration));
+        return new ProcessClaimSubmissionsService(submissions, policies, limits, claims, ai, ai, behavior, core, ids,
+                clock, writeTx(txManager), settings, duration -> Thread.sleep(duration));
     }
 
     @Bean

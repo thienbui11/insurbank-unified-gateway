@@ -126,7 +126,7 @@ class ClaimSubmissionTest {
         ClaimSubmission s = submitted();
         assertThatThrownBy(() -> new ClaimSubmission(s.id(), s.claimId(), s.policyId(), s.benefit(), s.eventDate(),
                         s.invoiceType(), null, KEY, "officer", ClaimSubmissionStatus.AWAITING_REVIEW, s.ocrJobId(), null,
-                        null, null, null, 0, null, null, null, null, 0L, NOW, NOW))
+                        null, null, null, null, 0, null, null, null, null, 0L, NOW, NOW))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

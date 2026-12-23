@@ -8,6 +8,7 @@ import com.insurbank.policy.application.port.out.BehaviorFeaturesPort.BehaviorFe
 import com.insurbank.policy.application.port.out.ClaimAssessmentPort;
 import com.insurbank.policy.application.port.out.ExternalServiceUnavailableException;
 import com.insurbank.policy.application.port.out.InvoiceOcrPort;
+import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.Money;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
@@ -120,11 +121,25 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
                     JsonNode job = tree(text);
                     return switch (job.path("status").asText()) {
                         case "PENDING", "PROCESSING" -> new OcrJobState.Pending(retryAfter(response));
-                        case "SUCCEEDED" -> new OcrJobState.Succeeded();
+                        case "SUCCEEDED" -> new OcrJobState.Succeeded(invoice(job.path("result")));
                         case "FAILED" -> new OcrJobState.Failed(code(job.path("failureReason").asText(null)));
                         default -> throw new IllegalStateException("Trạng thái job OCR lạ: " + job.path("status"));
                     };
                 }));
+    }
+
+    /**
+     * Chỉ lấy bộ ba định danh và kết quả tra cứu; phần còn lại của JSON OCR không vào Policy. {@code asText(null)} trả
+     * {@code null} cho cả trường thiếu lẫn JSON {@code null}: AI đã dọn kết quả hay không đọc được số đều ra
+     * {@code MISSING}, không thành chuỗi "null" giống nhau giữa các hóa đơn.
+     */
+    private static InvoiceIdentity invoice(JsonNode result) {
+        JsonNode extraction = result.path("extraction");
+        return InvoiceIdentity.from(
+                extraction.path("seller_tax_code").asText(null),
+                extraction.path("invoice_symbol").asText(null),
+                extraction.path("invoice_no").asText(null),
+                result.path("verification").path("status").asText(null));
     }
 
     @Override
@@ -200,6 +215,9 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
             behavior.put("accountAgeDays", b.accountAgeDays());
             behavior.put("salaryCredits3m", b.salaryCredits3m());
             behavior.put("thirdPartyCreditBeforePremium", b.thirdPartyCreditBeforePremium());
+        }
+        if (r.duplicateOfClaimId() != null) {
+            history.put("duplicateOfClaimId", r.duplicateOfClaimId());
         }
         return root.toString();
     }

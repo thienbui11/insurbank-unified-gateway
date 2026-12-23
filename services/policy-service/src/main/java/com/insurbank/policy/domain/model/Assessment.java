@@ -38,16 +38,22 @@ public record Assessment(
 
     /**
      * Tự duyệt khi và chỉ khi đồng thời: AI đề xuất chi ({@code APPROVE}/{@code PARTIAL}), Fraud Score dưới 30 (kênh
-     * AUTO), có số đề xuất dương không vượt số yêu cầu, có điều khoản trích dẫn, và Payment đã trả đặc trưng hành vi.
-     * Thiếu bất kỳ điều gì thì người duyệt quyết định: thiếu dữ liệu không bao giờ được hiểu là "sạch".
+     * AUTO), có số đề xuất dương không vượt số yêu cầu, có điều khoản trích dẫn, Payment đã trả đặc trưng hành vi, và
+     * cổng hóa đơn điện tử xác nhận hóa đơn. Thiếu bất kỳ điều gì thì người duyệt quyết định: thiếu dữ liệu không bao
+     * giờ được hiểu là "sạch".
+     *
+     * <p>Vì sao đòi hóa đơn {@code VERIFIED}: OCR đọc sai một chữ số là ra một hóa đơn khác và lọt qua kiểm trùng
+     * (ADR-0017). AI chỉ cho 0 đến 25 điểm khi tra cứu không khớp, dưới ngưỡng 30 nên một mình điểm số không chặn được.
      */
-    public AssessmentRoute route(BehaviorStatus behavior) {
+    public AssessmentRoute route(BehaviorStatus behavior, InvoiceCheck invoice) {
         Objects.requireNonNull(behavior, "behavior");
+        Objects.requireNonNull(invoice, "invoice");
         if (decision == AssessmentDecision.REJECT) {
             return AssessmentRoute.REJECT;
         }
         boolean autoApprovable = decision.proposesPayout()
                 && behavior == BehaviorStatus.PROVIDED
+                && invoice == InvoiceCheck.VERIFIED
                 && fraudScore != null
                 && ApprovalChannel.AUTO.permits(fraudScore)
                 && hasPayableAmount(approved)
