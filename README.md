@@ -195,7 +195,7 @@ In the interview, open the claims prepared in step 2 one by one and walk through
 
 Every case in the table has an active account with three months of history in the seeded mock bank, so every claim is assessed with bank data and every approved claim is paid. Only H5's history is suspicious; the others are salary accounts opened years ago, so the AI adds no `BEHAVIOR_ANOMALY` points, as in the golden cases. `DemoSeedIT` (Payment) loads the seed file and checks these features on each case's incident date. A database seeded before 21 December 2026 lacks the H4, M4 and E3 accounts and has the E2 account blocked: run `make seed-local` again, which is safe to repeat.
 
-Measured timings of a full run on a CPU-only laptop are in [docs/evals/2026-12-claim-demo-week10.md](docs/evals/2026-12-claim-demo-week10.md). That run predates the accounts above, the duplicate check and the second E2 invoice: both E2 claims used one image, the payouts of E3 and E2 failed, and E2 scored 5 because its account had no salary credits.
+Measured timings of a full run on a CPU-only laptop are in [docs/evals/2026-12-claim-demo-week10.md](docs/evals/2026-12-claim-demo-week10.md). That run predates the accounts above, the duplicate check and the second E2 invoice: both E2 claims used one image, the payouts of E3 and E2 failed, and E2 scored 5 because its account had no salary credits. The last section of the report covers a rerun on 23 December 2026 with all of these in place, for H1, H1 submitted again and E2 with both images.
 
 ## Key decisions
 
