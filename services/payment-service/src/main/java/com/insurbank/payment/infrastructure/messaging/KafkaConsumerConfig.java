@@ -23,6 +23,7 @@ import org.springframework.kafka.config.ContainerCustomizer;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
+import org.springframework.kafka.listener.ContainerProperties.AssignmentCommitOption;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
@@ -55,17 +56,29 @@ public class KafkaConsumerConfig {
     private static final Logger log = LoggerFactory.getLogger(KafkaConsumerConfig.class);
 
     /**
-     * Consumer chạy trên luồng thường, dù HTTP chạy luồng ảo ({@code spring.threads.virtual.enabled}).
+     * Hai tùy chỉnh cho mọi listener container.
      *
-     * <p>Kafka client ghi log bên trong phương thức {@code synchronized} khi rebalance. Trên Java 21, luồng ảo chờ khóa
+     * <p><b>Chỉ được có một bean {@link ContainerCustomizer}.</b> Spring Boot lấy bean này bằng {@code getIfUnique()}:
+     * có hai bean thì nó bỏ qua cả hai, không báo lỗi.
+     *
+     * <p><b>1. Consumer chạy trên luồng thường</b>, dù HTTP chạy luồng ảo ({@code spring.threads.virtual.enabled}).
+     * Kafka client ghi log bên trong phương thức {@code synchronized} khi rebalance. Trên Java 21, luồng ảo chờ khóa
      * log ở đó giữ luôn luồng mang (carrier); luồng ảo kế tiếp được cấp khóa thì không còn luồng mang để chạy. Số luồng
      * mang bằng số CPU nên chỉ vài consumer là cả pod đứng, kể cả HTTP. Consumer ít và sống suốt đời pod nên luồng ảo
      * cũng không có lợi gì. Java 24 trở lên (JEP 491) hết lỗi này.
+     *
+     * <p><b>2. Commit offset đầu tiên ngay khi được giao partition</b> (ADR-0018). kafka-exporter bỏ qua topic mà group
+     * chưa commit lần nào, nên message đầu tiên bị thử lại mãi sẽ không làm cảnh báo nào bật. Spring Kafka chỉ commit cho
+     * partition chưa có offset, tại vị trí hiện tại; {@code auto-offset-reset: earliest} nên đó là đầu partition, không bỏ
+     * sót message nào.
      */
     @Bean
-    ContainerCustomizer<Object, Object, ConcurrentMessageListenerContainer<Object, Object>> listenersOnPlatformThreads() {
+    ContainerCustomizer<Object, Object, ConcurrentMessageListenerContainer<Object, Object>> listenerContainerCustomizer() {
         SimpleAsyncTaskExecutor platformThreads = new SimpleAsyncTaskExecutor("kafka-");
-        return container -> container.getContainerProperties().setListenerTaskExecutor(platformThreads);
+        return container -> {
+            container.getContainerProperties().setListenerTaskExecutor(platformThreads);
+            container.getContainerProperties().setAssignmentCommitOption(AssignmentCommitOption.ALWAYS);
+        };
     }
 
     @Bean

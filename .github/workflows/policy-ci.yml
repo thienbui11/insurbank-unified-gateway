@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "services/policy-service/**"
+      - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
       - "contracts/events/**"
       - ".github/workflows/policy-ci.yml"
   pull_request:
     paths:
       - "services/policy-service/**"
+      - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
       - "contracts/events/**"
       - ".github/workflows/policy-ci.yml"
 

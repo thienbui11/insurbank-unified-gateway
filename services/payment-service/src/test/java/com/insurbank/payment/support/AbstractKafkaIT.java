@@ -180,6 +180,40 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
         }
     }
 
+    /** Offset đã commit của consumer group. Partition chưa commit lần nào thì không có mặt. */
+    protected static Map<TopicPartition, Long> committedOffsets() {
+        try (Admin admin = admin()) {
+            Map<TopicPartition, Long> offsets = new HashMap<>();
+            admin.listConsumerGroupOffsets(CONSUMER_GROUP).partitionsToOffsetAndMetadata().get().forEach((tp, committed) -> {
+                if (committed != null) {
+                    offsets.put(tp, committed.offset());
+                }
+            });
+            return offsets;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Số message chưa commit của từng partition, bỏ partition đã xong: đúng cách kafka-exporter tính lag. */
+    protected static Map<TopicPartition, Long> committedLag(String topic) {
+        Map<TopicPartition, Long> committed = committedOffsets();
+        Map<TopicPartition, OffsetSpec> latest = new HashMap<>();
+        partitions(topic).forEach(tp -> latest.put(tp, OffsetSpec.latest()));
+        try (Admin admin = admin()) {
+            Map<TopicPartition, Long> lag = new HashMap<>();
+            admin.listOffsets(latest).all().get().forEach((tp, end) -> {
+                long behind = end.offset() - committed.getOrDefault(tp, 0L);
+                if (behind > 0) {
+                    lag.put(tp, behind);
+                }
+            });
+            return lag;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     protected static String header(ConsumerRecord<?, ?> record, String name) {
         Header h = record.headers().lastHeader(name);
         return h == null ? null : new String(h.value(), StandardCharsets.UTF_8);
@@ -205,7 +239,7 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
         return Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers()));
     }
 
-    private static List<TopicPartition> partitions(String topic) {
+    protected static List<TopicPartition> partitions(String topic) {
         return IntStream.range(0, PARTITIONS).mapToObj(p -> new TopicPartition(topic, p)).toList();
     }
 

@@ -1,0 +1,13 @@
+# Dashboard trong repo là bản duy nhất: không lưu được từ giao diện. Muốn sửa thì sửa file JSON.
+apiVersion: 1
+providers:
+  - name: insurbank
+    folder: InsurBank
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    # Trên 10 giây thì Grafana quét định kỳ thay vì chờ sự kiện file. Bind mount của Docker Desktop trên Windows không
+    # phát sự kiện, nên để mặc định thì sửa JSON xong vẫn thấy bản cũ.
+    updateIntervalSeconds: 15
+    options:
+      path: /var/lib/grafana/dashboards

@@ -21,3 +21,4 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0015](0015-synthetic-ocr-evaluation.md) | Evaluate invoice OCR on a synthetic dataset whose ground truth is known by construction | Accepted | 2026-12-06 |
 | [0016](0016-vision-ocr-fallback-and-async.md) | Vision OCR: Gemini primary, Qwen3-VL fallback on availability only, asynchronous jobs | Supersedes ADR-0009 | 2026-12-10 |
 | [0017](0017-one-payout-per-invoice.md) | One payout per invoice, enforced by a unique index in Policy | Accepted | 2026-12-22 |
+| [0018](0018-tested-alert-rules-and-committed-lag.md) | Alert rules are tested files in the repo; consumer lag comes from committed offsets | Accepted | 2026-12-24 |

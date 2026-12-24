@@ -1,7 +1,11 @@
 # Lệnh tắt cho phát triển local. Chạy `make help` để xem danh sách.
-COMPOSE = docker compose -f infra/docker/docker-compose.yml --env-file .env
+ENV_FILE ?= .env
+COMPOSE = docker compose -f infra/docker/docker-compose.yml --env-file $(ENV_FILE)
+# promtool trong đúng image Prometheus mà Compose chạy, để số bản chỉ nằm ở một chỗ
+PROMTOOL = $(COMPOSE) run --rm --no-deps -T --entrypoint promtool prometheus
+PYTHON ?= python
 
-.PHONY: help infra-up infra-up-llm infra-down infra-reset infra-ps infra-logs \
+.PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
         build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
 
 help: ## Liệt kê các lệnh
@@ -13,17 +17,26 @@ infra-up: ## Khởi động Postgres x3, Redis, Kafka, Schema Registry, Kafka UI
 infra-up-llm: ## Khởi động thêm Ollama (Vision LLM dự phòng)
 	$(COMPOSE) --profile llm up -d
 
+infra-up-obs: ## Khởi động thêm giám sát: Prometheus (9090), Grafana (3000), kafka-exporter
+	$(COMPOSE) --profile observability up -d
+
 infra-down: ## Dừng hạ tầng, giữ volume
-	$(COMPOSE) --profile llm down
+	$(COMPOSE) --profile llm --profile observability down
 
 infra-reset: ## Dừng và xóa toàn bộ volume dữ liệu local
-	$(COMPOSE) --profile llm down -v
+	$(COMPOSE) --profile llm --profile observability down -v
 
 infra-ps: ## Trạng thái container
 	$(COMPOSE) ps
 
 infra-logs: ## Theo dõi log
 	$(COMPOSE) logs -f --tail=100
+
+observability-test: ## Test rule cảnh báo, kiểm dashboard và runbook (cần Docker, không cần make infra-up)
+	$(PYTHON) infra/observability/check.py
+	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
+	$(PROMTOOL) check rules /etc/prometheus/rules/insurbank.yml
+	$(PROMTOOL) test rules /etc/prometheus/tests/insurbank_test.yml
 
 build-payment: ## Build + test Payment Service
 	mvn -B -f services/payment-service/pom.xml verify

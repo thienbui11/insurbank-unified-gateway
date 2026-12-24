@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,6 +41,20 @@ public abstract class AbstractPolicyIT {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    /**
+     * Chạy {@code action} trong lúc PostgreSQL đứng hình: kết nối còn mở nhưng không trả lời. Khác với DB đã tắt, khi đó
+     * kết nối bị từ chối ngay.
+     */
+    protected static <T> T whileDatabaseHangs(Callable<T> action) throws Exception {
+        String container = POSTGRES.getContainerId();
+        POSTGRES.getDockerClient().pauseContainerCmd(container).exec();
+        try {
+            return action.call();
+        } finally {
+            POSTGRES.getDockerClient().unpauseContainerCmd(container).exec();
+        }
     }
 
     @Autowired

@@ -14,6 +14,7 @@ import io.confluent.kafka.serializers.KafkaAvroSerializer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -53,6 +54,7 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
     protected static final String PAYMENT_SUCCEEDED = "insurbank.payment.succeeded.v1";
     protected static final String PAYMENT_FAILED = "insurbank.payment.failed.v1";
     protected static final String DLT = ".DLT";
+    protected static final String CONSUMER_GROUP = "policy-service";
 
     private static final int PARTITIONS = 3;
     private static final String REGISTRY_SCOPE = "policy-it";
@@ -115,9 +117,7 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
         List<ConsumerRecord<String, V>> records = new ArrayList<>();
         try (KafkaConsumer<String, V> consumer =
                 new KafkaConsumer<>(config, new StringDeserializer(), valueDeserializer)) {
-            List<TopicPartition> partitions = IntStream.range(0, PARTITIONS)
-                    .mapToObj(p -> new TopicPartition(topic, p))
-                    .toList();
+            List<TopicPartition> partitions = partitions(topic);
             consumer.assign(partitions);
             consumer.seekToBeginning(partitions);
             Map<TopicPartition, Long> end = consumer.endOffsets(partitions);
@@ -142,6 +142,25 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
             return !found.isEmpty();
         });
         return found.getFirst();
+    }
+
+    /** Offset đã commit của consumer group. Partition chưa commit lần nào thì không có mặt. */
+    protected static Map<TopicPartition, Long> committedOffsets() {
+        try (Admin admin = admin()) {
+            Map<TopicPartition, Long> offsets = new HashMap<>();
+            admin.listConsumerGroupOffsets(CONSUMER_GROUP).partitionsToOffsetAndMetadata().get().forEach((tp, committed) -> {
+                if (committed != null) {
+                    offsets.put(tp, committed.offset());
+                }
+            });
+            return offsets;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    protected static List<TopicPartition> partitions(String topic) {
+        return IntStream.range(0, PARTITIONS).mapToObj(p -> new TopicPartition(topic, p)).toList();
     }
 
     protected static String header(ConsumerRecord<?, ?> record, String name) {

@@ -1,6 +1,6 @@
 # Hạ tầng local cho InsurBank. Chạy từ gốc repo:
 #   docker compose -f infra/docker/docker-compose.yml --env-file .env up -d
-#   (hoặc `make infra-up`; thêm Ollama: `make infra-up-llm`)
+#   (hoặc `make infra-up`; thêm Ollama: `make infra-up-llm`; thêm giám sát: `make infra-up-obs`)
 # Các service ứng dụng chạy từ IDE / mvn spring-boot:run với profile `local`.
 name: insurbank
 
@@ -101,8 +101,12 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
-        for t in insurbank.policy.premium-due.v1 insurbank.policy.premium-due.v1.DLT insurbank.payment.succeeded.v1 insurbank.payment.succeeded.v1.DLT insurbank.payment.failed.v1 insurbank.payment.failed.v1.DLT insurbank.claim.approved.v1; do
-          kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions 3 --replication-factor 1
+        # Kafka tắt tự tạo topic, và message hỏng không có topic .DLT để tới thì bị thử lại mãi, đứng cả partition
+        # (ADR-0011). Vì vậy vòng lặp tạo .DLT cho mọi topic thay vì liệt kê từng cái.
+        for t in insurbank.policy.premium-due.v1 insurbank.payment.succeeded.v1 insurbank.payment.failed.v1 insurbank.claim.approved.v1; do
+          for topic in "$$t" "$$t.DLT"; do
+            kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+          done
         done
     restart: "no"
 
@@ -169,6 +173,54 @@ services:
     volumes: [ollama-models:/root/.ollama]
     # Sau khi chạy: docker compose exec ollama ollama pull qwen3-vl:8b-instruct
 
+  # ---------- Giám sát (ADR-0018). Bật bằng --profile observability ----------
+  # Chỉ mở ở 127.0.0.1: số liệu và rule không cần token nhưng cũng không phải để máy khác trong mạng đọc.
+  prometheus:
+    image: prom/prometheus:v3.13.7        # nhánh LTS
+    profiles: ["observability"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+    ports: ["127.0.0.1:9090:9090"]
+    # Service chạy trên máy host. Docker Desktop tự có tên này, Linux thì không.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ../observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    mem_limit: 256m
+
+  # Lag tính từ offset đã commit ở broker: thấy được message bị thử lại mãi, điều mà records-lag của Kafka client
+  # không cho thấy (ADR-0018). Không mở cổng ra host, chỉ Prometheus đọc.
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.12.0
+    profiles: ["observability"]
+    # Schema Registry dùng group protocol riêng mà exporter không giải mã được: báo lỗi ở mỗi lần đo.
+    command: ["--kafka.server=kafka:29092", "--group.exclude=^schema-registry$$"]
+    depends_on:
+      kafka: { condition: service_healthy }
+    restart: on-failure
+    mem_limit: 64m
+
+  # Không có volume: nguồn dữ liệu và dashboard nạp từ repo mỗi lần tạo container.
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: ["observability"]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Đặt GRAFANA_ADMIN_PASSWORD trong .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      # Mặc định Grafana tải bản mới nhất của hơn 20 plugin mỗi lần tạo container: bản chạy không lặp lại được, tốn thêm
+      # bộ nhớ. Nguồn dữ liệu Prometheus đã nằm sẵn trong image.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    mem_limit: 512m
+
 volumes:
   policy-db-data:
   payment-db-data:
@@ -176,3 +228,4 @@ volumes:
   redis-data:
   kafka-data:
   ollama-models:
+  prometheus-data:

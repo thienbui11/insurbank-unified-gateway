@@ -1,0 +1,34 @@
+name: Observability CI
+
+on:
+  pull_request:
+    paths:
+      - "infra/observability/**"
+      - "infra/docker/**"
+      - "docs/runbook-alerts.md"
+      - "Makefile"
+      - ".env.example"
+      - ".github/workflows/observability-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/observability/**"
+      - "infra/docker/**"
+      - "docs/runbook-alerts.md"
+      - "Makefile"
+      - ".env.example"
+      - ".github/workflows/observability-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose, every profile
+        run: docker compose -f infra/docker/docker-compose.yml --env-file .env.example --profile llm --profile observability config -q
+      - name: Test alert rules, check dashboards and runbook
+        run: make observability-test ENV_FILE=.env.example PYTHON=python3
