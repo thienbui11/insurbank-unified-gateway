@@ -178,6 +178,9 @@ class ClaimSubmissionController {
             case GetClaimOcrQuery.Result.ClaimNotFound n -> notFound();
             case GetClaimOcrQuery.Result.Purged p -> problem(HttpStatus.GONE, "OCR_RESULT_PURGED",
                     "Kết quả OCR đã bị dọn", "AI Service đã xóa kết quả OCR theo thời hạn lưu; báo cáo thẩm định vẫn còn");
+            case GetClaimOcrQuery.Result.Missing m -> problem(HttpStatus.GONE, "OCR_RESULT_NOT_FOUND",
+                    "Không tìm thấy kết quả OCR",
+                    "AI Service không có job OCR này cho tài khoản dịch vụ hiện tại của Policy; báo cáo thẩm định vẫn còn");
             case GetClaimOcrQuery.Result.Unavailable u -> unavailable(u.retryAfter());
         };
     }

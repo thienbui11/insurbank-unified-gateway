@@ -39,7 +39,7 @@ Claim submission (week 10, [design](../../docs/plans/2026-12-21-claim-submission
 - Saving the AI report and approving the payout happen in the **same transaction**, so a crash can never leave a submission "assessed but never decided". The assessment call is idempotent on AI's side (key derived from the inputs), so a retry gets the stored report back instead of a second LLM run.
 - Auto-approval requires all of: AI proposes APPROVE/PARTIAL, fraud score < 30, a positive proposed amount with cited clauses, bank behaviour features actually returned by Payment, and an invoice that AI found in the e-invoice registry (`VERIFIED`). Missing bank data or an unverified invoice never counts as "clean": the claim waits for a reviewer.
 - Policy calls AI and Payment with its own OAuth2 client-credentials token (cached), with per-endpoint timeouts and a Resilience4j circuit breaker. Transient failures back off 10 s → 30 s → 2 min → 10 min and stop after 8 attempts (`FAILED`, `AI_UNAVAILABLE`).
-- Policy stores neither the image nor the OCR JSON (it contains the buyer's name and address); the web page reads OCR through the proxy endpoint, which answers `410` once AI has purged it.
+- Policy stores neither the image nor the OCR JSON (it contains the buyer's name and address); the web page reads OCR through the proxy endpoint, which answers `410` with `OCR_RESULT_PURGED` once AI has purged it, or `OCR_RESULT_NOT_FOUND` when AI does not know the job.
 
 Not yet implemented: policy issuance, schedule generation, and the policy query endpoints in `contracts/openapi/policy.yaml` (including `remaining-limit`). The payout itself is done by Payment Service from `ClaimApproved`.
 

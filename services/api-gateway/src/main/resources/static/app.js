@@ -339,7 +339,10 @@ async function loadOcr(claimId) {
   const response = await api('/api/policy/v1/claims/' + encodeURIComponent(claimId) + '/ocr');
   if (claimId !== state.claimId) return;
   if (response.status === 410) {
-    emptyText(container, 'Kết quả OCR đã được dọn theo hạn lưu (Policy không giữ ảnh và JSON OCR).');
+    const gone = await response.json().catch(() => ({}));
+    emptyText(container, gone.code === 'OCR_RESULT_NOT_FOUND'
+      ? 'AI Service không tìm thấy kết quả OCR của hồ sơ này. Báo cáo thẩm định vẫn còn.'
+      : 'Kết quả OCR đã được dọn theo hạn lưu (Policy không giữ ảnh và JSON OCR).');
     return;
   }
   if (!response.ok) {

@@ -177,7 +177,11 @@ paths:
           description: CLAIM_NOT_FOUND
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '410':
-          description: OCR_RESULT_PURGED (AI Service đã dọn theo OCR_RESULT_RETENTION_DAYS; báo cáo thẩm định vẫn còn)
+          description: |
+            Không còn xem được kết quả OCR; báo cáo thẩm định vẫn còn.
+            - `OCR_RESULT_PURGED`: AI Service đã dọn theo OCR_RESULT_RETENTION_DAYS.
+            - `OCR_RESULT_NOT_FOUND`: AI Service trả 404, job không thuộc tài khoản dịch vụ hiện tại của Policy hoặc
+              không có trong DB của AI.
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '503':
           description: AI_UNAVAILABLE

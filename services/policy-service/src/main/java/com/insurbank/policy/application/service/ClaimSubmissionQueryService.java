@@ -57,7 +57,7 @@ public class ClaimSubmissionQueryService implements GetClaimSubmissionQuery, Get
         try {
             return ocr.document(submission.get().ocrJobId())
                     .<Result>map(doc -> doc.purged() ? new Result.Purged() : new Result.Found(doc.json()))
-                    .orElseGet(Result.Purged::new);
+                    .orElseGet(Result.Missing::new);
         } catch (ExternalServiceUnavailableException e) {
             return new Result.Unavailable(e.retryAfter() != null ? e.retryAfter() : DEFAULT_RETRY_AFTER);
         }

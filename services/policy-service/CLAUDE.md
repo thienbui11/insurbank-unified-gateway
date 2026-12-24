@@ -62,7 +62,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 - Người duyệt (`ReviewClaimService`): khóa `claim_submission` FOR UPDATE rồi mới gọi lõi; số tiền chỉ hạ, trần `coveredAmount`; SIU (≥ 60) không duyệt được; `AWAITING_REVIEW` mới duyệt được (409 nếu khác).
 - Lỗi tạm thời (mạng, 5xx, 429, token, mạch mở) → `ExternalServiceUnavailableException` → backoff 10 s, 30 s, 2 phút, 10 phút; quá 8 lần `FAILED` (`AI_UNAVAILABLE`). AI 409 (OCR chưa xong) hẹn lại không tính lần; AI 400/422 → `FAILED` với mã của AI.
 - Client HTTP (`adapter.out.ai.AiServiceClient`, `adapter.out.payment.PaymentBehaviorClient`, nối ở `ClaimSubmissionConfig`): token client-credentials của chính Policy (registration `policy-service`, principal cố định, cache), `BufferingClientHttpRequestFactory` vì AI đòi `Content-Length` cho multipart, timeout riêng (OCR 10 s, assess 120 s, Payment 5 s), circuit breaker Resilience4j. Không dùng `MultipartBodyBuilder` (cần Reactive Streams).
-- Policy không lưu ảnh và JSON OCR; `GET /v1/claims/{id}/ocr` đọc thẳng từ AI (410 `OCR_RESULT_PURGED`). `assessment` (JSONB) là nguyên văn báo cáo AI để kiểm toán.
+- Policy không lưu ảnh và JSON OCR; `GET /v1/claims/{id}/ocr` đọc thẳng từ AI (410 `OCR_RESULT_PURGED` khi đã dọn, 410 `OCR_RESULT_NOT_FOUND` khi AI trả 404). `assessment` (JSONB) là nguyên văn báo cáo AI để kiểm toán.
 - `claimId` = `CLM-<năm>-<12 hex cuối của UUIDv7>`. Job đặt `correlation_id` = claimId vào MDC và header `X-Correlation-Id` khi gọi AI/Payment.
 
 ## Một hóa đơn một lần chi (ADR-0017)

@@ -667,4 +667,15 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
         assertThat(Optional.ofNullable(STUBS.requests("GET", "/v1/ocr/jobs/").getFirst().header("Authorization")))
                 .contains("Bearer " + ServiceStubs.TOKEN);
     }
+
+    @Test
+    void shouldNotReportOcrJobUnknownToAiAsPurged() throws Exception {
+        String claimId = submitted(healthPolicy("ACTIVE"));
+        STUBS.ocrJob = jobId -> Reply.problem(404, "ocr-job-not-found");
+
+        mvc.perform(get("/v1/claims/" + claimId + "/ocr")
+                        .with(jwt().authorities(new SimpleGrantedAuthority(SUBMIT))))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("OCR_RESULT_NOT_FOUND"));
+    }
 }
