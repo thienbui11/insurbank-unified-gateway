@@ -1,6 +1,6 @@
 # Hạ tầng local cho InsurBank. Chạy từ gốc repo:
 #   docker compose -f infra/docker/docker-compose.yml --env-file .env up -d
-#   (hoặc `make infra-up`; thêm Ollama: `make infra-up-llm`)
+#   (hoặc `make infra-up`; thêm Ollama: `make infra-up-llm`; thêm giám sát: `make infra-up-obs`)
 # Các service ứng dụng chạy từ IDE / mvn spring-boot:run với profile `local`.
 name: insurbank
 
@@ -169,6 +169,35 @@ services:
     volumes: [ollama-models:/root/.ollama]
     # Sau khi chạy: docker compose exec ollama ollama pull qwen3-vl:8b-instruct
 
+  # ---------- Giám sát (ADR-0018). Bật bằng --profile observability ----------
+  # Chỉ mở ở 127.0.0.1: số liệu và rule không cần token nhưng cũng không phải để máy khác trong mạng đọc.
+  prometheus:
+    image: prom/prometheus:v3.13.7        # nhánh LTS
+    profiles: ["observability"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+    ports: ["127.0.0.1:9090:9090"]
+    # Service chạy trên máy host. Docker Desktop tự có tên này, Linux thì không.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ../observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    mem_limit: 256m
+
+  # Lag tính từ offset đã commit ở broker: thấy được message bị thử lại mãi, điều mà records-lag của Kafka client
+  # không cho thấy (ADR-0018). Không mở cổng ra host, chỉ Prometheus đọc.
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.12.0
+    profiles: ["observability"]
+    command: ["--kafka.server=kafka:29092"]
+    depends_on:
+      kafka: { condition: service_healthy }
+    restart: on-failure
+    mem_limit: 64m
+
 volumes:
   policy-db-data:
   payment-db-data:
@@ -176,3 +205,4 @@ volumes:
   redis-data:
   kafka-data:
   ollama-models:
+  prometheus-data:

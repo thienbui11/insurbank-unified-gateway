@@ -1,7 +1,16 @@
-# Prometheus scrape config (Tuần 11). Service chạy trên host khi dev local.
+# Cấu hình Prometheus cho môi trường local (ADR-0018). Service chạy trên máy host, Prometheus chạy trong Compose.
+# Kiểm: `make observability-test`.
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+  # Gauge nghiệp vụ đọc DB lúc scrape. DB lỗi thì mỗi gauge chờ kết nối tối đa 3 giây rồi trả NaN; Payment có ba gauge
+  # như vậy. Mặc định 10 giây quá sát: scrape hết hạn thì mất luôn các số liệu còn đọc được.
+  scrape_timeout: 14s
 
+rule_files:
+  - rules/*.yml
+
+# Tên job là nhãn mà rule và dashboard lọc theo: đổi ở đây thì đổi ở đó.
 scrape_configs:
   - job_name: api-gateway
     metrics_path: /actuator/prometheus
@@ -12,6 +21,6 @@ scrape_configs:
   - job_name: payment-service
     metrics_path: /actuator/prometheus
     static_configs: [{ targets: ["host.docker.internal:8082"] }]
-  - job_name: ai-intelligent-service
-    metrics_path: /metrics
-    static_configs: [{ targets: ["host.docker.internal:8083"] }]
+  - job_name: kafka
+    static_configs: [{ targets: ["kafka-exporter:9308"] }]
+  # AI Service (8083) chưa có /metrics: thêm job cùng PR làm endpoint đó, nếu không ServiceDown bật mãi.
