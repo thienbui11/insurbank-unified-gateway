@@ -80,6 +80,30 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   - Không sinh `eventId` mới khi phát lại: inbox sẽ không nhận ra sự kiện cũ.
   - Không xóa topic `.DLT` khi chưa đối chiếu hết message.
 
+## ClaimSubmissionWaiting
+
+- **Nghĩa là gì:** có hồ sơ bồi thường nộp đã hơn 30 phút mà hệ thống chưa đọc xong hóa đơn hoặc chưa thẩm định xong. Hồ sơ đang chờ người duyệt không được tính.
+- **Xem ở đâu:** ô *Oldest claim still being processed* ở dashboard Claims; và:
+
+  ```sql
+  SELECT claim_id, status, attempts, next_attempt_at, lease_until, created_at
+  FROM policy.claim_submission
+  WHERE status IN ('OCR_PENDING', 'ASSESSING') ORDER BY created_at LIMIT 10;
+  ```
+
+- **Làm gì:**
+  - `attempts` tăng dần: AI Service hoặc Payment không trả lời. Khôi phục nó; job tự thử lại lúc `next_attempt_at`.
+  - `attempts` đứng yên mà vẫn `OCR_PENDING`: AI đang đọc hóa đơn hoặc hàng đợi OCR dài. Xem log và tải máy của AI Service.
+  - `next_attempt_at` đã qua lâu mà không có gì đổi: job không chạy. Xem log `ClaimSubmissionJob`, rồi thread dump như ở `OutboxStuck`.
+- **Cảnh báo tắt không có nghĩa là hồ sơ đã xong.** Sau 8 lần thử (khoảng 43 phút) hồ sơ thành `FAILED` với `failure_code = 'AI_UNAVAILABLE'` và người nộp phải nộp lại. Đếm số hồ sơ như vậy trước khi đóng sự cố:
+
+  ```sql
+  SELECT claim_id, failure_code, updated_at FROM policy.claim_submission
+  WHERE status = 'FAILED' AND updated_at > now() - interval '1 day' ORDER BY updated_at;
+  ```
+
+- **Không được làm gì:** không sửa `status` hay `lease_token` bằng tay. Hai pod có thể cùng xử lý một hồ sơ, hoặc hồ sơ có trạng thái mà không có quyết định đi kèm.
+
 ## CircuitBreakerRejecting
 
 - **Nghĩa là gì:** trong 5 phút qua Policy đã từ chối gọi một hệ thống khác, vì ít nhất 5 trong 10 lời gọi gần nhất tới đó lỗi tạm thời. Nhãn `name` cho biết hệ thống nào và ai bị ảnh hưởng:
@@ -98,8 +122,8 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## BusinessMetricUnreadable
 
 - **Nghĩa là gì:** nơi cung cấp số liệu còn sống nhưng không đọc được số liệu nghiệp vụ trong 2 phút. Không có cảnh báo nào khác lúc này **không có nghĩa là mọi thứ ổn**:
-  - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck` và `PaymentReconciliationLate` của service đó không thể bật.
+  - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck`, `PaymentReconciliationLate` và `ClaimSubmissionWaiting` của service đó không thể bật.
   - `job="kafka"`: kafka-exporter trả lời nhưng không có số liệu lag của group nào. `KafkaPartitionStalled` không thể bật. Kafka vừa tạo mới mà chưa service nào chạy thì cũng báo.
 - **Xem ở đâu:** nhãn `job`; `/actuator/health`; log có lỗi lấy kết nối từ pool.
-- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại hai ô *Oldest...* trên dashboard, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
+- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
 - **Không được làm gì:** không coi đây là lỗi của phần giám sát rồi bỏ qua.

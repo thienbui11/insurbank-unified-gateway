@@ -430,3 +430,44 @@ tests:
     alert_rule_test:
       - { eval_time: 10m, alertname: CircuitBreakerRejecting, exp_alerts: [] }
       - { eval_time: 20m, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- ClaimSubmissionWaiting
+  - name: lượt OCR chậm nhất từng đo (569 giây) không phải là sự cố
+    interval: 15s
+    input_series:
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0+15x38 0x20'
+    alert_rule_test:
+      - { eval_time: 9m30s, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      - { eval_time: 13m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+
+  - name: AI chết hẳn, một hồ sơ thử đủ 8 lần rồi thành FAILED ở phút 43
+    interval: 15s
+    input_series:
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0+15x171 0x20'
+    alert_rule_test:
+      - { eval_time: 30m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      - eval_time: 32m
+        alertname: ClaimSubmissionWaiting
+        exp_alerts:
+          - exp_labels: { severity: warning, job: policy-service }
+            exp_annotations:
+              summary: The oldest open claim has waited 32m 0s
+              runbook: docs/runbook-alerts.md#claimsubmissionwaiting
+      - { eval_time: 45m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+
+  - name: DB của Policy treo nên không đọc được tuổi hồ sơ
+    interval: 15s
+    input_series:
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0 0 0 0 NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - { eval_time: 4m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      - eval_time: 4m
+        alertname: BusinessMetricUnreadable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: policy-service }
+            exp_annotations:
+              summary: policy-service is up but its business metrics cannot be read
+              runbook: docs/runbook-alerts.md#businessmetricunreadable

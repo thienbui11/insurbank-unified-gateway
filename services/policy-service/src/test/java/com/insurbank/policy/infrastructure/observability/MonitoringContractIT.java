@@ -29,7 +29,12 @@ import org.springframework.test.context.TestPropertySource;
  * {@link AutoConfigureObservability}. Relay được bật vì gauge outbox nằm trong nó; ở profile test nó không tự chạy.
  */
 @AutoConfigureObservability(tracing = false)
-@TestPropertySource(properties = "insurbank.outbox.relay.enabled=true")
+@TestPropertySource(properties = {
+    "insurbank.outbox.relay.enabled=true",
+    // Job có mặt để có counter của nó, nhưng không chạy trong lúc test
+    "insurbank.claim-submission.enabled=true",
+    "insurbank.claim-submission.initial-delay-ms=3600000"
+})
 class MonitoringContractIT extends AbstractPolicyIT {
 
     /** Tiền tố của số liệu do service này sinh ra. Khớp bảng {@code OWNERS} trong {@code infra/observability/check.py}. */
@@ -49,6 +54,7 @@ class MonitoringContractIT extends AbstractPolicyIT {
                 .as("tên đọc được từ rule và dashboard")
                 .contains(
                         "outbox_oldest_new_age_seconds",
+                        "policy_claim_submission_oldest_open_age_seconds",
                         "resilience4j_circuitbreaker_not_permitted_calls_total");
 
         String scrape = prometheus.scrape();
@@ -73,7 +79,7 @@ class MonitoringContractIT extends AbstractPolicyIT {
 
     /**
      * Kết nối nhàn rỗi được Hikari thử lại trước khi dùng, chờ tối đa {@code validation-timeout}; {@code connection-timeout}
-     * không cắt ngắn được lần thử đó. Một gauge chỉ được chờ khoảng {@code connection-timeout}, nếu không
+     * không cắt ngắn được lần thử đó. Các gauge đọc DB chờ nối tiếp nhau; tổng thời gian vượt {@code scrape_timeout} thì
      * {@code ServiceDown} bật thay cho {@code BusinessMetricUnreadable} và người trực đi khởi động lại nhầm thứ.
      */
     @Test
@@ -88,8 +94,9 @@ class MonitoringContractIT extends AbstractPolicyIT {
         Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
 
         assertThat(List.of(
-                        "outbox_oldest_new_age_seconds"))
+                        "outbox_oldest_new_age_seconds",
+                        "policy_claim_submission_oldest_open_age_seconds"))
                 .allSatisfy(gauge -> assertThat(scrape).containsPattern("(?m)^" + gauge + "(\\{.*})? NaN$"));
-        assertThat(elapsed).isLessThan(Duration.ofMillis(pool.getConnectionTimeout() * 3 / 2));
+        assertThat(elapsed).isLessThan(MonitoringFiles.scrapeTimeout());
     }
 }

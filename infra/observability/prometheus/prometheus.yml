@@ -4,8 +4,8 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
   # Gauge nghiệp vụ đọc DB lúc scrape. DB tắt hoặc treo thì mỗi gauge chờ kết nối tối đa 3 giây (hikari.connection-timeout,
-  # với validation-timeout nhỏ hơn nó) rồi trả NaN; Payment có ba gauge như vậy, tức 9 giây. Mặc định 10 giây quá sát:
-  # scrape hết hạn thì mất luôn các số liệu còn đọc được. MonitoringContractIT đo thời gian này khi DB treo.
+  # với validation-timeout nhỏ hơn nó) rồi trả NaN; Payment có ba gauge như vậy, tức 9 giây (Policy hai). Mặc định 10 giây quá
+  # sát: scrape hết hạn thì mất luôn các số liệu còn đọc được. MonitoringContractIT đo thời gian này khi DB treo.
   scrape_timeout: 14s
 
 rule_files:

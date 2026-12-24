@@ -92,6 +92,16 @@ groups:
           summary: "{{ $labels.topic }} received a message"
           runbook: docs/runbook-alerts.md#deadletterreceived
 
+      # Hồ sơ bồi thường nộp qua web. 30 phút: lượt OCR chậm nhất từng đo là 569 giây, còn hồ sơ gặp AI chết thì thử lại tới
+      # khoảng phút 43 rồi thành FAILED, nên cảnh báo tới trước khi hệ thống bỏ cuộc.
+      - alert: ClaimSubmissionWaiting
+        expr: max by (job) (policy_claim_submission_oldest_open_age_seconds) > 1800
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "The oldest open claim has waited {{ $value | humanizeDuration }}"
+          runbook: docs/runbook-alerts.md#claimsubmissionwaiting
+
       # Theo lời gọi bị từ chối, không theo trạng thái breaker: Resilience4j chỉ rời "open" khi có lời gọi tiếp theo, nên
       # breaker đứng ở "open" dù hệ thống kia đã sống lại. increase() trên 5 phút không mất vì một lần scrape hỏng.
       - alert: CircuitBreakerRejecting
@@ -110,6 +120,7 @@ groups:
             outbox_oldest_new_age_seconds != outbox_oldest_new_age_seconds
             or payment_awaiting_reconciliation_oldest_age_seconds != payment_awaiting_reconciliation_oldest_age_seconds
             or payment_disbursement_awaiting_reconciliation_oldest_age_seconds != payment_disbursement_awaiting_reconciliation_oldest_age_seconds
+            or policy_claim_submission_oldest_open_age_seconds != policy_claim_submission_oldest_open_age_seconds
             or (up{job="kafka"} == 1 unless on () kafka_consumergroup_lag)
           )
         for: 2m
