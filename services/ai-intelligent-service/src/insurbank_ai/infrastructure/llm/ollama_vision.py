@@ -27,6 +27,7 @@ from insurbank_ai.infrastructure.llm.ollama_model import (
     OllamaModelRejected,
 )
 from insurbank_ai.infrastructure.llm.prompts import Prompt
+from insurbank_ai.infrastructure.llm.usage import ollama_usage
 
 _logger = logging.getLogger(__name__)
 
@@ -118,9 +119,14 @@ class OllamaVisionExtractor:
 
         payload = response.json()
         content = str((payload.get("message") or {}).get("content") or "")
-        if payload.get("done_reason") == "length":
-            raise ExtractionUnparseable("Đầu ra bị cắt do chạm num_predict", content)
-        extraction = parse_extraction(content, invoice_type)
+        usage = ollama_usage(payload)
+        try:
+            if payload.get("done_reason") == "length":
+                raise ExtractionUnparseable("Đầu ra bị cắt do chạm num_predict", content)
+            extraction = parse_extraction(content, invoice_type)
+        except ExtractionUnparseable as unparseable:
+            unparseable.usage = usage
+            raise
         return ExtractionResult(
             extraction=extraction,
             extractor_id=self.extractor_id,
@@ -128,4 +134,5 @@ class OllamaVisionExtractor:
             model_version=self._model,
             prompt_version=self._prompt.version,
             model_digest=self._guard.digest,
+            usage=usage,
         )

@@ -9,10 +9,12 @@ import pytest
 
 from insurbank_ai.application.ocr.data_class import DataClass
 from insurbank_ai.application.ports.chat import (
+    ChatCompletion,
     ChatOutputError,
     ChatRequest,
     ChatUnavailableError,
 )
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import UnavailableReason
 from insurbank_ai.infrastructure.llm.ollama_chat import OllamaChatLLM
 from insurbank_ai.infrastructure.llm.ollama_model import OllamaModelRejected
@@ -141,3 +143,31 @@ async def test_unusable_output_is_output_error_without_content(handler: Handler)
 
     assert "Người dùng" not in str(caught.value)
     assert '{"ok"' not in str(caught.value)
+
+
+async def _complete(content: str, done_reason: str, **counts: Any) -> ChatCompletion:
+    body = {"message": {"content": content}, "done_reason": done_reason, **counts}
+    llm = _llm(_router(lambda request: httpx.Response(200, json=body)))
+    await llm.check_ready()
+    return await llm.complete_json(REQUEST)
+
+
+async def test_reports_token_usage() -> None:
+    completion = await _complete('{"ok": true}', "stop", prompt_eval_count=26, eval_count=298)
+
+    assert completion.usage == TokenUsage(26, 298)
+
+
+@pytest.mark.parametrize(("content", "done_reason"), [('{"ok"', "length"), ("  ", "stop")])
+async def test_reports_token_usage_of_unusable_output(content: str, done_reason: str) -> None:
+    with pytest.raises(ChatOutputError) as caught:
+        await _complete(content, done_reason, prompt_eval_count=26, eval_count=1024)
+
+    assert caught.value.usage == TokenUsage(26, 1024)
+
+
+async def test_works_without_token_usage() -> None:
+    completion = await _complete('{"ok": true}', "stop")
+
+    assert completion.text == '{"ok": true}'
+    assert completion.usage is None

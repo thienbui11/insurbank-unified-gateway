@@ -12,6 +12,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import (
     ExtractionUnparseable,
     ExtractorUnavailable,
@@ -304,3 +305,34 @@ async def test_unparseable_carries_extractor_model_and_prompt(handler: Handler) 
     assert (error.extractor_id, error.model_version, error.prompt_version) == ("gemini", MODEL, "v1")
     assert error.model_digest is None
     assert error.fallback_reason is None
+
+
+_USAGE = {"promptTokenCount": 264, "candidatesTokenCount": 80, "thoughtsTokenCount": 20}
+
+
+async def test_reports_token_usage() -> None:
+    body = {**_ok_body(), "usageMetadata": _USAGE}
+
+    result = await _extractor(_respond(200, body)).extract(SYNTHETIC, InvoiceType.HOSPITAL)
+
+    assert result.usage == TokenUsage(264, 100)
+
+
+async def test_reports_token_usage_of_truncated_output() -> None:
+    """Đầu ra bị cắt vì chạm trần là lần tốn token nhiều nhất, nên vẫn phải được tính."""
+    body = {**_ok_body('{"invoice_no": "000123', finish="MAX_TOKENS"), "usageMetadata": _USAGE}
+
+    with pytest.raises(ExtractionUnparseable) as caught:
+        await _extractor(_respond(200, body)).extract(SYNTHETIC, InvoiceType.HOSPITAL)
+
+    assert caught.value.usage == TokenUsage(264, 100)
+
+
+@pytest.mark.parametrize("metadata", [{}, {"usageMetadata": None}, {"usageMetadata": "x"}])
+async def test_works_without_token_usage(metadata: dict[str, Any]) -> None:
+    result = await _extractor(_respond(200, {**_ok_body(), **metadata})).extract(
+        SYNTHETIC, InvoiceType.HOSPITAL
+    )
+
+    assert result.raw_output == INVOICE_JSON
+    assert result.usage is None

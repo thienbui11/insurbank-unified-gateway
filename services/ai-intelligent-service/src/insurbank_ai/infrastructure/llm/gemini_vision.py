@@ -26,6 +26,7 @@ import httpx
 from pydantic import SecretStr
 
 from insurbank_ai.application.ocr.data_class import DataClass, read_data_class
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import (
     ExtractionResult,
     ExtractionUnparseable,
@@ -35,6 +36,7 @@ from insurbank_ai.application.ports.vision import (
 from insurbank_ai.domain.invoice.extraction import InvoiceType
 from insurbank_ai.infrastructure.llm.invoice_schema import parse_extraction, response_json_schema
 from insurbank_ai.infrastructure.llm.prompts import Prompt
+from insurbank_ai.infrastructure.llm.usage import gemini_usage
 
 _logger = logging.getLogger(__name__)
 
@@ -110,13 +112,16 @@ class GeminiVisionExtractor:
 
         mime_type = _mime_type(image)
         response = await self._post(image, mime_type, invoice_type, self._api_key.get_secret_value())
+        usage: TokenUsage | None = None
         try:
             payload = checked_payload(response)
+            usage = gemini_usage(payload)
             text = candidate_text(payload)
             extraction = parse_extraction(text, invoice_type)
         except ExtractionUnparseable as unparseable:
             # Job thất bại vẫn phải truy được model và prompt đã đọc (thiết kế 5.7).
             unparseable.attach_extractor(self.extractor_id, self._model, self._prompt.version)
+            unparseable.usage = usage
             raise
         return ExtractionResult(
             extraction=extraction,
@@ -124,6 +129,7 @@ class GeminiVisionExtractor:
             raw_output=text,
             model_version=self._model,
             prompt_version=self._prompt.version,
+            usage=usage,
         )
 
     async def _post(

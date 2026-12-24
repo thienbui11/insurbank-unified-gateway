@@ -18,8 +18,10 @@ from insurbank_ai.application.ports.chat import (
     ChatRequest,
     ChatUnavailableError,
 )
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import UnavailableReason
 from insurbank_ai.infrastructure.llm.ollama_model import OllamaModelGuard
+from insurbank_ai.infrastructure.llm.usage import ollama_usage
 
 _logger = logging.getLogger(__name__)
 
@@ -75,12 +77,17 @@ class OllamaChatLLM:
             raise ChatUnavailableError(UnavailableReason.TIMEOUT, type(exc).__name__) from None
         except httpx.TransportError as exc:
             raise ChatUnavailableError(UnavailableReason.CONNECTION, type(exc).__name__) from None
+        text, usage = self._answer(response)
         return ChatCompletion(
-            text=self._text(response), provider="ollama", model=self._model, model_digest=self._guard.digest
+            text=text,
+            provider="ollama",
+            model=self._model,
+            model_digest=self._guard.digest,
+            usage=usage,
         )
 
     @staticmethod
-    def _text(response: httpx.Response) -> str:
+    def _answer(response: httpx.Response) -> tuple[str, TokenUsage | None]:
         status = response.status_code
         if status == httpx.codes.TOO_MANY_REQUESTS:
             raise ChatUnavailableError(UnavailableReason.RATE_LIMITED, "HTTP 429")
@@ -94,8 +101,9 @@ class OllamaChatLLM:
         except ValueError:
             raise ChatOutputError("Phản hồi Ollama không phải JSON") from None
         content = str(((payload or {}).get("message") or {}).get("content") or "")
+        usage = ollama_usage(payload)
         if payload.get("done_reason") == "length":
-            raise ChatOutputError("Đầu ra bị cắt do chạm num_predict")
+            raise ChatOutputError("Đầu ra bị cắt do chạm num_predict", usage)
         if not content.strip():
-            raise ChatOutputError("Ollama trả nội dung rỗng")
-        return content
+            raise ChatOutputError("Ollama trả nội dung rỗng", usage)
+        return content, usage

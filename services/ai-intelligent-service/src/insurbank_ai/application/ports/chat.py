@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from insurbank_ai.application.ocr.data_class import DataClass
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import UnavailableReason
 
 
@@ -40,6 +41,8 @@ class ChatCompletion:
     model_digest: str | None = None
     fallback_reason: str | None = None
     """Lý do không dùng provider chính (`NOT_SYNTHETIC`, `GEMINI_RATE_LIMITED`...), None nếu dùng nó."""
+    usage: TokenUsage | None = None
+    """Số token model báo, chỉ để đo."""
 
 
 class ChatUnavailableError(Exception):
@@ -51,6 +54,10 @@ class ChatUnavailableError(Exception):
 
 class ChatOutputError(Exception):
     """Model trả lời nhưng đầu ra không dùng được (bị cắt, HTTP 4xx, rỗng)."""
+
+    def __init__(self, detail: str, usage: TokenUsage | None = None) -> None:
+        super().__init__(detail)
+        self.usage = usage
 
 
 class ChatLLMPort(Protocol):
