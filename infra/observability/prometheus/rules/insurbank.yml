@@ -27,21 +27,35 @@ groups:
 
       # Relay chuyển FAILED thì không bao giờ tự gửi lại (ADR-0011). Cửa sổ 1 giờ vì chưa có ai được báo: người mở
       # dashboard muộn vẫn phải thấy.
-      # Vế thứ hai cho pod mới: increase() lấy mẫu đầu tiên làm gốc, nên bỏ sót sự kiện bị đánh FAILED giữa lúc pod khởi
-      # động và lần scrape đầu. Chuỗi chưa có mặt cách đây 1 giờ thì toàn bộ giá trị của nó là mới.
+      # Vế thứ hai cho tiến trình khởi động chưa tới 1 giờ: toàn bộ giá trị counter của nó là mới. increase() lấy mẫu đầu
+      # tiên làm gốc nên bỏ sót lần tăng trước lần scrape đầu, và không thấy gì khi khởi động lại làm counter từ 1 về đúng 1.
       - alert: OutboxEventFailed
         expr: |
           sum by (job) (increase(outbox_relay_events_total{result="failed"}[1h])) > 0
           or
           sum by (job) (
             outbox_relay_events_total{result="failed"}
-            unless
-            last_over_time(outbox_relay_events_total{result="failed"}[1h] offset 1h)
+            and on (job, instance) (time() - process_start_time_seconds < 3600)
           ) > 0
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.job }} has an event that will never be sent without a fix"
           runbook: docs/runbook-alerts.md#outboxeventfailed
+
+      # ADR-0014: tiền của khách đã bị thu mà không khớp nghĩa vụ phí (trừ hai lần, kỳ đã hủy, hợp đồng hết hiệu lực). Mỗi
+      # sự kiện chỉ được đếm một lần (inbox), không có trạng thái nào để đo lại, nên dùng cửa sổ 1 giờ như trên.
+      - alert: PaymentNeedsAttention
+        expr: |
+          sum by (job, outcome) (increase(policy_payment_results_total{attention="true"}[1h])) > 0
+          or
+          sum by (job, outcome) (
+            policy_payment_results_total{attention="true"}
+            and on (job, instance) (time() - process_start_time_seconds < 3600)
+          ) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Customer money needs a manual decision: {{ $labels.outcome }}"
+          runbook: docs/runbook-alerts.md#paymentneedsattention
 
       # ADR-0012. Hai rule cùng tên, khác nhãn kind: hai loại tiền không che nhau.
       - alert: PaymentReconciliationLate
@@ -76,7 +90,7 @@ groups:
           summary: "{{ $labels.consumergroup }} makes no progress on {{ $labels.topic }}-{{ $labels.partition }}"
           runbook: docs/runbook-alerts.md#kafkapartitionstalled
 
-      # Vế thứ hai cho topic .DLT tạo muộn, đã chứa message ngay ở lần đo đầu (như OutboxEventFailed). increase() hiểu topic
+      # Vế thứ hai cho topic .DLT tạo muộn, đã chứa message ngay ở lần đo đầu. increase() hiểu topic
       # bị xóa rồi tạo lại (offset về 0). max by (topic, partition): kafka-exporter đổi instance không làm message cũ báo lại.
       - alert: DeadLetterReceived
         expr: |

@@ -38,7 +38,7 @@ import org.springframework.test.context.TestPropertySource;
 class MonitoringContractIT extends AbstractPolicyIT {
 
     /** Tiền tố của số liệu do service này sinh ra. Khớp bảng {@code OWNERS} trong {@code infra/observability/check.py}. */
-    private static final String[] OWNED_PREFIXES = {"policy_", "outbox_", "resilience4j_"};
+    private static final String[] OWNED_PREFIXES = {"policy_", "outbox_", "resilience4j_", "process_"};
 
     @Autowired
     private PrometheusMeterRegistry prometheus;

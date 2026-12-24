@@ -87,6 +87,8 @@ tests:
         values: '0x4 1x20'
       - series: 'outbox_relay_events_total{job="policy-service", instance="host.docker.internal:8081", result="retry"}'
         values: '0+1x24'
+      - series: 'process_start_time_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '-7200x24'
     alert_rule_test:
       - { eval_time: 30s, alertname: OutboxEventFailed, exp_alerts: [] }
       - eval_time: 2m
@@ -317,6 +319,10 @@ tests:
         values: '0x8'
       - series: 'outbox_relay_events_total{job="payment-service", instance="pod-moi", result="failed"}'
         values: '_x8 1x20'
+      - series: 'process_start_time_seconds{job="payment-service", instance="pod-cu"}'
+        values: '-7200x8'
+      - series: 'process_start_time_seconds{job="payment-service", instance="pod-moi"}'
+        values: '_x8 100x20'
     alert_rule_test:
       - { eval_time: 1m30s, alertname: OutboxEventFailed, exp_alerts: [] }
       - eval_time: 3m
@@ -332,6 +338,8 @@ tests:
     input_series:
       - series: 'outbox_relay_events_total{job="payment-service", instance="host.docker.internal:8082", result="failed"}'
         values: '0x5 1x180'
+      - series: 'process_start_time_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '-7200x185'
     alert_rule_test:
       - { eval_time: 2h, alertname: OutboxEventFailed, exp_alerts: [] }
 
@@ -471,3 +479,63 @@ tests:
             exp_annotations:
               summary: policy-service is up but its business metrics cannot be read
               runbook: docs/runbook-alerts.md#businessmetricunreadable
+
+  # ---------------------------------------------------------------- PaymentNeedsAttention
+  - name: khách bị trừ hai lần thì báo ngay, sự kiện bình thường thì không
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '0x5 1x180'
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="APPLIED", attention="false"}'
+        values: '0+1x185'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x185'
+    alert_rule_test:
+      - { eval_time: 5m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+      - eval_time: 6m
+        alertname: PaymentNeedsAttention
+        exp_alerts: &double_payment
+          - exp_labels: { severity: critical, job: policy-service, outcome: DOUBLE_PAYMENT_DETECTED }
+            exp_annotations:
+              summary: "Customer money needs a manual decision: DOUBLE_PAYMENT_DETECTED"
+              runbook: docs/runbook-alerts.md#paymentneedsattention
+      - { eval_time: 2h, alertname: PaymentNeedsAttention, exp_alerts: [] }
+
+  - name: pod mới đếm lần trừ thứ hai trước lần scrape đầu tiên
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="pod-moi", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '_x8 1x90'
+      - series: 'process_start_time_seconds{job="policy-service", instance="pod-moi"}'
+        values: '_x8 480x90'
+    alert_rule_test:
+      - { eval_time: 9m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
+      - { eval_time: 1h20m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+
+  - name: service khởi động lại rồi trừ hai lần nữa, counter từ 1 về đúng 1 nên increase() không thấy gì
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '0x5 1x120'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x34 2100x90'
+    alert_rule_test:
+      - { eval_time: 1h20m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
+      - { eval_time: 1h40m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+
+  - name: service khởi động lại rồi lại có sự kiện FAILED, counter từ 1 về đúng 1
+    interval: 1m
+    input_series:
+      - series: 'outbox_relay_events_total{job="payment-service", instance="host.docker.internal:8082", result="failed"}'
+        values: '0x5 1x120'
+      - series: 'process_start_time_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '-7200x34 2100x90'
+    alert_rule_test:
+      - eval_time: 1h20m
+        alertname: OutboxEventFailed
+        exp_alerts:
+          - exp_labels: { severity: critical, job: payment-service }
+            exp_annotations:
+              summary: payment-service has an event that will never be sent without a fix
+              runbook: docs/runbook-alerts.md#outboxeventfailed
+      - { eval_time: 1h40m, alertname: OutboxEventFailed, exp_alerts: [] }

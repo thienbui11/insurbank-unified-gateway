@@ -21,6 +21,7 @@ OWNERS = {
     "policy_": ["policy"],
     "outbox_": ["payment", "policy"],
     "resilience4j_": ["policy"],
+    "process_": ["payment", "policy"],
     "kafka_": [],
     "up": [],
     "ALERTS": [],

@@ -25,7 +25,7 @@
    4. cập nhật kỳ và hợp đồng.
    - `PaymentSucceeded` → kỳ `PAID`; hợp đồng `GRACE → ACTIVE` nếu hết kỳ nợ. Kỳ đã `PAID` bởi payment khác thì không ghi đè (`DOUBLE_PAYMENT_DETECTED`). Kỳ `CANCELLED` giữ nguyên, chỉ ghi `last_payment_id`. Hợp đồng không còn hiệu lực: kỳ vẫn `PAID`, không tự khôi phục.
    - `PaymentFailed` cho kỳ `COLLECTING` → `OVERDUE` + `next_attempt_at` theo `GracePeriodRule` (hoặc `NULL` = chỉ thu tay). Hợp đồng `ACTIVE → GRACE`; kỳ nợ cũ nhất quá ân hạn thì `LAPSED`. Thu tay thất bại cho kỳ `OVERDUE`: giữ lịch thu lại.
-   - Metric `policy.payment.results{event,outcome}`; outcome `needsAttention()` là tín hiệu cảnh báo vận hành.
+   - Metric `policy.payment.results{event,outcome,attention}`, tạo sẵn mọi tổ hợp bằng 0; `attention="true"` (theo `needsAttention()`) làm bật cảnh báo `PaymentNeedsAttention`.
 4. **`PolicyLapseJob`** (00:15 giờ Việt Nam) → `LapseOverduePoliciesService`: hợp đồng `GRACE` có kỳ nợ cũ nhất đã qua `due_date + grace_period_days` → `LAPSED`. Một transaction cho mỗi hợp đồng, khóa dòng `policy` như consumer.
 5. **Kafka lỗi** (`KafkaConsumerConfig`, ADR-0011): retry vô hạn có backoff; `InvalidMessageException`, `InconsistentPaymentResultException`, lỗi deserialize → `<topic>.DLT`. Commit offset đầu tiên ngay khi được giao partition để lag luôn đo được (ADR-0018).
 

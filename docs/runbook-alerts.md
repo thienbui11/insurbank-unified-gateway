@@ -39,8 +39,32 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   FROM payment.outbox_event WHERE status = 'FAILED' ORDER BY created_at;  -- Policy: policy.outbox_event
   ```
 
-- **Làm gì:** gần như chắc chắn là lỗi code hoặc hợp đồng Avro. Sửa nguyên nhân trước, rồi đưa dòng đó về `NEW` để relay gửi. Cảnh báo tự tắt sau 1 giờ **kể cả khi chưa sửa**, nên câu SQL trên mới là căn cứ để đóng sự cố.
+- **Làm gì:** gần như chắc chắn là lỗi code hoặc hợp đồng Avro. Sửa nguyên nhân trước, rồi đưa dòng đó về `NEW` để relay gửi. Cảnh báo tự tắt sau 1 giờ **kể cả khi chưa sửa**, nên câu SQL trên mới là căn cứ để đóng sự cố. Prometheus vừa ngừng hơn 1 giờ thì cũng chạy câu SQL đó: sự kiện hỏng trong lúc ấy không được báo.
 - **Không được làm gì:** không xóa dòng `FAILED`. Với `PaymentSucceeded`, đó là bằng chứng duy nhất cho Policy biết khách đã trả tiền; mất nó thì hợp đồng có thể bị cho mất hiệu lực.
+
+## PaymentNeedsAttention
+
+- **Nghĩa là gì:** trong 1 giờ qua đã thu tiền của khách mà không khớp nghĩa vụ phí. Hệ thống ghi nhận nhưng **không tự hoàn tiền** (ADR-0014, câu hỏi mở Q3): phải có người quyết định. Nhãn `outcome`:
+
+  | `outcome` | Đã xảy ra gì | Việc phải làm |
+  | --- | --- | --- |
+  | `DOUBLE_PAYMENT_DETECTED` | Kỳ phí đã được một payment khác trả | Hoàn khoản thu sau. Tìm nguyên nhân: ba lớp chống trừ trùng (ADR-0006) đã bị vượt qua |
+  | `PAID_ON_CANCELLED_INSTALLMENT` | Thu tiền cho kỳ đã hủy | Hoàn tiền |
+  | `PAID_ON_INACTIVE_POLICY` | Thu tiền của hợp đồng đã hết hiệu lực | Khôi phục hợp đồng, hoặc hoàn tiền |
+
+- **Xem ở đâu:** log của Policy, dòng "cần vận hành xử lý" có `eventId`; dòng ngay trước đó có mã payment và mã kỳ phí. Từ `eventId` tìm ra payment và mọi lần thu của cùng kỳ:
+
+  ```sql
+  SELECT p.id, p.status, p.channel, p.amount, p.bank_reference, p.completed_at
+  FROM payment.outbox_event e
+  JOIN payment.payment p ON p.premium_schedule_id = (e.payload ->> 'premiumScheduleId')::uuid
+  WHERE e.id = '<eventId>' ORDER BY p.created_at;
+  ```
+
+  Payment dọn sự kiện đã gửi sau 7 ngày; quá hạn đó thì tìm thẳng bằng mã payment trong log.
+- **Làm gì:** đối chiếu `bank_reference` với sổ cái ngân hàng để chắc tiền đã đi thật, rồi mới hoàn tiền hoặc khôi phục hợp đồng. Ghi lại quyết định: cảnh báo tự tắt sau 1 giờ **kể cả khi chưa ai xử lý**.
+- **Không được làm gì:** không hoàn tiền khi chưa đối chiếu sổ cái. Không sửa kỳ phí về trạng thái chưa trả: job thu phí sẽ trừ tiền khách thêm lần nữa.
+- **Giới hạn:** Policy chết đúng lúc đã ghi DB mà chưa kịp đếm, hoặc Prometheus ngừng hơn 1 giờ, thì cảnh báo không bật. Dòng log vẫn có.
 
 ## PaymentReconciliationLate
 
@@ -83,7 +107,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## ClaimSubmissionWaiting
 
 - **Nghĩa là gì:** có hồ sơ bồi thường nộp đã hơn 30 phút mà hệ thống chưa đọc xong hóa đơn hoặc chưa thẩm định xong. Hồ sơ đang chờ người duyệt không được tính.
-- **Xem ở đâu:** ô *Oldest claim still being processed* ở dashboard Claims; và:
+- **Xem ở đâu:** ô *Oldest open claim* ở dashboard Claims; và:
 
   ```sql
   SELECT claim_id, status, attempts, next_attempt_at, lease_until, created_at
