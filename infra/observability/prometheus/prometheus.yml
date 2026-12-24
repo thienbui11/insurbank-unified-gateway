@@ -15,7 +15,7 @@ rule_files:
 scrape_configs:
   - job_name: api-gateway
     metrics_path: /actuator/prometheus
-    static_configs: [{ targets: ["host.docker.internal:8080"] }]
+    static_configs: [{ targets: ["host.docker.internal:8084"] }]   # cổng quản trị, không phải 8080 công khai
   - job_name: policy-service
     metrics_path: /actuator/prometheus
     static_configs: [{ targets: ["host.docker.internal:8081"] }]

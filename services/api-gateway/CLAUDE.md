@@ -15,6 +15,12 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 - Đăng xuất: `OidcClientInitiatedServerLogoutSuccessHandler` gọi `end_session` của Keycloak, quay về `{baseUrl}/`.
 - CSP dựng ở `SecurityConfig.contentSecurityPolicy(issuerUri)`: `form-action` phải có origin của Keycloak để form đăng xuất/đăng nhập chạy được. Trang tĩnh **không được** có script hay style inline.
 
+## Cổng quản trị 8084
+
+- Actuator (`health`, `info`, `prometheus`) chỉ có ở `management.server.port` 8084, không cần token. Cổng công khai 8080 trả 404 cho các đường dẫn này. Prometheus và probe Kubernetes gọi 8084; không mở 8084 ra ngoài.
+- `SecurityConfig` áp dụng cho cả hai cổng, nên endpoint actuator khác vẫn đòi đăng nhập ở 8084. Spring Cloud Gateway không khớp route nào trên cổng quản trị, kể cả với Bearer token hợp lệ (`GatewayBffIT` kiểm).
+- `GatewayBffIT` cần `@AutoConfigureObservability`: thiếu nó thì exporter bị tắt trong test và `/actuator/prometheus` luôn 404.
+
 ## Route (`application.yml`)
 
 - `claim-commands` (POST nộp hồ sơ và review) đứng trước `policy-service`: `RequestSize` 6 MB, `RequestRateLimiter`, `TokenRelay`, `StripPrefix=2`.

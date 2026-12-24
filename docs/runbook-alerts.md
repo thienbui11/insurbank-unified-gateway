@@ -10,7 +10,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## ServiceDown
 
 - **Nghĩa là gì:** Prometheus không lấy được số liệu của một service trong 1 phút. Service đã chết, hoặc còn sống nhưng trả lời quá 14 giây. DB hỏng thường **không** gây ra cảnh báo này mà gây `BusinessMetricUnreadable`.
-- **Xem ở đâu:** ô *Services*; `/actuator/health` của service; log của service.
+- **Xem ở đâu:** ô *Services*; `/actuator/health` của service (Gateway: cổng 8084, không phải 8080); log của service.
 - **Làm gì:** tiến trình còn chạy thì xem DB và thread dump trước khi khởi động lại. Service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
 - **Không được làm gì:** không xóa payment `PROCESSING` để "dọn" trước khi chạy lại.
 

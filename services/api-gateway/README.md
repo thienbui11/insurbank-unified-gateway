@@ -1,6 +1,6 @@
 # API Gateway
 
-Spring Cloud Gateway (WebFlux) on port 8080. It is the only entry point for the browser and works as a **backend-for-frontend (BFF)**: users log in with Keycloak, the access token stays in the Gateway's server-side session, and JavaScript never sees a token. API clients that already hold a token can call the same routes with `Authorization: Bearer`.
+Spring Cloud Gateway (WebFlux) on port 8080, with health and metrics on a separate management port, 8084. It is the only entry point for the browser and works as a **backend-for-frontend (BFF)**: users log in with Keycloak, the access token stays in the Gateway's server-side session, and JavaScript never sees a token. API clients that already hold a token can call the same routes with `Authorization: Bearer`.
 
 ## Features
 
@@ -14,6 +14,7 @@ Spring Cloud Gateway (WebFlux) on port 8080. It is the only entry point for the 
 | Rate limiting | Redis token bucket per user (`sub`) and route: claim submissions and reviews default to 1 request/s with a burst of 5 (`CLAIM_COMMANDS_REPLENISH_RATE`, `CLAIM_COMMANDS_BURST_CAPACITY`); payment calls 20/s, burst 40. Excess requests get `429` |
 | Upload size | `POST` claim bodies above 6 MB get `413` before reaching Policy |
 | Headers | `Cookie` and `X-XSRF-TOKEN` are removed before forwarding; responses carry a strict Content Security Policy (`script-src 'self'`, no inline script or style, `frame-ancestors 'none'`) |
+| Metrics | `/actuator/health`, `/actuator/info` and `/actuator/prometheus` are served on port 8084 only. They need no token, so they stay off the public port; API routes do not answer on 8084 |
 | Web page | Static HTML + vanilla JavaScript in `src/main/resources/static/`: submit an invoice image, follow OCR, invoice check, assessment, Fraud Score, behaviour signals and payout, and approve or reject as a reviewer |
 
 `GET /api/me` returns the user name and granted scopes for the page (to show the reviewer buttons); it never returns a token. Policy still checks the scopes on every call.
