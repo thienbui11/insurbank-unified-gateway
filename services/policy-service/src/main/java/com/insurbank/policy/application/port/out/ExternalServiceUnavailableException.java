@@ -11,9 +11,15 @@ public class ExternalServiceUnavailableException extends RuntimeException {
 
     private final transient Duration retryAfter;
 
-    /** @param retryAfter gợi ý của dịch vụ (header {@code Retry-After}); {@code null} nếu không có */
+    /**
+     * Thông báo có tên loại lỗi gốc để người trực phân biệt Keycloak với dịch vụ được gọi. Không có nội dung lỗi: phản
+     * hồi của dịch vụ ngoài có thể chứa dữ liệu hồ sơ.
+     *
+     * @param retryAfter gợi ý của dịch vụ (header {@code Retry-After}); {@code null} nếu không có
+     */
     public ExternalServiceUnavailableException(String service, Duration retryAfter, Throwable cause) {
-        super(Objects.requireNonNull(service) + " không sẵn sàng", cause);
+        super(Objects.requireNonNull(service) + " không sẵn sàng"
+                + (cause == null ? "" : " (" + cause.getClass().getSimpleName() + ")"), cause);
         this.retryAfter = retryAfter;
     }
 

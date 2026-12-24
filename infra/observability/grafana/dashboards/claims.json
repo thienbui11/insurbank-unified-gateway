@@ -120,7 +120,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "Claim processing results (per 5 minutes)",
-      "description": "RETRY_SCHEDULED: AI or Payment did not answer. FAILED: gave up after 8 attempts, the claim must be submitted again. LEASE_LOST: another instance took over.",
+      "description": "RETRY_SCHEDULED: AI could not be called (AI down, or no service token from Keycloak) or was not ready. FAILED: gave up after 8 attempts, or the claim cannot be read or assessed; it must be submitted again. LEASE_LOST: another instance took over.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

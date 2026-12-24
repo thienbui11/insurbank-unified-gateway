@@ -10,7 +10,7 @@
 | Use case auto-debit | `application/service/ExecuteAutoDebitService.java` (TX1 → ngân hàng → TX2 bằng `TransactionOperations`) |
 | Persistence | `adapter/out/persistence/*` (JPA + `@Version`, lịch sử trạng thái bằng JDBC) |
 | Outbox | `infrastructure/outbox/JdbcOutboxAdapter.java` (payload JSONB theo tên field Avro) |
-| Ngân hàng giả lập | `adapter/out/bank/MockCoreBankAdapter.java` (`@Profile({"local","test"})`, `FOR UPDATE`, idempotent theo `external_ref`) |
+| Ngân hàng giả lập | `adapter/out/bank/MockCoreBankAdapter.java` (`FOR UPDATE`, idempotent theo `external_ref`; bean do `PaymentConfig.coreBank` tạo, `@Profile({"local","test"})`) |
 | Wiring | `config/PaymentConfig.java` (use case tạo bằng `@Bean`, không annotation Spring trong service) |
 | IT | `ExecuteAutoDebitIT` (50 luồng, hết tiền, tài khoản khóa), `AutoDebitBankTimeoutIT` (UNKNOWN) |
 

@@ -48,7 +48,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
   | `outcome` | Đã xảy ra gì | Việc phải làm |
   | --- | --- | --- |
-  | `DOUBLE_PAYMENT_DETECTED` | Kỳ phí đã được một payment khác trả | Hoàn khoản thu sau. Tìm nguyên nhân: ba lớp chống trừ trùng (ADR-0006) đã bị vượt qua |
+  | `DOUBLE_PAYMENT_DETECTED` | Kỳ phí đã được một payment khác trả | Hoàn payment đứng sau chữ "nay thêm payment" trong log; payment kia là khoản đã ghi cho kỳ phí. Tìm nguyên nhân: ba lớp chống trừ trùng (ADR-0006) đã bị vượt qua |
   | `PAID_ON_CANCELLED_INSTALLMENT` | Thu tiền cho kỳ đã hủy | Hoàn tiền |
   | `PAID_ON_INACTIVE_POLICY` | Thu tiền của hợp đồng đã hết hiệu lực | Khôi phục hợp đồng, hoặc hoàn tiền |
 
@@ -61,10 +61,10 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   WHERE e.id = '<eventId>' ORDER BY p.created_at;
   ```
 
-  Chỉ ra một dòng `SUCCEEDED` nghĩa là Payment không có khoản thu thứ hai: tìm mã payment ghi trong log ở sổ cái ngân hàng trước khi hoàn bất cứ đồng nào. Payment dọn sự kiện đã gửi sau 7 ngày; quá hạn đó thì tìm thẳng bằng mã payment trong log.
+  Với `DOUBLE_PAYMENT_DETECTED` phải thấy hai dòng `SUCCEEDED`. Chỉ có một nghĩa là Payment không có khoản thu thứ hai: tìm mã payment ghi trong log ở sổ cái ngân hàng trước khi hoàn bất cứ đồng nào. Với hai `outcome` còn lại, một dòng là bình thường và vẫn phải xử lý. Payment dọn sự kiện đã gửi sau 7 ngày; quá hạn đó thì tìm thẳng bằng mã payment trong log.
 - **Làm gì:** đối chiếu `bank_reference` với sổ cái ngân hàng để chắc tiền đã đi thật, rồi mới hoàn tiền hoặc khôi phục hợp đồng. Ghi lại quyết định: cảnh báo tự tắt sau 1 giờ **kể cả khi chưa ai xử lý**.
 - **Không được làm gì:** không hoàn tiền khi chưa đối chiếu sổ cái. Không sửa kỳ phí về trạng thái chưa trả: job thu phí sẽ trừ tiền khách thêm lần nữa.
-- **Giới hạn:** Policy chết đúng lúc đã ghi DB mà chưa kịp đếm, hoặc Prometheus ngừng hơn 1 giờ, thì cảnh báo không bật. Dòng log vẫn có.
+- **Giới hạn:** Policy chết sau khi ghi DB mà chưa kịp đếm, hoặc đã đếm mà chưa tới lần đo kế tiếp (tối đa 15 giây), hoặc Prometheus ngừng hơn 1 giờ, thì cảnh báo không bật. Dòng log vẫn có.
 
 ## PaymentReconciliationLate
 
@@ -116,7 +116,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   ```
 
 - **Làm gì:**
-  - `attempts` tăng dần: AI Service hoặc Payment không trả lời. Khôi phục nó; job tự thử lại lúc `next_attempt_at`.
+  - `attempts` tăng dần: Policy không gọi được AI Service, **hoặc không lấy được token từ Keycloak**. Log WARN "không sẵn sàng" ghi loại lỗi trong ngoặc: có chữ `Authorization` là Keycloak (chết, hoặc sai secret của `policy-service`), còn lại là AI. Khôi phục đúng hệ thống đó; job tự thử lại lúc `next_attempt_at`. Payment chết không làm `attempts` tăng: hồ sơ vẫn được thẩm định, chỉ thiếu dữ liệu giao dịch.
   - `attempts` đứng yên mà vẫn `OCR_PENDING`: AI đang đọc hóa đơn hoặc hàng đợi OCR dài. Xem log và tải máy của AI Service.
   - `next_attempt_at` đã qua lâu mà không có gì đổi: job không chạy. Xem log `ClaimSubmissionJob`, rồi thread dump như ở `OutboxStuck`.
 - **Cảnh báo tắt không có nghĩa là hồ sơ đã xong.** Sau 8 lần thử (khoảng 43 phút) hồ sơ thành `FAILED` với `failure_code = 'AI_UNAVAILABLE'` và người nộp phải nộp lại. Đếm số hồ sơ như vậy trước khi đóng sự cố:
@@ -134,12 +134,13 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
   | `name` | Ảnh hưởng |
   | --- | --- |
-  | `ai-service-ocr` | Người nộp hồ sơ nhận lỗi 503, hồ sơ chưa được tạo |
-  | `ai-service-assess` | Hồ sơ đã nhận bị hẹn lại, thẩm định chậm |
+  | `ai-service-ocr` | Người đang nộp nhận lỗi 503, hồ sơ chưa được tạo. Hồ sơ đã nhận mà chưa đọc xong hóa đơn thì bị hẹn lại, hết 8 lần thử là `FAILED` |
+  | `ai-service-assess` | Hồ sơ đã đọc xong hóa đơn bị hẹn lại, hết 8 lần thử là `FAILED` |
   | `payment-service` | Hồ sơ vẫn được thẩm định nhưng thiếu dữ liệu hành vi giao dịch |
 
-- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ và lần thử).
-- **Làm gì:** khôi phục hệ thống được gọi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
+- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ, lần thử, và loại lỗi trong ngoặc).
+- **Kiểm Keycloak trước.** Policy cần token của Keycloak cho cả ba breaker. Keycloak chết hoặc sai secret của `policy-service` thì breaker mở dù AI và Payment vẫn khỏe. Dấu hiệu: loại lỗi có chữ `Authorization`. `CallNotPermittedException` chỉ nói breaker đã mở; xem các dòng ngay trước đó để thấy lỗi gốc.
+- **Làm gì:** khôi phục hệ thống gây lỗi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
 - **Không được làm gì:** không khởi động lại Policy để "đóng" breaker khi hệ thống kia chưa sống: hồ sơ lại lần lượt chờ hết timeout. Không sửa trạng thái hồ sơ bằng tay.
 - **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật. Cảnh báo cũng **tự tắt dù hệ thống kia vẫn chết** khi 5 phút liền không có ai gọi: từ lần thử thứ tư, hồ sơ chờ 10 phút mới thử lại. Cả hai trường hợp thì `ClaimSubmissionWaiting` là dấu hiệu.
 
