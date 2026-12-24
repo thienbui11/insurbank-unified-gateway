@@ -1,5 +1,7 @@
 package com.insurbank.payment.config;
 
+import com.insurbank.payment.adapter.out.bank.MeteredCoreBank;
+import com.insurbank.payment.adapter.out.bank.MockCoreBankAdapter;
 import com.insurbank.payment.application.port.in.CreateManualPaymentUseCase;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
 import com.insurbank.payment.application.port.in.ExecuteDisbursementUseCase;
@@ -27,12 +29,16 @@ import com.insurbank.payment.application.service.ReconcileDisbursementsService;
 import com.insurbank.payment.application.service.ReconcilePaymentsService;
 import com.insurbank.payment.application.service.ReconciliationSettings;
 import com.insurbank.payment.infrastructure.id.UuidV7Generator;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -74,6 +80,26 @@ public class PaymentConfig {
     @Bean
     IdGenerator idGenerator(Clock clock) {
         return new UuidV7Generator(clock);
+    }
+
+    /**
+     * Bean {@link CoreBankPort} duy nhất: adapter đã bọc {@link MeteredCoreBank}. Adapter không tự là bean, nếu không sẽ có
+     * hai bean cùng kiểu và chỗ inject có thể nhận nhầm bản không được đo. Adapter ngân hàng thật cũng tạo và bọc ở đây.
+     *
+     * <p>Profile mặc định cố ý không có bean này: thiếu adapter thật thì ứng dụng không khởi động, thay vì âm thầm dùng
+     * ngân hàng giả.
+     */
+    @Bean
+    @Profile({"local", "test"})
+    CoreBankPort coreBank(
+            JdbcTemplate jdbc,
+            PlatformTransactionManager txManager,
+            IdGenerator ids,
+            Clock clock,
+            MeterRegistry meters,
+            @Value("${insurbank.mock-bank.lost-response-account-refs:}") Set<String> lostResponseAccountRefs) {
+        return new MeteredCoreBank(
+                new MockCoreBankAdapter(jdbc, txManager, ids, clock, lostResponseAccountRefs), meters);
     }
 
     @Bean

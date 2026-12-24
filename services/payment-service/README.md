@@ -34,6 +34,10 @@ Every endpoint checks the JWT itself, even behind the Gateway. Each group of end
 
 A request rejected for a missing scope (`403`) never reaches the use case: nothing is debited and no idempotency key is stored.
 
+### Bank call metrics
+
+`MeteredCoreBank` wraps the bank adapter and records the timer `payment.bank.calls{operation, outcome}` (`debit`, `credit`, `inquire`, `inquire_credit`), so a real bank adapter is measured without changing it. It returns the bank's answer and rethrows the bank's exception untouched, and it swallows its own recording errors: the use case treats any exception as "we do not know whether the money moved", so a metrics failure after a successful debit would otherwise turn a collected premium into `UNKNOWN`.
+
 ### Scheduled jobs
 
 Every `@Scheduled` job has its own platform thread, so reconciliation waiting for a slow bank never delays the outbox relay. Spring Boot's default scheduler with virtual threads runs all fixed-delay jobs on a single thread; `SlowJobIsolationIT` reproduces that stall and `SchedulerPoolSizeTest` fails when a job is added without a thread for it.

@@ -142,7 +142,7 @@ class SlowJobIsolationIT extends AbstractKafkaIT {
 
         @Bean
         @Primary
-        SlowInquiryBank slowInquiryBank(@Qualifier("mockCoreBankAdapter") CoreBankPort bank) {
+        SlowInquiryBank slowInquiryBank(@Qualifier("coreBank") CoreBankPort bank) {
             return new SlowInquiryBank(bank);
         }
     }

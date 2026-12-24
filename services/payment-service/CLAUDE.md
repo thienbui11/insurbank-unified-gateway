@@ -137,6 +137,7 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Ngân hàng giả lập (`mock_core_bank`, chỉ profile local/test)
 
+- Bean `coreBank` (`PaymentConfig`) = `MockCoreBankAdapter` bọc trong `MeteredCoreBank`, là bean `CoreBankPort` duy nhất. `MeteredCoreBank` ghi timer `payment.bank.calls{operation, outcome}` và **nuốt lỗi của chính việc ghi số liệu**: để lỗi đó lọt ra thì `BankDebitStep` ghi `UNKNOWN` cho một lần thu đã thành công. Adapter thật cũng phải được bọc như vậy.
 - `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request` cho trích nợ, `credit_request` cho ghi có, V9). Ghi có: tài khoản `FROZEN`/`CLOSED` → `ACCOUNT_BLOCKED`, sổ cái chiều `C`, nhóm `CLAIM_PAYOUT`. `inquire` đọc `debit_request`; lệnh quá `expiresAt` bị từ chối và không ghi bản ghi.
 - `insurbank.mock-bank.lost-response-account-refs` (mặc định rỗng): với các tài khoản này ngân hàng giả lập commit lệnh trừ rồi ném `SimulatedLostResponseException`, để test end-to-end đi qua luồng `UNKNOWN` → đối soát. Chỉ tồn tại cùng ngân hàng giả lập (profile `local`/`test`).
 - Trừ số dư: `SELECT ... FOR UPDATE` trên `account` (dòng nóng), hoặc UPDATE có điều kiện `WHERE balance >= :amt`. `CHECK (balance >= 0)` là lưới an toàn cuối.
