@@ -40,6 +40,9 @@ import org.springframework.web.client.RestClientException;
  * <ul>
  *   <li>Hai {@code RestClient}: {@code fast} cho OCR (timeout ngắn), {@code slow} cho {@code POST /v1/claims/assess}
  *       (AI giới hạn bước LLM ở 90 s nên bên gọi chờ lâu hơn trần đó).</li>
+ *   <li>Hai circuit breaker theo cùng ranh giới. Ở trạng thái nửa mở breaker chỉ cho vài lời gọi thử; dùng chung thì một
+ *       cuộc thẩm định giữ một lượt tới hai phút, trong lúc đó mọi lần nộp ảnh bị từ chối dù AI đã khỏe. Đổi lại mỗi
+ *       breaker tự đếm lỗi của mình: OCR lỗi không làm thẩm định ngừng gọi và ngược lại.</li>
  *   <li>Mọi lời gọi đi qua token client-credentials của Policy: job OCR, thẩm định và proxy OCR cùng một chủ sở hữu
  *       bên AI, nên AI cho đọc lại job của chính Policy và chặn mọi chủ sở hữu khác.</li>
  *   <li>Lỗi tạm thời (mạng, timeout, 5xx, 429, token) → {@link ExternalServiceUnavailableException}, được circuit
@@ -55,19 +58,22 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
 
     private final RestClient fast;
     private final RestClient slow;
-    private final CircuitBreaker breaker;
+    private final CircuitBreaker ocrBreaker;
+    private final CircuitBreaker assessBreaker;
     private final ClaimAssessmentJson assessments;
     private final ObjectMapper json;
 
     public AiServiceClient(
             RestClient fast,
             RestClient slow,
-            CircuitBreaker breaker,
+            CircuitBreaker ocrBreaker,
+            CircuitBreaker assessBreaker,
             ClaimAssessmentJson assessments,
             ObjectMapper json) {
         this.fast = Objects.requireNonNull(fast);
         this.slow = Objects.requireNonNull(slow);
-        this.breaker = Objects.requireNonNull(breaker);
+        this.ocrBreaker = Objects.requireNonNull(ocrBreaker);
+        this.assessBreaker = Objects.requireNonNull(assessBreaker);
         this.assessments = Objects.requireNonNull(assessments);
         this.json = Objects.requireNonNull(json);
     }
@@ -88,7 +94,7 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
             }
         }, imageHeaders));
         parts.add("invoiceType", type.name());
-        return call(() -> fast.post()
+        return call(ocrBreaker, () -> fast.post()
                 .uri("/v1/ocr/invoices")
                 .contentType(MediaType.MULTIPART_FORM_DATA)
                 .body(parts)
@@ -107,7 +113,7 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
 
     @Override
     public OcrJobState state(UUID jobId) {
-        return call(() -> fast.get()
+        return call(ocrBreaker, () -> fast.get()
                 .uri("/v1/ocr/jobs/{jobId}", jobId)
                 .exchange((request, response) -> {
                     HttpStatusCode status = response.getStatusCode();
@@ -144,7 +150,7 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
 
     @Override
     public Optional<OcrJobDocument> document(UUID jobId) {
-        return call(() -> fast.get()
+        return call(ocrBreaker, () -> fast.get()
                 .uri("/v1/ocr/jobs/{jobId}", jobId)
                 .exchange((request, response) -> {
                     HttpStatusCode status = response.getStatusCode();
@@ -166,7 +172,7 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
     @Override
     public AssessOutcome assess(AssessRequest r) {
         String body = assessBody(r);
-        return call(() -> slow.post()
+        return call(assessBreaker, () -> slow.post()
                 .uri("/v1/claims/assess")
                 .header("Idempotency-Key", r.idempotencyKey())
                 .contentType(MediaType.APPLICATION_JSON)
@@ -224,7 +230,7 @@ public class AiServiceClient implements InvoiceOcrPort, ClaimAssessmentPort {
 
     // ------------------------------------------------------------------ hạ tầng
 
-    private <T> T call(Supplier<T> request) {
+    private static <T> T call(CircuitBreaker breaker, Supplier<T> request) {
         try {
             return breaker.executeSupplier(() -> {
                 try {

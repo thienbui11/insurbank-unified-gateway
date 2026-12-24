@@ -61,7 +61,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 - Tự duyệt khi đồng thời: AI `APPROVE`/`PARTIAL`, Fraud Score < 30, số đề xuất dương, có điều khoản trích dẫn, `behavior_status = PROVIDED`, `invoice_check = VERIFIED`. Thiếu dữ liệu ngân hàng hay chưa xác minh được hóa đơn không bao giờ được coi là "sạch".
 - Người duyệt (`ReviewClaimService`): khóa `claim_submission` FOR UPDATE rồi mới gọi lõi; số tiền chỉ hạ, trần `coveredAmount`; SIU (≥ 60) không duyệt được; `AWAITING_REVIEW` mới duyệt được (409 nếu khác).
 - Lỗi tạm thời (mạng, 5xx, 429, token, mạch mở) → `ExternalServiceUnavailableException` → backoff 10 s, 30 s, 2 phút, 10 phút; quá 8 lần `FAILED` (`AI_UNAVAILABLE`). AI 409 (OCR chưa xong) hẹn lại không tính lần; AI 400/422 → `FAILED` với mã của AI.
-- Client HTTP (`adapter.out.ai.AiServiceClient`, `adapter.out.payment.PaymentBehaviorClient`, nối ở `ClaimSubmissionConfig`): token client-credentials của chính Policy (registration `policy-service`, principal cố định, cache), `BufferingClientHttpRequestFactory` vì AI đòi `Content-Length` cho multipart, timeout riêng (OCR 10 s, assess 120 s, Payment 5 s), circuit breaker Resilience4j. Không dùng `MultipartBodyBuilder` (cần Reactive Streams).
+- Client HTTP (`adapter.out.ai.AiServiceClient`, `adapter.out.payment.PaymentBehaviorClient`, nối ở `ClaimSubmissionConfig`): token client-credentials của chính Policy (registration `policy-service`, principal cố định, cache), `BufferingClientHttpRequestFactory` vì AI đòi `Content-Length` cho multipart, timeout riêng (OCR 10 s, assess 120 s, Payment 5 s), circuit breaker Resilience4j riêng cho OCR (`ai-service-ocr`), thẩm định (`ai-service-assess`) và Payment. Không gộp hai breaker của AI: lúc nửa mở chỉ có 2 lượt gọi thử, một cuộc thẩm định giữ một lượt tới 120 s làm mọi lần nộp ảnh nhận 503. Không dùng `MultipartBodyBuilder` (cần Reactive Streams).
 - Policy không lưu ảnh và JSON OCR; `GET /v1/claims/{id}/ocr` đọc thẳng từ AI (410 `OCR_RESULT_PURGED`). `assessment` (JSONB) là nguyên văn báo cáo AI để kiểm toán.
 - `claimId` = `CLM-<năm>-<12 hex cuối của UUIDv7>`. Job đặt `correlation_id` = claimId vào MDC và header `X-Correlation-Id` khi gọi AI/Payment.
 
@@ -109,7 +109,7 @@ V1-V7 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
 
 ## Test
 
-- Unit: domain, service (kho giả `InMemoryPolicyStore` ghi số transaction cho từng lần ghi; `FakeClaimServices` cho OCR, thẩm định, Payment), consumer mapping, Avro converter.
+- Unit: domain, service (kho giả `InMemoryPolicyStore` ghi số transaction cho từng lần ghi; `FakeClaimServices` cho OCR, thẩm định, Payment), consumer mapping, Avro converter; `AiCircuitBreakerTest` chạy client AI như production nối, với `ServiceStubs` và đồng hồ chỉnh được.
 - IT (`mvn verify`):
   - `DuePremiumScanIT`: 8 pod × 40 kỳ → mỗi kỳ đúng 1 `PremiumDue`; bỏ qua ngay khi hợp đồng đang bị khóa.
   - `PaymentResultIT`: GRACE → ACTIVE; 10 lần giao lặp đồng thời được xử lý 1 lần; inbox rollback khi lệch dữ liệu; job mất hiệu lực.
