@@ -101,7 +101,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client.
 - Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`. Listener chạy luồng thường, không luồng ảo (`KafkaConsumerConfig`): trên Java 21 luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod.
 - `KafkaConsumerConfig` chỉ được có **một** bean `ContainerCustomizer`: Spring Boot lấy bằng `getIfUnique()`, thêm bean thứ hai thì nó bỏ qua cả hai và listener quay lại luồng ảo. Muốn thêm tùy chỉnh thì sửa bean `listenerContainerCustomizer`.
-- Đổi tên hoặc bỏ một số liệu thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm). Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
+- Đổi tên hoặc bỏ một số liệu, hay một giá trị nhãn mà rule lọc theo, thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm). Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
 - Topic mới phải có trong `kafka-init` của Compose; vòng lặp ở đó tự tạo kèm `.DLT`.
 - Job `@Scheduled`: mỗi job một luồng thường, bean `taskScheduler` + `spring.task.scheduling.pool.size`. Thêm job thì tăng pool (`SchedulerPoolSizeTest` kiểm). Không bỏ bean này: scheduler mặc định khi bật luồng ảo chạy mọi job `fixedDelay` trên một luồng, một job chờ AI/ngân hàng là outbox đứng.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.

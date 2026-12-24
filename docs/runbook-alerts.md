@@ -9,9 +9,9 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
 ## ServiceDown
 
-- **Nghĩa là gì:** Prometheus không lấy được số liệu của một service trong 1 phút. Service đã chết, hoặc còn sống nhưng trả lời quá 14 giây.
+- **Nghĩa là gì:** Prometheus không lấy được số liệu của một service trong 1 phút. Service đã chết, hoặc còn sống nhưng trả lời quá 14 giây. DB hỏng thường **không** gây ra cảnh báo này mà gây `BusinessMetricUnreadable`.
 - **Xem ở đâu:** ô *Services*; `/actuator/health` của service; log của service.
-- **Làm gì:** service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
+- **Làm gì:** tiến trình còn chạy thì xem DB và thread dump trước khi khởi động lại. Service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
 - **Không được làm gì:** không xóa payment `PROCESSING` để "dọn" trước khi chạy lại.
 
 ## OutboxStuck
@@ -24,8 +24,10 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   FROM payment.outbox_event WHERE status = 'NEW' ORDER BY created_at LIMIT 10;  -- Policy: policy.outbox_event
   ```
 
-- **Làm gì:** khôi phục Kafka hoặc Schema Registry. Relay tự gửi tiếp theo đúng thứ tự, không cần thao tác nào khác.
-- **Không được làm gì:** không tự chép sự kiện sang Kafka rồi đánh dấu `SENT`: sai thứ tự theo hợp đồng.
+- **Làm gì:**
+  - Có `retry`: khôi phục Kafka hoặc Schema Registry. Relay tự gửi tiếp, sự kiện cũ trước, không cần thao tác nào khác.
+  - Không có `retry`: lấy thread dump (`jcmd <pid> Thread.print`), tìm các luồng `scheduling-` để biết job nào đang chiếm chỗ, rồi khởi động lại service. An toàn: sự kiện vẫn `NEW`, gửi trùng thì inbox bên nhận bỏ qua.
+- **Không được làm gì:** không tự chép sự kiện sang Kafka rồi đánh dấu `SENT`: chỉ cần sai `eventId` là inbox bên nhận không nhận ra bản trùng.
 
 ## OutboxEventFailed
 
@@ -55,7 +57,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
 ## KafkaPartitionStalled
 
-- **Nghĩa là gì:** còn message chờ nhưng offset đã commit đứng yên. Hoặc một message bị thử lại mãi, hoặc không còn consumer nào. Mọi message phía sau trong partition đó cũng phải chờ. Báo sau khoảng 5 phút.
+- **Nghĩa là gì:** còn message chờ nhưng offset đã commit đứng yên. Hoặc một message bị thử lại mãi, hoặc không còn consumer nào. Mọi message phía sau trong partition đó cũng phải chờ. Báo sau khoảng 5 phút kể từ lúc partition đứng lại.
 - **Xem ở đâu:** ô *Consumer lag*; nhãn `topic`, `partition`, `consumergroup` của cảnh báo; log của service consumer (lặp lại cùng một offset); Kafka UI ở <http://localhost:8090> để đọc message tại offset đó.
 - **Làm gì:** đọc lỗi trong log trước. Phụ thuộc chết (DB, Redis) thì khôi phục, consumer tự chạy tiếp. Topic `.DLT` không tồn tại thì tạo topic: message hỏng sẽ tự chuyển sang đó. Lỗi code thì sửa và triển khai lại; offset chưa commit nên không mất message.
 - **Không được làm gì:** không nhảy offset bằng tay khi chưa biết message đó là lệnh tiền nào: nhảy qua một `ClaimApproved` là khách không được chi, nhảy qua một `PaymentSucceeded` là hợp đồng có thể mất hiệu lực dù khách đã trả.
@@ -64,12 +66,25 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
 - **Nghĩa là gì:** một message không xử lý được đã chuyển sang topic `.DLT` trong 1 giờ qua. Partition vẫn chạy tiếp, nhưng việc của message đó **chưa được làm**. Prometheus vừa chạy lần đầu mà topic đã có message cũ thì cũng báo trong 1 giờ.
 - **Xem ở đâu:** ô *Dead-letter messages* (đếm cả message cũ, nên vẫn thấy sau khi cảnh báo tắt); Kafka UI, đọc header `kafka_dlt-exception-message` và topic, partition, offset gốc.
-- **Làm gì:** tìm bên gửi message hỏng, sửa, rồi gửi lại message đúng vào topic gốc với **cùng `eventId`, cùng key**. Gửi lại an toàn: consumer có inbox (`processed_event`), sự kiện đã xử lý rồi thì bị bỏ qua.
-- **Không được làm gì:** không sinh `eventId` mới khi phát lại: inbox sẽ không nhận ra sự kiện cũ. Không xóa topic `.DLT` khi chưa đối chiếu hết message.
+- **Làm gì:** header lỗi cho biết message thuộc loại nào. Hai loại xử lý ngược nhau:
+  - **Hệ thống cố ý từ chối.** `ClaimApproved` có quyết định không được chi hoặc Fraud Score từ 60 trở lên; `PaymentSucceeded`, `PaymentFailed` không khớp kỳ phí (hợp đồng, số kỳ, số tiền). Đây là chốt chặn cuối đang làm đúng việc: **không phát lại**. Chuyển cho người duyệt hồ sơ hoặc SIU; với `PaymentSucceeded` thì đối chiếu với `payment.payment`, vì tiền của khách có thể đã bị trừ sai và phải hoàn.
+  - **Lỗi kỹ thuật** (không giải mã được, thiếu field, hoặc consumer có lỗi mà nội dung message vẫn đúng). Sửa code trước, rồi phát lại từ chính dòng outbox của bên gửi để giữ nguyên `eventId`, key và nội dung. Payment dọn dòng `SENT` sau 7 ngày.
+
+    ```sql
+    UPDATE payment.outbox_event SET status = 'NEW' WHERE id = '<eventId>' AND status = 'SENT';  -- Policy: policy.outbox_event
+    ```
+
+    An toàn: consumer có inbox (`processed_event`), sự kiện đã xử lý rồi thì bị bỏ qua.
+- **Không được làm gì:**
+  - Không sửa tay số tiền, quyết định, Fraud Score hay tài khoản để message "qua được". Làm vậy là chi một hồ sơ mà quy tắc SIU đã chặn, hoặc che một lần trừ tiền sai.
+  - Không sinh `eventId` mới khi phát lại: inbox sẽ không nhận ra sự kiện cũ.
+  - Không xóa topic `.DLT` khi chưa đối chiếu hết message.
 
 ## BusinessMetricUnreadable
 
-- **Nghĩa là gì:** service còn sống nhưng không đọc được số liệu nghiệp vụ trong 2 phút, gần như luôn là do DB của nó. Trong lúc này `OutboxStuck` và `PaymentReconciliationLate` của service đó **không thể bật**: không có cảnh báo nào không có nghĩa là mọi thứ ổn.
+- **Nghĩa là gì:** nơi cung cấp số liệu còn sống nhưng không đọc được số liệu nghiệp vụ trong 2 phút. Không có cảnh báo nào khác lúc này **không có nghĩa là mọi thứ ổn**:
+  - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck` và `PaymentReconciliationLate` của service đó không thể bật.
+  - `job="kafka"`: kafka-exporter trả lời nhưng không có số liệu lag của group nào. `KafkaPartitionStalled` không thể bật. Kafka vừa tạo mới mà chưa service nào chạy thì cũng báo.
 - **Xem ở đâu:** nhãn `job`; `/actuator/health`; log có lỗi lấy kết nối từ pool.
-- **Làm gì:** khôi phục DB. Sau đó xem lại hai ô *Oldest...* trên dashboard, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
+- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại hai ô *Oldest...* trên dashboard, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
 - **Không được làm gì:** không coi đây là lỗi của phần giám sát rồi bỏ qua.
