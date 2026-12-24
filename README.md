@@ -59,6 +59,7 @@ In priority order:
 | Calling the bank inside a DB transaction | Two short transactions around the bank call; a timeout becomes `UNKNOWN` and is never retried automatically | [0007](docs/adr/0007-auto-debit-two-short-transactions.md) |
 | Lost or duplicated events | Transactional outbox with a relay, inbox (`processed_event`) on the consumer side, retry + DLT | [0005](docs/adr/0005-transactional-outbox-inbox.md), [0011](docs/adr/0011-kafka-error-handling-and-relay.md) |
 | Payments stuck in `UNKNOWN` / `PROCESSING` | Reconciliation job that only inquires the bank and never re-debits; debit instructions expire after 2 minutes | [0012](docs/adr/0012-payment-reconciliation.md) |
+| Failures nobody notices | Alert rules unit-tested with data from a real incident; consumer lag from committed offsets, so a message retried forever is visible; one runbook section per alert | [0018](docs/adr/0018-tested-alert-rules-and-committed-lag.md) |
 | Manual collection without trusting client data | `POST /v1/payments` only re-collects a failed installment, using the account and amount of that failed payment | [0013](docs/adr/0013-manual-api-recollects-failed-installments.md) |
 
 ## Repository layout
@@ -76,7 +77,7 @@ insurbank-unified-gateway/
 ├── infra/
 │   ├── docker/                    # docker-compose.yml for local infrastructure
 │   ├── k8s/                       # Kustomize base + overlays (weeks 9-10)
-│   └── observability/             # Prometheus, Grafana
+│   └── observability/             # Prometheus alert rules + tests, Grafana dashboards
 ├── tests/
 │   └── e2e/                       # end-to-end tests: real service jars + Testcontainers
 ├── mock-data/                     # policy rules, price list, 12 claim cases, seed SQL
@@ -97,6 +98,7 @@ Requirements: Docker 24+, Java 21, Maven 3.9+, Python 3.12, [uv](https://docs.as
 cp .env.example .env                 # replace every change-me value (Windows: copy .env.example .env)
 make infra-up                        # PostgreSQL x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI, Keycloak
 make infra-up-llm                    # adds Ollama (fallback Vision LLM); then `ollama pull qwen3-vl:8b-instruct` (~6 GB)
+make infra-up-obs                    # adds Prometheus, Grafana and kafka-exporter
 make infra-ps
 make infra-down
 ```
@@ -112,8 +114,10 @@ make infra-down
 | Kafka UI | 8090 | Browse topics and messages |
 | Keycloak 26 | 9000 | Realm `insurbank` imported from `infra/keycloak/insurbank-realm.json` on first start; admin console with `KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` |
 | Ollama | 11434 | `llm` profile |
+| Prometheus | 9090 (localhost only) | `observability` profile; firing alerts at <http://localhost:9090/alerts> |
+| Grafana | 3000 (localhost only) | `observability` profile; dashboard *Money flow*, user `admin` with `GRAFANA_ADMIN_PASSWORD` |
 
-Docker Compose stops with "required variable ... is missing" until every variable it needs is set in `.env`, including the Keycloak secrets and demo passwords added in week 10.
+Docker Compose stops with "required variable ... is missing" until every variable it needs is set in `.env`, including the Keycloak secrets and demo passwords added in week 10 and `GRAFANA_ADMIN_PASSWORD` added in week 11 (needed even without the `observability` profile).
 
 Build each service:
 
@@ -123,6 +127,7 @@ make build-policy
 make build-gateway
 make test-ai           # uv run pytest in services/ai-intelligent-service
 make e2e               # package Payment + Policy, then run tests/e2e (needs Docker, not infra-up)
+make observability-test   # unit-test the alert rules, check dashboards and runbook (needs Docker)
 ```
 
 On Windows without `make`, run the Maven commands listed in [tests/e2e/README.md](tests/e2e/README.md).

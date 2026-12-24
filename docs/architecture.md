@@ -187,7 +187,8 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 ## 9. Quan sát (Observability)
 
 - Log JSON có `correlation_id`, `trace_id` (MDC bên Java, structlog bên Python).
-- Metrics Micrometer / prometheus-client: độ trễ gọi ngân hàng, số payment `UNKNOWN`, độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), token LLM, tỉ lệ parse lỗi.
+- Metrics Micrometer ở `/actuator/prometheus`, Prometheus đọc mỗi 15 giây: độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), tuổi payment và lệnh chi chờ đối soát. Lag của consumer đo từ offset đã commit ở broker bằng kafka-exporter (ADR-0018). Chưa có, làm tiếp ở tuần 11: độ trễ gọi ngân hàng, circuit breaker, token và tỉ lệ parse lỗi của LLM.
+- Cảnh báo là file rule có test (`infra/observability/prometheus`), cách xử lý ở [runbook](runbook-alerts.md). Dashboard Grafana "Money flow" nạp từ repo. Chưa có Alertmanager nên chưa ai được nhắn tin.
 - Tracing OpenTelemetry (W3C `traceparent` truyền qua header Kafka).
 
 ## 10. Câu hỏi còn mở

@@ -3,6 +3,7 @@ ENV_FILE ?= .env
 COMPOSE = docker compose -f infra/docker/docker-compose.yml --env-file $(ENV_FILE)
 # promtool trong đúng image Prometheus mà Compose chạy, để số bản chỉ nằm ở một chỗ
 PROMTOOL = $(COMPOSE) run --rm --no-deps -T --entrypoint promtool prometheus
+PYTHON ?= python
 
 .PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
         build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
@@ -31,7 +32,8 @@ infra-ps: ## Trạng thái container
 infra-logs: ## Theo dõi log
 	$(COMPOSE) logs -f --tail=100
 
-observability-test: ## Kiểm cấu hình Prometheus và chạy test của rule cảnh báo (cần Docker, không cần make infra-up)
+observability-test: ## Test rule cảnh báo, kiểm dashboard và runbook (cần Docker, không cần make infra-up)
+	$(PYTHON) infra/observability/check.py
 	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
 	$(PROMTOOL) check rules /etc/prometheus/rules/insurbank.yml
 	$(PROMTOOL) test rules /etc/prometheus/tests/insurbank_test.yml

@@ -33,12 +33,15 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | `mock-data/` | Dữ liệu **giả lập**: seed SQL, 12 ca bồi thường `golden_cases.json` |
 | `tests/e2e` | Test end-to-end (Maven riêng): chạy jar thật của Policy + Payment (2 tiến trình mỗi service) trên Testcontainers; AI là stub HTTP (`E2eAiStub`), Keycloak là `E2eIssuer`. Không import code service, chỉ đọc DB/Kafka |
 | `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Keycloak (host **9000**), Ollama |
+| `infra/observability/` | Prometheus (9090), Grafana (3000), kafka-exporter, bật bằng profile `observability`. `prometheus/rules` là cảnh báo, `prometheus/tests` là test của chúng, `grafana/dashboards` là dashboard; mỗi cảnh báo có một mục trong `docs/runbook-alerts.md` (ADR-0018) |
 | `infra/keycloak/insurbank-realm.json` | Realm `insurbank`: client `insurbank-web` (Gateway), `policy-service` (service account), người dùng demo `officer`, `reviewer`; vai trò `claims-submitter`, `claims-approver`, `payments-collector` (thu tay, không gán cho người dùng demo). Secret là placeholder `${...}` lấy từ `.env` |
 
 ## Lệnh
 
 ```bash
 make infra-up                                   # hạ tầng local (cần .env, copy từ .env.example)
+make infra-up-obs                               # thêm Prometheus, Grafana, kafka-exporter
+make observability-test                         # test rule cảnh báo, kiểm dashboard và runbook (cần Docker)
 mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
 mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)
 mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
@@ -97,6 +100,9 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Lỗi HTTP theo RFC 9457 `ProblemDetail` (`type` = `https://insurbank.dev/problems/<ma-loi>`), không lộ stack trace hay SQL.
 - Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client.
 - Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`. Listener chạy luồng thường, không luồng ảo (`KafkaConsumerConfig`): trên Java 21 luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod.
+- `KafkaConsumerConfig` chỉ được có **một** bean `ContainerCustomizer`: Spring Boot lấy bằng `getIfUnique()`, thêm bean thứ hai thì nó bỏ qua cả hai và listener quay lại luồng ảo. Muốn thêm tùy chỉnh thì sửa bean `listenerContainerCustomizer`.
+- Đổi tên hoặc bỏ một số liệu thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm). Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
+- Topic mới phải có trong `kafka-init` của Compose; vòng lặp ở đó tự tạo kèm `.DLT`.
 - Job `@Scheduled`: mỗi job một luồng thường, bean `taskScheduler` + `spring.task.scheduling.pool.size`. Thêm job thì tăng pool (`SchedulerPoolSizeTest` kiểm). Không bỏ bean này: scheduler mặc định khi bật luồng ảo chạy mọi job `fixedDelay` trên một luồng, một job chờ AI/ngân hàng là outbox đứng.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
 - Cập nhật `contracts/openapi/<service>.yaml` cùng PR khi thêm/sửa endpoint.
