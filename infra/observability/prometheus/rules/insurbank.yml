@@ -92,6 +92,16 @@ groups:
           summary: "{{ $labels.topic }} received a message"
           runbook: docs/runbook-alerts.md#deadletterreceived
 
+      # Theo lời gọi bị từ chối, không theo trạng thái breaker: Resilience4j chỉ rời "open" khi có lời gọi tiếp theo, nên
+      # breaker đứng ở "open" dù hệ thống kia đã sống lại. increase() trên 5 phút không mất vì một lần scrape hỏng.
+      - alert: CircuitBreakerRejecting
+        expr: sum by (job, name) (increase(resilience4j_circuitbreaker_not_permitted_calls_total[5m])) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} stopped calling {{ $labels.name }} after repeated failures"
+          runbook: docs/runbook-alerts.md#circuitbreakerrejecting
+
       # Gauge trả NaN khi DB lỗi, và "NaN > 60" là sai: không có rule này thì các rule trên im lặng đúng lúc DB chết.
       # x != x chỉ đúng khi x là NaN. Vế cuối: kafka-exporter không tới được broker vẫn trả 200, chỉ thiếu số liệu lag.
       - alert: BusinessMetricUnreadable

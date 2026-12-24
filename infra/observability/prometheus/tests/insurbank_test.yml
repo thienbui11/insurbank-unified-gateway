@@ -391,3 +391,42 @@ tests:
               summary: kafka is up but its business metrics cannot be read
               runbook: docs/runbook-alerts.md#businessmetricunreadable
       - { eval_time: 6m, alertname: BusinessMetricUnreadable, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- CircuitBreakerRejecting
+  - name: AI không trả lời nên breaker OCR từ chối ba lời gọi, breaker khác vẫn bình thường
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", kind="not_permitted"}'
+        values: '0x8 3x40'
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="payment-service", kind="not_permitted"}'
+        values: '0x50'
+    alert_rule_test:
+      - { eval_time: 2m45s, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+      - eval_time: 3m30s
+        alertname: CircuitBreakerRejecting
+        exp_alerts: &ocr_rejected
+          - exp_labels: { severity: warning, job: policy-service, name: ai-service-ocr }
+            exp_annotations:
+              summary: policy-service stopped calling ai-service-ocr after repeated failures
+              runbook: docs/runbook-alerts.md#circuitbreakerrejecting
+      - { eval_time: 9m, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+
+  - name: breaker đang từ chối thì một lần scrape hỏng không làm tắt cảnh báo
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", kind="not_permitted"}'
+        values: '0x8 3x6 stale 3x30'
+    alert_rule_test:
+      - { eval_time: 4m, alertname: CircuitBreakerRejecting, exp_alerts: *ocr_rejected }
+      - { eval_time: 5m, alertname: CircuitBreakerRejecting, exp_alerts: *ocr_rejected }
+
+  - name: AI đã sống lại nhưng chưa ai gọi, breaker vẫn ghi open thì không báo
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", state="open"}'
+        values: '1x80'
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", kind="not_permitted"}'
+        values: '3x80'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+      - { eval_time: 20m, alertname: CircuitBreakerRejecting, exp_alerts: [] }

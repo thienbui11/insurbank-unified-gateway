@@ -32,6 +32,9 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = "insurbank.outbox.relay.enabled=true")
 class MonitoringContractIT extends AbstractPolicyIT {
 
+    /** Tiền tố của số liệu do service này sinh ra. Khớp bảng {@code OWNERS} trong {@code infra/observability/check.py}. */
+    private static final String[] OWNED_PREFIXES = {"policy_", "outbox_", "resilience4j_"};
+
     @Autowired
     private PrometheusMeterRegistry prometheus;
 
@@ -41,10 +44,12 @@ class MonitoringContractIT extends AbstractPolicyIT {
     @Test
     @DisplayName("Mọi số liệu của service này mà cảnh báo và dashboard dùng đều có thật ở /actuator/prometheus")
     void shouldExposeEveryMetricUsedByAlertsAndDashboards() {
-        SortedSet<String> used = MonitoringFiles.metricNames("policy_", "outbox_");
+        SortedSet<String> used = MonitoringFiles.metricNames(OWNED_PREFIXES);
         assertThat(used)
                 .as("tên đọc được từ rule và dashboard")
-                .contains("outbox_oldest_new_age_seconds");
+                .contains(
+                        "outbox_oldest_new_age_seconds",
+                        "resilience4j_circuitbreaker_not_permitted_calls_total");
 
         String scrape = prometheus.scrape();
 
@@ -56,7 +61,7 @@ class MonitoringContractIT extends AbstractPolicyIT {
     @Test
     @DisplayName("Mọi giá trị nhãn mà rule lọc theo đều có thật: đổi tên giá trị cũng làm cảnh báo im lặng như đổi tên số liệu")
     void shouldExposeEveryLabelValueUsedByAlertsAndDashboards() {
-        Set<LabelMatcher> used = MonitoringFiles.labelMatchers("policy_", "outbox_");
+        Set<LabelMatcher> used = MonitoringFiles.labelMatchers(OWNED_PREFIXES);
         assertThat(used).contains(new LabelMatcher("outbox_relay_events_total", "result", "failed"));
 
         String scrape = prometheus.scrape();

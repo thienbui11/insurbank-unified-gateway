@@ -80,6 +80,21 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   - Không sinh `eventId` mới khi phát lại: inbox sẽ không nhận ra sự kiện cũ.
   - Không xóa topic `.DLT` khi chưa đối chiếu hết message.
 
+## CircuitBreakerRejecting
+
+- **Nghĩa là gì:** trong 5 phút qua Policy đã từ chối gọi một hệ thống khác, vì ít nhất 5 trong 10 lời gọi gần nhất tới đó lỗi tạm thời. Nhãn `name` cho biết hệ thống nào và ai bị ảnh hưởng:
+
+  | `name` | Ảnh hưởng |
+  | --- | --- |
+  | `ai-service-ocr` | Người nộp hồ sơ nhận lỗi 503, hồ sơ chưa được tạo |
+  | `ai-service-assess` | Hồ sơ đã nhận bị hẹn lại, thẩm định chậm |
+  | `payment-service` | Hồ sơ vẫn được thẩm định nhưng thiếu dữ liệu hành vi giao dịch |
+
+- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ và lần thử).
+- **Làm gì:** khôi phục hệ thống được gọi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
+- **Không được làm gì:** không khởi động lại Policy để "đóng" breaker khi hệ thống kia chưa sống: hồ sơ lại lần lượt chờ hết timeout. Không sửa trạng thái hồ sơ bằng tay.
+- **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật; khi đó `ClaimSubmissionWaiting` là dấu hiệu.
+
 ## BusinessMetricUnreadable
 
 - **Nghĩa là gì:** nơi cung cấp số liệu còn sống nhưng không đọc được số liệu nghiệp vụ trong 2 phút. Không có cảnh báo nào khác lúc này **không có nghĩa là mọi thứ ổn**:

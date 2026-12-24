@@ -13,6 +13,9 @@ import com.insurbank.policy.application.port.out.InvoiceOcrPort.OcrJobState;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.support.ServiceStubs;
 import com.insurbank.policy.support.ServiceStubs.Reply;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -47,6 +50,7 @@ class AiCircuitBreakerTest {
 
     private final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-12-23T12:00:00Z"));
     private final CountDownLatch aiFinishesAssessment = new CountDownLatch(1);
+    private final MeterRegistry meters = new SimpleMeterRegistry();
     private AiServiceClient ai;
 
     @BeforeEach
@@ -62,9 +66,11 @@ class AiCircuitBreakerTest {
         OAuth2AuthorizedClientService authorizedClients = new InMemoryOAuth2AuthorizedClientService(registrations);
         ObjectMapper json = new ObjectMapper();
         ClaimSubmissionConfig config = new ClaimSubmissionConfig();
+        CircuitBreakerRegistry breakers = config.circuitBreakers(clock);
+        config.circuitBreakerMetrics(breakers).bindTo(meters);
         ai = config.aiServiceClient(
                 config.serviceTokenManager(registrations, authorizedClients, Duration.ofSeconds(5)),
-                authorizedClients, new ClaimAssessmentJson(json), json, clock, STUBS.baseUrl(),
+                authorizedClients, new ClaimAssessmentJson(json), json, breakers, STUBS.baseUrl(),
                 Duration.ofSeconds(2), Duration.ofSeconds(10), Duration.ofSeconds(60));
     }
 
@@ -129,7 +135,27 @@ class AiCircuitBreakerTest {
         assertThat(ai.assess(assessRequest())).isInstanceOf(AssessOutcome.Assessed.class);
     }
 
+    @Test
+    @DisplayName("Số liệu đếm lời gọi bị từ chối theo từng breaker, có mặt bằng 0 từ khi khởi động")
+    void shouldCountRejectedCallsPerBreaker() {
+        assertThat(rejectedCalls("ai-service-ocr")).isZero();
+        STUBS.ocrSubmitFailure = Reply.problem(503, "unavailable");
+        for (int i = 0; i < CALLS_TO_OPEN; i++) {
+            assertUnavailable(() -> ai.submit(IMAGE, InvoiceType.HOSPITAL));
+        }
+        assertThat(rejectedCalls("ai-service-ocr")).as("AI lỗi nhưng vẫn được gọi").isZero();
+
+        assertRejectedWithoutCallingAi(() -> ai.submit(IMAGE, InvoiceType.HOSPITAL));
+
+        assertThat(rejectedCalls("ai-service-ocr")).isEqualTo(1);
+        assertThat(rejectedCalls("ai-service-assess")).isZero();
+    }
+
     // ------------------------------------------------------------------ hỗ trợ
+
+    private double rejectedCalls(String breaker) {
+        return meters.get("resilience4j.circuitbreaker.not.permitted.calls").tag("name", breaker).counter().count();
+    }
 
     private static void assertUnavailable(ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOf(ExternalServiceUnavailableException.class);
