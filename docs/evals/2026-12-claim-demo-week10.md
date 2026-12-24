@@ -95,5 +95,24 @@ Log cho thấy relay chạy trên luồng riêng và bắt đầu gửi 0,6 giâ
 
 Lượt đo làm lộ thêm hai vấn đề:
 
-1. **`make infra-down` rồi `infra-up` làm mất liên kết tới kết quả OCR cũ, dù giữ volume.** Keycloak không có volume và realm không đặt `id` cố định, nên tài khoản dịch vụ của Policy có `sub` mới. AI gắn job OCR với cặp (`client_id`, `sub`), nên coi Policy là chủ khác: ảnh đã đọc bị đọc lại (khoảng 10 phút mỗi ảnh trên CPU), và mở hồ sơ cũ thì phần OCR nhận 410 với câu "đã được dọn theo hạn lưu", không đúng lý do. Quyết định, số tiền và lệnh chi không đổi. Runbook dặn chạy các ca từ hôm trước, nên trước khi sửa phải dừng bằng `docker compose stop` thay vì `make infra-down`. Lúc đo chưa sửa. **Đã sửa ngày 24/12/2026** ([PR 48](https://github.com/thienbui11/insurbank-unified-gateway/pull/48)): realm đặt `id` cố định cho mọi người dùng, kể cả tài khoản dịch vụ của Policy; thử với Keycloak 26.8.3 thật, xóa rồi tạo lại container thì `sub` giữ nguyên. Khi AI không có job OCR, Policy trả 410 `OCR_RESULT_NOT_FOUND`, tách khỏi trường hợp đã dọn theo hạn lưu. Container Keycloak tạo trước bản sửa vẫn đổi `sub` thêm một lần khi được tạo lại, nên hãy tạo lại nó trước khi chạy các ca cho buổi phỏng vấn. **Chưa thử** mở lại hồ sơ cũ với AI thật sau khi tắt bật hạ tầng.
-2. **Sau khi AI gián đoạn, một cuộc thẩm định dài chặn việc nộp hồ sơ mới.** Circuit breaker `ai-service` dùng chung cho OCR và thẩm định, ở trạng thái nửa mở chỉ cho 2 lời gọi. Khi AI vừa trở lại, một cuộc thẩm định giữ một trong hai lượt cho tới khi xong; lúc đó mọi lần nộp nhận 503 `AI_UNAVAILABLE` dù AI đang khỏe. Lượt này kéo dài khoảng 2 phút rưỡi; với cấu hình mặc định tối đa 120 giây. Không ghi gì vào DB, gửi lại là được. Lúc đo chưa sửa. **Đã sửa ngày 24/12/2026** ([PR 47](https://github.com/thienbui11/insurbank-unified-gateway/pull/47)): OCR và thẩm định có circuit breaker riêng; `AiCircuitBreakerTest` diễn lại tình huống này và kiểm ảnh mới vẫn được nhận trong lúc thẩm định chưa xong. **Chưa thử lại** với AI thật.
+1. **`make infra-down` rồi `infra-up` làm mất liên kết tới kết quả OCR cũ, dù giữ volume.** Keycloak không có volume và realm không đặt `id` cố định, nên tài khoản dịch vụ của Policy có `sub` mới. AI gắn job OCR với cặp (`client_id`, `sub`), nên coi Policy là chủ khác: ảnh đã đọc bị đọc lại (khoảng 10 phút mỗi ảnh trên CPU), và mở hồ sơ cũ thì phần OCR nhận 410 với câu "đã được dọn theo hạn lưu", không đúng lý do. Quyết định, số tiền và lệnh chi không đổi. Runbook dặn chạy các ca từ hôm trước, nên trước khi sửa phải dừng bằng `docker compose stop` thay vì `make infra-down`. Lúc đo chưa sửa. **Đã sửa ngày 24/12/2026** ([PR 48](https://github.com/thienbui11/insurbank-unified-gateway/pull/48)): realm đặt `id` cố định cho mọi người dùng, kể cả tài khoản dịch vụ của Policy; thử với Keycloak 26.8.3 thật, xóa rồi tạo lại container thì `sub` giữ nguyên. Khi AI không có job OCR, Policy trả 410 `OCR_RESULT_NOT_FOUND`, tách khỏi trường hợp đã dọn theo hạn lưu. Container Keycloak tạo trước bản sửa vẫn đổi `sub` thêm một lần khi được tạo lại, nên hãy tạo lại nó trước khi chạy các ca cho buổi phỏng vấn. Đã thử lại với AI thật, xem mục dưới.
+2. **Sau khi AI gián đoạn, một cuộc thẩm định dài chặn việc nộp hồ sơ mới.** Circuit breaker `ai-service` dùng chung cho OCR và thẩm định, ở trạng thái nửa mở chỉ cho 2 lời gọi. Khi AI vừa trở lại, một cuộc thẩm định giữ một trong hai lượt cho tới khi xong; lúc đó mọi lần nộp nhận 503 `AI_UNAVAILABLE` dù AI đang khỏe. Lượt này kéo dài khoảng 2 phút rưỡi; với cấu hình mặc định tối đa 120 giây. Không ghi gì vào DB, gửi lại là được. Lúc đo chưa sửa. **Đã sửa ngày 24/12/2026** ([PR 47](https://github.com/thienbui11/insurbank-unified-gateway/pull/47)): OCR và thẩm định có circuit breaker riêng; `AiCircuitBreakerTest` diễn lại tình huống này và kiểm ảnh mới vẫn được nhận trong lúc thẩm định chưa xong. Đã thử lại với AI thật, xem mục dưới.
+
+### Thử lại PR 47 và PR 48 với AI thật (sáng 24/12/2026)
+
+Cùng máy, cùng model, một lần đo. Policy và Gateway đóng gói từ `main` (`673fd10`), dùng lại DB của hai lượt trên.
+
+**Tạo lại Keycloak không còn làm mất kết quả OCR (PR 48).** Nộp H1 (ảnh đọc thật, 569 giây), dừng mọi service, xóa rồi tạo lại toàn bộ container như `make infra-down` và `make infra-up`, giữ volume, rồi mở lại hồ sơ:
+
+- `sub` của Policy giữ nguyên trên container Keycloak mới; trang vẫn hiện đủ kết quả OCR.
+- Nộp lại đúng ảnh đó thì AI dùng kết quả có sẵn, không đọc lại (số job OCR không tăng).
+- Hồ sơ nộp ngày 23/12, trước bản sửa, báo "không tìm thấy kết quả OCR" thay vì "đã được dọn theo hạn lưu".
+
+**Thẩm định dài không còn chặn nộp hồ sơ mới (PR 47).** Tắt AI giữa lúc đang thẩm định hồ sơ A, nộp 8 lần cho breaker mở, bật lại AI, chờ A được thẩm định lại rồi nộp thêm 8 lần, cách nhau khoảng 5 giây. Chạy cùng kịch bản với Policy trước bản sửa (`a3a41ed`) để đối chứng:
+
+| Trong lúc A đang được thẩm định | Trước PR 47 | Sau PR 47 |
+| --- | --- | --- |
+| Được nhận (202) | 1/8 | **8/8** |
+| Bị từ chối (503 `AI_UNAVAILABLE`) | 7/8, dù AI đang khỏe | 0/8 |
+
+Ở cả hai bản, lần nộp ngay khi AI vừa khỏe lại vẫn nhận 503: breaker còn trong 30 giây mở, đúng thiết kế. Khoảng hẹn thử lại của Policy được rút ngắn bằng tham số dòng lệnh để không phải chờ 2 phút; cấu hình breaker giữ nguyên. Các hồ sơ đều dùng hóa đơn H1 đã chi hôm trước nên không sinh lệnh chi nào.
