@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - "services/payment-service/**"
+      - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
       - "contracts/events/**"
       - "mock-data/seed/payment_seed.sql"
       - ".github/workflows/payment-ci.yml"
   pull_request:
     paths:
       - "services/payment-service/**"
+      - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
       - "contracts/events/**"
       - "mock-data/seed/payment_seed.sql"
       - ".github/workflows/payment-ci.yml"

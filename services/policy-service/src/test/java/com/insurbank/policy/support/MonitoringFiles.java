@@ -1,0 +1,81 @@
+package com.insurbank.policy.support;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.SortedSet;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.yaml.snakeyaml.Yaml;
+
+/**
+ * Đọc tên số liệu mà rule cảnh báo và dashboard Grafana đang dùng ({@code infra/observability}).
+ *
+ * <p>Payment và Policy không chia sẻ code (ADR-0001) nên mỗi service giữ một bản của lớp này.
+ */
+public final class MonitoringFiles {
+
+    private static final Path ROOT = Path.of("..", "..", "infra", "observability");
+    private static final Pattern IDENTIFIER = Pattern.compile("[a-zA-Z_:][a-zA-Z0-9_:]*");
+    /** Nội dung trong dấu nháy là giá trị nhãn, không phải tên số liệu. */
+    private static final Pattern QUOTED = Pattern.compile("\"[^\"]*\"");
+
+    private MonitoringFiles() {}
+
+    /** Mọi tên bắt đầu bằng một trong các tiền tố, lấy từ {@code expr} của rule và dashboard. */
+    public static SortedSet<String> metricNames(String... prefixes) {
+        SortedSet<String> names = new TreeSet<>();
+        for (String expression : expressions()) {
+            Matcher identifiers = IDENTIFIER.matcher(QUOTED.matcher(expression).replaceAll(""));
+            while (identifiers.find()) {
+                String name = identifiers.group();
+                if (Stream.of(prefixes).anyMatch(name::startsWith)) {
+                    names.add(name);
+                }
+            }
+        }
+        return names;
+    }
+
+    private static List<String> expressions() {
+        List<String> expressions = new ArrayList<>();
+        for (Path file : files(ROOT.resolve("prometheus/rules"), ".yml")) {
+            Map<String, List<Map<String, List<Map<String, Object>>>>> document = new Yaml().load(read(file));
+            document.get("groups").forEach(group -> group.get("rules").forEach(rule -> expressions.add((String) rule.get("expr"))));
+        }
+        for (Path file : files(ROOT.resolve("grafana/dashboards"), ".json")) {
+            try {
+                for (JsonNode expr : new ObjectMapper().readTree(read(file)).findValues("expr")) {
+                    expressions.add(expr.asText());
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return expressions;
+    }
+
+    private static List<Path> files(Path directory, String suffix) {
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.filter(f -> f.toString().endsWith(suffix)).sorted().toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static String read(Path file) {
+        try {
+            return Files.readString(file);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}
