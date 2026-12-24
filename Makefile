@@ -16,7 +16,7 @@ infra-up: ## Khởi động Postgres x3, Redis, Kafka, Schema Registry, Kafka UI
 infra-up-llm: ## Khởi động thêm Ollama (Vision LLM dự phòng)
 	$(COMPOSE) --profile llm up -d
 
-infra-up-obs: ## Khởi động thêm giám sát: Prometheus (9090), kafka-exporter
+infra-up-obs: ## Khởi động thêm giám sát: Prometheus (9090), Grafana (3000), kafka-exporter
 	$(COMPOSE) --profile observability up -d
 
 infra-down: ## Dừng hạ tầng, giữ volume

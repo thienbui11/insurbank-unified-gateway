@@ -1,0 +1,13 @@
+# uid cố định: mọi ô trong dashboards/*.json trỏ tới uid này (observability-ci kiểm).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s        # bằng scrape_interval trong prometheus.yml

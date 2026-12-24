@@ -198,6 +198,24 @@ services:
     restart: on-failure
     mem_limit: 64m
 
+  # Không có volume: nguồn dữ liệu và dashboard nạp từ repo mỗi lần tạo container.
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: ["observability"]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Đặt GRAFANA_ADMIN_PASSWORD trong .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      # Mặc định Grafana tải bản mới nhất của hơn 20 plugin mỗi lần tạo container: bản chạy không lặp lại được, tốn thêm
+      # bộ nhớ. Nguồn dữ liệu Prometheus đã nằm sẵn trong image.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    mem_limit: 512m
+
 volumes:
   policy-db-data:
   payment-db-data:
