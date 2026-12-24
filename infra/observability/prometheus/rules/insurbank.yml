@@ -59,30 +59,33 @@ groups:
           summary: "A claim payout has waited {{ $value | humanizeDuration }} for reconciliation"
           runbook: docs/runbook-alerts.md#paymentreconciliationlate
 
-      # ADR-0011: lỗi tạm thời được thử lại vô hạn, partition đứng chờ. `for` 5 phút để group đang rảnh vừa nhận message
-      # mới không bị báo nhầm.
+      # ADR-0011: lỗi tạm thời được thử lại vô hạn, partition đứng chờ. Suốt 5 phút lúc nào cũng còn message chờ và offset
+      # không tiến: group đang rảnh vừa nhận message mới thì trong 5 phút đó đã có lúc lag bằng 0.
+      # Hàm trên cửa sổ thay cho `for`: một lần scrape hỏng làm `lag > 0` mất và `for` đếm lại từ đầu, kafka-exporter chập
+      # chờn thì cảnh báo không bao giờ bật. count_over_time (một nửa số mẫu của 5 phút): số liệu vừa có lại sau khi Kafka
+      # sống lại thì chờ consumer vào group đã.
       - alert: KafkaPartitionStalled
         expr: |
-          kafka_consumergroup_lag > 0
+          min_over_time(kafka_consumergroup_lag[5m]) > 0
           and
           changes(kafka_consumergroup_current_offset[5m]) == 0
-        for: 5m
+          and
+          count_over_time(kafka_consumergroup_lag[5m]) >= 10
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.consumergroup }} makes no progress on {{ $labels.topic }}-{{ $labels.partition }}"
           runbook: docs/runbook-alerts.md#kafkapartitionstalled
 
-      # Topic .DLT tạo muộn có thể đã chứa message ngay ở lần đo đầu, nên so với giá trị cách đây 1 giờ (chưa có thì coi là
-      # 0) thay cho delta(). last_over_time: mất số liệu dưới 1 giờ không làm message cũ báo lại.
+      # Vế thứ hai cho topic .DLT tạo muộn, đã chứa message ngay ở lần đo đầu (như OutboxEventFailed). increase() hiểu topic
+      # bị xóa rồi tạo lại (offset về 0). max by (topic, partition): kafka-exporter đổi instance không làm message cũ báo lại.
       - alert: DeadLetterReceived
         expr: |
+          sum by (topic) (increase(kafka_topic_partition_current_offset{topic=~".+[.]DLT"}[1h])) > 0
+          or
           sum by (topic) (
-            kafka_topic_partition_current_offset{topic=~".+[.]DLT"}
-            - (
-              last_over_time(kafka_topic_partition_current_offset{topic=~".+[.]DLT"}[1h] offset 1h)
-              or
-              kafka_topic_partition_current_offset{topic=~".+[.]DLT"} * 0
-            )
+            max by (topic, partition) (kafka_topic_partition_current_offset{topic=~".+[.]DLT"})
+            unless
+            max by (topic, partition) (last_over_time(kafka_topic_partition_current_offset{topic=~".+[.]DLT"}[1h] offset 1h))
           ) > 0
         labels: { severity: critical }
         annotations:
@@ -90,16 +93,17 @@ groups:
           runbook: docs/runbook-alerts.md#deadletterreceived
 
       # Gauge trả NaN khi DB lỗi, và "NaN > 60" là sai: không có rule này thì các rule trên im lặng đúng lúc DB chết.
-      # x != x chỉ đúng khi x là NaN.
+      # x != x chỉ đúng khi x là NaN. Vế cuối: kafka-exporter không tới được broker vẫn trả 200, chỉ thiếu số liệu lag.
       - alert: BusinessMetricUnreadable
         expr: |
           count by (job) (
             outbox_oldest_new_age_seconds != outbox_oldest_new_age_seconds
             or payment_awaiting_reconciliation_oldest_age_seconds != payment_awaiting_reconciliation_oldest_age_seconds
             or payment_disbursement_awaiting_reconciliation_oldest_age_seconds != payment_disbursement_awaiting_reconciliation_oldest_age_seconds
+            or (up{job="kafka"} == 1 unless on () kafka_consumergroup_lag)
           )
         for: 2m
         labels: { severity: warning }
         annotations:
-          summary: "{{ $labels.job }} cannot read its business metrics (database unavailable?)"
+          summary: "{{ $labels.job }} is up but its business metrics cannot be read"
           runbook: docs/runbook-alerts.md#businessmetricunreadable

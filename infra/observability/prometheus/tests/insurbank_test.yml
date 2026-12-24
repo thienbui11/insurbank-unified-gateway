@@ -180,6 +180,66 @@ tests:
     alert_rule_test:
       - { eval_time: 9m, alertname: KafkaPartitionStalled, exp_alerts: [] }
 
+  # "stale" là dấu mà Prometheus ghi khi một lần scrape hỏng. "_" (không có mẫu) không giống: giá trị cũ còn được dùng
+  # thêm 5 phút.
+  - name: message bị kẹt, kafka-exporter hỏng một lần scrape sau khi cảnh báo đã bật
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '0x3 1x27 stale 1x40'
+      - series: 'kafka_consumergroup_current_offset{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '7x31 stale 7x40'
+    alert_rule_test:
+      - eval_time: 7m45s
+        alertname: KafkaPartitionStalled
+        exp_alerts: &stalled
+          - exp_labels: &stalled_labels
+              severity: critical
+              job: kafka
+              instance: "kafka-exporter:9308"
+              consumergroup: payment-service
+              topic: insurbank.claim.approved.v1
+              partition: "1"
+            exp_annotations: &stalled_annotations
+              summary: payment-service makes no progress on insurbank.claim.approved.v1-1
+              runbook: docs/runbook-alerts.md#kafkapartitionstalled
+      - { eval_time: 8m, alertname: KafkaPartitionStalled, exp_alerts: *stalled }
+      - { eval_time: 9m, alertname: KafkaPartitionStalled, exp_alerts: *stalled }
+      - { eval_time: 12m, alertname: KafkaPartitionStalled, exp_alerts: *stalled }
+
+  - name: message bị kẹt, kafka-exporter hỏng đều đặn 4 phút một lần
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '1x14 stale 1x14 stale 1x14 stale 1x14 stale 1x14 stale 1x14 stale'
+      - series: 'kafka_consumergroup_current_offset{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '7x14 stale 7x14 stale 7x14 stale 7x14 stale 7x14 stale 7x14 stale'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: KafkaPartitionStalled, exp_alerts: *stalled }
+      - { eval_time: 20m, alertname: KafkaPartitionStalled, exp_alerts: *stalled }
+
+  - name: partition đang bận thì đứng lại ở phút 10, báo sau khoảng 5 phút
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '3x100'
+      - series: 'kafka_consumergroup_current_offset{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '0+2x40 80x60'
+    alert_rule_test:
+      - { eval_time: 14m, alertname: KafkaPartitionStalled, exp_alerts: [] }
+      - { eval_time: 16m, alertname: KafkaPartitionStalled, exp_alerts: *stalled }
+
+  - name: Kafka vừa sống lại, consumer chưa kịp vào group thì chưa phải là kẹt
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '0x20 stale _x39 4x5 0x20'
+      - series: 'kafka_consumergroup_current_offset{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '7x20 stale _x39 7x5 11x20'
+    alert_rule_test:
+      - { eval_time: 16m15s, alertname: KafkaPartitionStalled, exp_alerts: [] }
+      - { eval_time: 18m, alertname: KafkaPartitionStalled, exp_alerts: [] }
+
   # ---------------------------------------------------------------- DeadLetterReceived
   - name: một message vào DLT, topic gốc nhận message là bình thường
     interval: 15s
@@ -211,6 +271,34 @@ tests:
             exp_annotations:
               summary: insurbank.claim.approved.v1.DLT received a message
               runbook: docs/runbook-alerts.md#deadletterreceived
+
+  - name: topic DLT bị xóa rồi tạo lại (3 về 1) vẫn báo message mới
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{job="kafka", instance="kafka-exporter:9308", topic="insurbank.claim.approved.v1.DLT", partition="0"}'
+        values: '3x120 0x5 1x20'
+      - series: 'kafka_topic_partition_current_offset{job="kafka", instance="kafka-exporter:9308", topic="insurbank.claim.approved.v1.DLT", partition="1"}'
+        values: '5x120 0x26'
+    alert_rule_test:
+      - { eval_time: 2h, alertname: DeadLetterReceived, exp_alerts: [] }
+      - eval_time: 2h10m
+        alertname: DeadLetterReceived
+        exp_alerts:
+          - exp_labels: { severity: critical, topic: insurbank.claim.approved.v1.DLT }
+            exp_annotations:
+              summary: insurbank.claim.approved.v1.DLT received a message
+              runbook: docs/runbook-alerts.md#deadletterreceived
+
+  - name: kafka-exporter đổi instance (pod mới) thì message DLT cũ không báo lại
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{job="kafka", instance="pod-cu", topic="insurbank.claim.approved.v1.DLT", partition="0"}'
+        values: '3x120 stale'
+      - series: 'kafka_topic_partition_current_offset{job="kafka", instance="pod-moi", topic="insurbank.claim.approved.v1.DLT", partition="0"}'
+        values: '_x121 3x60'
+    alert_rule_test:
+      - { eval_time: 2h10m, alertname: DeadLetterReceived, exp_alerts: [] }
+      - { eval_time: 2h50m, alertname: DeadLetterReceived, exp_alerts: [] }
 
   - name: message DLT cũ không báo lại, kể cả khi mất số liệu 30 phút
     interval: 1m
@@ -263,5 +351,43 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, job: payment-service }
             exp_annotations:
-              summary: payment-service cannot read its business metrics (database unavailable?)
+              summary: payment-service is up but its business metrics cannot be read
               runbook: docs/runbook-alerts.md#businessmetricunreadable
+
+  - name: chỉ một gauge đối soát đọc không được cũng phải báo
+    interval: 15s
+    input_series:
+      - series: 'payment_awaiting_reconciliation_oldest_age_seconds{job="payment-service", instance="pod-1"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'payment_disbursement_awaiting_reconciliation_oldest_age_seconds{job="payment-chi", instance="pod-2"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: BusinessMetricUnreadable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: payment-service }
+            exp_annotations:
+              summary: payment-service is up but its business metrics cannot be read
+              runbook: docs/runbook-alerts.md#businessmetricunreadable
+          - exp_labels: { severity: warning, job: payment-chi }
+            exp_annotations:
+              summary: payment-chi is up but its business metrics cannot be read
+              runbook: docs/runbook-alerts.md#businessmetricunreadable
+
+  - name: kafka-exporter trả lời nhưng không có số liệu lag nào, KafkaPartitionStalled không thể bật
+    interval: 15s
+    input_series:
+      - series: 'up{job="kafka", instance="kafka-exporter:9308"}'
+        values: '1x40'
+      - series: 'kafka_consumergroup_lag{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '0x8 stale _x11 0x20'
+    alert_rule_test:
+      - { eval_time: 2m, alertname: BusinessMetricUnreadable, exp_alerts: [] }
+      - eval_time: 4m45s
+        alertname: BusinessMetricUnreadable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: kafka }
+            exp_annotations:
+              summary: kafka is up but its business metrics cannot be read
+              runbook: docs/runbook-alerts.md#businessmetricunreadable
+      - { eval_time: 6m, alertname: BusinessMetricUnreadable, exp_alerts: [] }
