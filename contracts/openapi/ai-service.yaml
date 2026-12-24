@@ -265,6 +265,17 @@ paths:
       security: []
       responses:
         '200': { description: OK }
+  /metrics:
+    get:
+      summary: Số liệu cho Prometheus (không cần xác thực, không có dữ liệu hồ sơ)
+      operationId: metrics
+      security: []
+      responses:
+        '200':
+          description: Định dạng văn bản của Prometheus
+          content:
+            text/plain:
+              schema: { type: string }
 components:
   securitySchemes:
     bearerAuth:

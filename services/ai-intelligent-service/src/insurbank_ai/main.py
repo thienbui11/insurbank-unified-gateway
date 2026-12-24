@@ -20,7 +20,14 @@ from typing import Final
 import httpx
 import structlog
 from fastapi import FastAPI, Request, Response
-from prometheus_client import CollectorRegistry
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    CollectorRegistry,
+    GCCollector,
+    PlatformCollector,
+    ProcessCollector,
+    generate_latest,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from insurbank_ai import __version__
@@ -192,11 +199,25 @@ async def _correlation_and_errors(
     return response
 
 
+def _create_registry() -> CollectorRegistry:
+    """Mỗi ứng dụng một registry: registry toàn cục báo trùng tên khi test tạo ứng dụng thứ hai.
+
+    `ProcessCollector` đọc `/proc` nên trên Windows không cho số liệu nào, kể cả
+    `process_start_time_seconds`.
+    """
+    registry = CollectorRegistry()
+    ProcessCollector(registry=registry)
+    PlatformCollector(registry=registry)
+    GCCollector(registry=registry)
+    return registry
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="InsurBank AI Intelligent Service", version=__version__, lifespan=_lifespan)
     app.state.settings = settings
-    app.state.llm_metrics = LlmMetrics(CollectorRegistry())
+    registry = _create_registry()
+    app.state.llm_metrics = LlmMetrics(registry)
     install_problem_handlers(app)
     app.middleware("http")(_correlation_and_errors)
     app.include_router(ocr.router)
@@ -205,6 +226,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:
         return {"status": "UP", "service": settings.app_name, "version": __version__}
+
+    @app.get("/metrics", tags=["ops"])
+    async def metrics() -> Response:
+        """Cho Prometheus, không cần token như `/health`: chỉ có số đếm, không có dữ liệu hồ sơ. Khi triển
+        khai thật phải chặn cổng này với bên ngoài bằng NetworkPolicy."""
+        return Response(generate_latest(registry), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
     return app
 
