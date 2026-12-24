@@ -85,6 +85,14 @@ class PolicyKafkaIT extends AbstractKafkaIT {
     }
 
     @Test
+    @DisplayName("Được giao partition là commit offset đầu ngay: chưa commit thì kafka-exporter không báo lag (ADR-0018)")
+    void shouldCommitInitialOffsetOnEveryAssignedPartition() {
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(committedOffsets().keySet())
+                .containsAll(partitions(PAYMENT_SUCCEEDED))
+                .containsAll(partitions(PAYMENT_FAILED)));
+    }
+
+    @Test
     @DisplayName("Kỳ đến hạn → outbox → Kafka: PremiumDue Avro đúng hợp đồng, key = policyId, header event_id")
     void shouldPublishPremiumDueThroughOutboxRelay() {
         UUID policy = insertPolicy("ACTIVE", 30);
