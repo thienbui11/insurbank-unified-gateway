@@ -33,6 +33,7 @@ infra-logs: ## Theo dõi log
 	$(COMPOSE) logs -f --tail=100
 
 observability-test: ## Test rule cảnh báo, kiểm dashboard và runbook (cần Docker, không cần make infra-up)
+	$(PYTHON) -m doctest infra/observability/check.py
 	$(PYTHON) infra/observability/check.py
 	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
 	$(PROMTOOL) check rules /etc/prometheus/rules/insurbank.yml
