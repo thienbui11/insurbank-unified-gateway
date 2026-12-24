@@ -29,7 +29,7 @@ Design points:
 - Claim approval is idempotent: the same `Idempotency-Key` returns the stored decision (`Idempotent-Replayed: true`), and a claim id is decided only once (unique constraint). Who may approve depends on the fraud score: a service account (`claims:approve:auto`) only below 30, a human reviewer (`claims:approve`) below 60, nobody from 60 (sent to the fraud unit). The approver comes from the JWT and the payout account from the policy, never from the request body.
 - An invoice is paid at most once, even when it is submitted to two policies at the same time on two pods. The policy row lock cannot help there (two policies are two different rows), so the guard is a unique index on the invoice itself: `INSERT ... ON CONFLICT DO NOTHING` runs before the limit is deducted, and the loser gets zero rows with nothing to roll back. A 50-thread test over two policies always ends with one approved claim and one `ClaimApproved`. Only the hash is stored, because the tax code of a household business is its owner's personal ID number.
 - Status change and outbox event are written in the same transaction; inbox and business change are written in the same transaction.
-- Money that moved without a matching obligation (cancelled installment, inactive policy, installment already paid by another payment) is always recorded and flagged through `policy.payment.results`, never silently dropped.
+- Money that moved without a matching obligation (cancelled installment, inactive policy, installment already paid by another payment) is always recorded and raises the `PaymentNeedsAttention` alert, never silently dropped.
 - Events that do not match Policy data go to `<topic>.DLT` instead of being retried forever.
 - Every `@Scheduled` job has its own platform thread, so a claim waiting for AI (up to 120 s) never delays the outbox relay or the due-premium scan. Spring Boot's default scheduler with virtual threads runs all fixed-delay jobs on a single thread; `SlowJobIsolationIT` reproduces that stall and `SchedulerPoolSizeTest` fails when a job is added without a thread for it.
 
@@ -42,6 +42,16 @@ Claim submission (week 10, [design](../../docs/plans/2026-12-21-claim-submission
 - Policy stores neither the image nor the OCR JSON (it contains the buyer's name and address); the web page reads OCR through the proxy endpoint, which answers `410` with `OCR_RESULT_PURGED` once AI has purged it, or `OCR_RESULT_NOT_FOUND` when AI does not know the job.
 
 Not yet implemented: policy issuance, schedule generation, and the policy query endpoints in `contracts/openapi/policy.yaml` (including `remaining-limit`). The payout itself is done by Payment Service from `ClaimApproved`.
+
+## Metrics and alerts
+
+Every alert has a rule test and a section in the [runbook](../../docs/runbook-alerts.md); `MonitoringContractIT` fails the build when a rule or a dashboard panel uses a metric or label value this service no longer exposes.
+
+| Metric | Alert | Why it is measured this way |
+| --- | --- | --- |
+| `policy.payment.results{event, outcome, attention}` | `PaymentNeedsAttention` when `attention="true"` grows | Money was collected without a matching premium: charged twice, cancelled installment, inactive policy. Every combination starts at 0, because Prometheus `increase()` ignores the first increment of a series that appears late |
+| `policy.claim_submission.oldest.open.age` (seconds) | `ClaimSubmissionWaiting` above 30 minutes | Counted from submission, not from the last retry, which would reset the age every few minutes. Claims waiting for a reviewer are not counted |
+| `resilience4j.circuitbreaker.*{name}` | `CircuitBreakerRejecting` when calls are rejected | Not based on the breaker state: a breaker leaves `open` only when somebody calls again, so it can stay open long after the other service has recovered |
 
 ## Where things are
 

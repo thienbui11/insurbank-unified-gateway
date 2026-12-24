@@ -61,7 +61,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   WHERE e.id = '<eventId>' ORDER BY p.created_at;
   ```
 
-  Payment dọn sự kiện đã gửi sau 7 ngày; quá hạn đó thì tìm thẳng bằng mã payment trong log.
+  Chỉ ra một dòng `SUCCEEDED` nghĩa là Payment không có khoản thu thứ hai: tìm mã payment ghi trong log ở sổ cái ngân hàng trước khi hoàn bất cứ đồng nào. Payment dọn sự kiện đã gửi sau 7 ngày; quá hạn đó thì tìm thẳng bằng mã payment trong log.
 - **Làm gì:** đối chiếu `bank_reference` với sổ cái ngân hàng để chắc tiền đã đi thật, rồi mới hoàn tiền hoặc khôi phục hợp đồng. Ghi lại quyết định: cảnh báo tự tắt sau 1 giờ **kể cả khi chưa ai xử lý**.
 - **Không được làm gì:** không hoàn tiền khi chưa đối chiếu sổ cái. Không sửa kỳ phí về trạng thái chưa trả: job thu phí sẽ trừ tiền khách thêm lần nữa.
 - **Giới hạn:** Policy chết đúng lúc đã ghi DB mà chưa kịp đếm, hoặc Prometheus ngừng hơn 1 giờ, thì cảnh báo không bật. Dòng log vẫn có.
@@ -141,7 +141,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 - **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ và lần thử).
 - **Làm gì:** khôi phục hệ thống được gọi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
 - **Không được làm gì:** không khởi động lại Policy để "đóng" breaker khi hệ thống kia chưa sống: hồ sơ lại lần lượt chờ hết timeout. Không sửa trạng thái hồ sơ bằng tay.
-- **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật; khi đó `ClaimSubmissionWaiting` là dấu hiệu.
+- **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật. Cảnh báo cũng **tự tắt dù hệ thống kia vẫn chết** khi 5 phút liền không có ai gọi: từ lần thử thứ tư, hồ sơ chờ 10 phút mới thử lại. Cả hai trường hợp thì `ClaimSubmissionWaiting` là dấu hiệu.
 
 ## BusinessMetricUnreadable
 

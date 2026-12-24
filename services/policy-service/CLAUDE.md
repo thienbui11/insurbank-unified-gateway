@@ -61,7 +61,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 - Tự duyệt khi đồng thời: AI `APPROVE`/`PARTIAL`, Fraud Score < 30, số đề xuất dương, có điều khoản trích dẫn, `behavior_status = PROVIDED`, `invoice_check = VERIFIED`. Thiếu dữ liệu ngân hàng hay chưa xác minh được hóa đơn không bao giờ được coi là "sạch".
 - Người duyệt (`ReviewClaimService`): khóa `claim_submission` FOR UPDATE rồi mới gọi lõi; số tiền chỉ hạ, trần `coveredAmount`; SIU (≥ 60) không duyệt được; `AWAITING_REVIEW` mới duyệt được (409 nếu khác).
 - Lỗi tạm thời (mạng, 5xx, 429, token, mạch mở) → `ExternalServiceUnavailableException` → backoff 10 s, 30 s, 2 phút, 10 phút; quá 8 lần `FAILED` (`AI_UNAVAILABLE`). AI 409 (OCR chưa xong) hẹn lại không tính lần; AI 400/422 → `FAILED` với mã của AI.
-- Client HTTP (`adapter.out.ai.AiServiceClient`, `adapter.out.payment.PaymentBehaviorClient`, nối ở `ClaimSubmissionConfig`): token client-credentials của chính Policy (registration `policy-service`, principal cố định, cache), `BufferingClientHttpRequestFactory` vì AI đòi `Content-Length` cho multipart, timeout riêng (OCR 10 s, assess 120 s, Payment 5 s), circuit breaker Resilience4j riêng cho OCR (`ai-service-ocr`), thẩm định (`ai-service-assess`) và Payment. Không gộp hai breaker của AI: lúc nửa mở chỉ có 2 lượt gọi thử, một cuộc thẩm định giữ một lượt tới 120 s làm mọi lần nộp ảnh nhận 503. Không dùng `MultipartBodyBuilder` (cần Reactive Streams).
+- Client HTTP (`adapter.out.ai.AiServiceClient`, `adapter.out.payment.PaymentBehaviorClient`, nối ở `ClaimSubmissionConfig`): token client-credentials của chính Policy (registration `policy-service`, principal cố định, cache), `BufferingClientHttpRequestFactory` vì AI đòi `Content-Length` cho multipart, timeout riêng (OCR 10 s, assess 120 s, Payment 5 s), circuit breaker Resilience4j riêng cho OCR (`ai-service-ocr`), thẩm định (`ai-service-assess`) và Payment. Cả ba lấy từ bean `CircuitBreakerRegistry` (`circuitBreakers`) để có số liệu `resilience4j.circuitbreaker.*`; breaker tạo ngoài registry thì cảnh báo `CircuitBreakerRejecting` không thấy. Không gộp hai breaker của AI: lúc nửa mở chỉ có 2 lượt gọi thử, một cuộc thẩm định giữ một lượt tới 120 s làm mọi lần nộp ảnh nhận 503. Không dùng `MultipartBodyBuilder` (cần Reactive Streams).
 - Policy không lưu ảnh và JSON OCR; `GET /v1/claims/{id}/ocr` đọc thẳng từ AI (410 `OCR_RESULT_PURGED` khi đã dọn, 410 `OCR_RESULT_NOT_FOUND` khi AI trả 404). `assessment` (JSONB) là nguyên văn báo cáo AI để kiểm toán.
 - `claimId` = `CLM-<năm>-<12 hex cuối của UUIDv7>`. Job đặt `correlation_id` = claimId vào MDC và header `X-Correlation-Id` khi gọi AI/Payment.
 
@@ -92,6 +92,11 @@ Thiết kế: [`docs/plans/2026-12-22-duplicate-invoice-design.md`](../../docs/p
 - Hoàn hạn mức khi chi tiền thất bại hẳn (ngoài phạm vi tuần 9).
 - Câu hỏi mở Q3 (hoàn tiền) và Q4 (kỳ đầu của `PENDING_ISSUE`) trong `docs/architecture.md`.
 
+## Giám sát (ADR-0018)
+
+- `ClaimSubmissionMetrics`: gauge `policy.claim_submission.oldest.open.age` (giây), tính từ `created_at`; không có hồ sơ đang xử lý là 0, DB lỗi là `NaN` (cảnh báo `BusinessMetricUnreadable`). Mỗi gauge đọc DB có thể chờ tới 3 giây khi DB treo: thêm gauge thì `MonitoringContractIT` kiểm tổng thời gian so với `scrape_timeout`.
+- Counter dùng trong cảnh báo hay dashboard phải **tạo sẵn mọi tổ hợp nhãn bằng 0** khi khởi động (`PaymentResultConsumer`, `ClaimSubmissionJob`): chuỗi xuất hiện muộn thì `increase()` bỏ sót lần tăng đầu tiên.
+
 ## Không làm
 
 - Không gọi Payment qua REST để thu phí (ADR-0003: choreography qua Kafka).
@@ -114,6 +119,7 @@ V1-V7 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
   - `DuePremiumScanIT`: 8 pod × 40 kỳ → mỗi kỳ đúng 1 `PremiumDue`; bỏ qua ngay khi hợp đồng đang bị khóa.
   - `PaymentResultIT`: GRACE → ACTIVE; 10 lần giao lặp đồng thời được xử lý 1 lần; inbox rollback khi lệch dữ liệu; job mất hiệu lực.
   - `PolicyKafkaIT`: outbox → Kafka (`PremiumDue`, `ClaimApproved`), consumer, DLT.
+  - `ClaimSubmissionMetricsIT`, `MonitoringContractIT`: tuổi hồ sơ chờ; mọi số liệu và giá trị nhãn mà rule, dashboard dùng đều có thật; DB treo thì scrape vẫn kịp hạn.
   - `SlowJobIsolationIT`: job chạy bằng scheduler thật; AI chưa trả lời thì `OutboxRelay` và `DuePremiumJob` vẫn chạy, `ClaimSubmissionJob` không chạy chồng lên chính nó.
   - `ClaimApprovalApiIT`: E2 50 luồng × 2 claim → tổng chi đúng 8 triệu; idempotency; quyền theo scope và Fraud Score; CHECK hạn mức; **50 luồng cùng một hóa đơn trên hai hợp đồng → đúng 1 `APPROVED`, 1 `ClaimApproved`**, hạn mức bên thua không đổi.
   - `ClaimSubmissionIT` (AI, Payment, endpoint token giả bằng `support/ServiceStubs`, JDK `HttpServer`): nộp → tự duyệt → `ClaimApproved`; hợp đồng client AI (token, `Content-Length`, body assess); 5 pod × 10 hồ sơ mỗi hồ sơ thẩm định và duyệt một lần; mất hạn giữ; AI 5xx rồi hồi; Payment 404 → `AWAITING_REVIEW`; người duyệt (thiếu số, quá trần, SIU, từ chối, replay, 409); trùng hóa đơn (nộp lại, hai hồ sơ cùng qua thẩm định), hóa đơn chưa xác minh không tự duyệt; proxy OCR và 410.

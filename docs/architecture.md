@@ -187,8 +187,8 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 ## 9. Quan sát (Observability)
 
 - Log JSON có `correlation_id`, `trace_id` (MDC bên Java, structlog bên Python).
-- Metrics Micrometer ở `/actuator/prometheus`, Prometheus đọc mỗi 15 giây: độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), tuổi payment và lệnh chi chờ đối soát. Lag của consumer đo từ offset đã commit ở broker bằng kafka-exporter (ADR-0018). Chưa có, làm tiếp ở tuần 11: độ trễ gọi ngân hàng, circuit breaker, token và tỉ lệ parse lỗi của LLM.
-- Cảnh báo là file rule có test (`infra/observability/prometheus`), cách xử lý ở [runbook](runbook-alerts.md). Dashboard Grafana "Money flow" nạp từ repo. Chưa có Alertmanager nên chưa ai được nhắn tin.
+- Metrics Micrometer ở `/actuator/prometheus` (Gateway: cổng quản trị 8084, không phải 8080), Prometheus đọc mỗi 15 giây: độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), tuổi payment và lệnh chi chờ đối soát, kết quả và thời gian gọi ngân hàng, tuổi hồ sơ bồi thường đang xử lý, circuit breaker, khoản thu không khớp nghĩa vụ phí. Lag của consumer đo từ offset đã commit ở broker bằng kafka-exporter (ADR-0018). Chưa có, làm tiếp ở tuần 11: token và tỉ lệ parse lỗi của LLM.
+- Cảnh báo là file rule có test (`infra/observability/prometheus`), cách xử lý ở [runbook](runbook-alerts.md). Hai dashboard Grafana "Money flow" và "Claims" nạp từ repo. Chưa có Alertmanager nên chưa ai được nhắn tin.
 - Tracing OpenTelemetry (W3C `traceparent` truyền qua header Kafka).
 
 ## 10. Câu hỏi còn mở
@@ -197,5 +197,5 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 | --- | --- | --- |
 | Q1 | Thu phí qua API thủ công (`MANUAL_API`) có được thu kỳ đang `COLLECTING` bằng auto-debit không? | Không: phải chờ kỳ đó `FAILED` (partial unique index chặn). Hiện thực ở ADR-0013: API chỉ thu lại kỳ có payment mới nhất `FAILED`, còn lại 409 `PAYMENT_IN_PROGRESS` |
 | Q2 | ~~Có thêm sự kiện `ClaimApproved` không?~~ | **Đã chốt 01/12:** có, `contracts/events/ClaimApproved.avsc`. Bảng chi trả (disbursement) bên Payment thiết kế ở Tuần 6 |
-| Q3 | Hoàn tiền khi tiền đã thu nhưng không khớp nghĩa vụ phí (kỳ đã hủy, hợp đồng không còn hiệu lực, kỳ đã được payment khác trả)? | Policy ghi nhận và báo vận hành (metric `policy.payment.results`, outcome `needsAttention`), hoàn tiền làm tay. Muốn tự động cần sự kiện hoàn tiền Policy → Payment (ADR-0014) |
+| Q3 | Hoàn tiền khi tiền đã thu nhưng không khớp nghĩa vụ phí (kỳ đã hủy, hợp đồng không còn hiệu lực, kỳ đã được payment khác trả)? | Policy ghi nhận và báo vận hành (cảnh báo `PaymentNeedsAttention`, metric `policy.payment.results`), hoàn tiền làm tay. Muốn tự động cần sự kiện hoàn tiền Policy → Payment (ADR-0014) |
 | Q4 | Kỳ phí đầu của hợp đồng `PENDING_ISSUE` có được thu tự động không? | Chưa: `DuePremiumJob` chỉ thu kỳ của hợp đồng `ACTIVE` hoặc `GRACE`. Quyết định khi làm use case phát hành hợp đồng |

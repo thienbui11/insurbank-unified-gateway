@@ -78,6 +78,27 @@ Một lượt review độc lập sau khi đo xong chỉ ra hai lỗi trong chí
 
 Số 15,1 giây đo trong `MonitoringContractIT`, hai số còn lại đo bằng Prometheus. Chạy lại với DB bị làm đứng hình lúc 10:35:43: `BusinessMetricUnreadable` bật lúc 10:38:06, sau **2 phút 23 giây**; `up` của Payment giữ bằng 1 và `ServiceDown` không bật lần nào.
 
+## Lượt 2: hồ sơ bồi thường, ngân hàng và tiền cần người xử lý
+
+Chạy lúc 13:24 đến 13:38 cùng ngày, sau khi thêm số liệu gọi ngân hàng, circuit breaker và tuổi hồ sơ. Thêm Gateway và Keycloak 26.8.3 cho phần đầu; AI Service cố ý không chạy.
+
+| Sự cố | Gây lúc | Cảnh báo | Bật lúc | Mất |
+| --- | --- | --- | --- | --- |
+| AI chết, 6 hồ sơ đang chờ OCR | 13:28:29 | `CircuitBreakerRejecting` (`ai-service-ocr`) | 13:29:50 | 1 phút 21 giây |
+| Một hồ sơ nộp 31 phút trước vẫn chưa xử lý xong | 13:28:29 | `ClaimSubmissionWaiting` | 13:29:50 | 1 phút 21 giây từ lúc chèn |
+| Sự kiện `PaymentSucceeded` thứ hai, khác mã payment, cho kỳ đã trả | 13:34:01 | `PaymentNeedsAttention` (`DOUBLE_PAYMENT_DETECTED`) | 13:34:20 | 19 giây |
+| DB của Policy bị làm đứng hình | 13:34:44 | `BusinessMetricUnreadable` (policy-service) | 13:37:05 | 2 phút 21 giây |
+
+Thời điểm bật là lúc công cụ theo dõi nhìn thấy, lệch tối đa khoảng 3 giây.
+
+- **Tiền không đổi vì các sự cố này.** Một kỳ phí đến hạn được thu đúng một lần (`payment_bank_calls_seconds_count{operation="debit", outcome="approved"}` tăng 1), số dư giảm từ 51.632.000 còn 51.132.000. Sau sự kiện trừ hai lần giả, số payment và số dư giữ nguyên: Policy chỉ ghi nhận và báo.
+- **AI chết:** 5 hồ sơ đầu gọi tới AI và lỗi, hồ sơ thứ sáu bị từ chối ngay mà không phải chờ. Cảnh báo tắt khoảng 6 phút sau dù AI vẫn chết, vì các hồ sơ đã hẹn lại 10 phút một lần nên không còn lời gọi nào bị từ chối trong 5 phút. Lúc đó `ClaimSubmissionWaiting` là dấu hiệu còn lại.
+- **DB treo:** mỗi lần đo Policy mất 6,2 đến 6,3 giây (hai gauge, mỗi gauge chờ khoảng 3 giây), `up` giữ bằng 1, `ServiceDown` không bật. `ClaimSubmissionWaiting` tắt trong lúc đó vì gauge là `NaN`, đúng như `BusinessMetricUnreadable` cảnh báo.
+- **Gateway:** `/actuator/health`, `/info` và `/prometheus` trả 404 ở cổng 8080 và 200 ở cổng 8084; `/actuator/env` không phục vụ ở cả hai (302 về trang đăng nhập); `/api/v1/claims` ở 8084 trả 401.
+- **Dashboard:** thêm ô mới làm ô *Dead-letter messages* hẹp lại, tên topic nhỏ tới mức không đọc được. Chỉ thấy khi mở thật; đã rút gọn nhãn.
+
+Phá thử rule: 13 lần sửa sai rule, mỗi lần đều làm ít nhất một test đỏ. Lượt đầu có một lần không đỏ (so tuổi tiến trình mà không phân biệt pod), nên đã thêm ca "thêm pod mới thì việc cũ của pod đang chạy không báo lại".
+
 ## Bộ nhớ
 
 | Container | Đo được | Giới hạn |
@@ -91,6 +112,9 @@ Grafana mặc định tải thêm hơn 20 plugin không ghim số bản mỗi l�
 ## Chưa chứng minh bằng chạy thật
 
 - **`PaymentReconciliationLate`** chỉ có test `promtool`: muốn thấy thật phải để một payment treo quá 30 phút.
+- **Counter từ 1 về đúng 1 khi service khởi động lại** (`PaymentNeedsAttention`, `OutboxEventFailed`) chỉ có test `promtool`.
+- **Hồ sơ chuyển `FAILED` ở phút 43** chỉ có test `promtool` cho rule và test đơn vị cho số lần thử; lượt 2 dừng trước đó.
+- **Lời gọi ngân hàng `unknown`, `error` và breaker thẩm định** không được gây thật ở lượt này; có test đơn vị.
 - **Bản sửa `keep_firing_for`** chỉ có test `promtool` cho tình huống nhấp nháy; chưa tắt Kafka lần thứ hai để xem lại.
 - **`DeadLetterReceived` khi topic bị xóa rồi tạo lại, hoặc khi exporter đổi `instance`** chỉ có test `promtool`.
 - Docker Engine tự khởi động lại một lần lúc 09:38:26 giữa hai kịch bản (máy còn khoảng 1,3 GB RAM). Không kịch bản nào trong bảng đang chạy lúc đó, dữ liệu còn nguyên.

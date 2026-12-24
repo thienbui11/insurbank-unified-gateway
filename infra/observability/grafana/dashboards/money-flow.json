@@ -183,7 +183,7 @@
       "id": 10,
       "type": "stat",
       "title": "Payments that need a person (last hour)",
-      "description": "Premium collected without a matching obligation: charged twice, cancelled installment, or inactive policy. Alert PaymentNeedsAttention.",
+      "description": "Premium collected without a matching obligation. Charged twice: DOUBLE_PAYMENT_DETECTED. Cancelled installment: PAID_ON_CANCELLED_INSTALLMENT. Inactive policy: PAID_ON_INACTIVE_POLICY. Alert PaymentNeedsAttention.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -232,7 +232,44 @@
           },
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DOUBLE_PAYMENT_DETECTED"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "charged twice"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PAID_ON_CANCELLED_INSTALLMENT"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "cancelled installment"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PAID_ON_INACTIVE_POLICY"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "inactive policy"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -317,7 +354,16 @@
         "textMode": "value_and_name",
         "justifyMode": "center",
         "orientation": "vertical"
-      }
+      },
+      "transformations": [
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "insurbank\\.(.*)\\.v1\\.DLT",
+            "renamePattern": "$1"
+          }
+        }
+      ]
     },
     {
       "id": 4,

@@ -25,7 +25,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | --- | --- |
 | `services/payment-service` | Java 21, Spring Boot 3.5, cổng 8082. Auto-debit, idempotency, Redis lock, outbox. DB `payment_db` (host 5434) |
 | `services/policy-service` | Java 21, cổng 8081. Hợp đồng, lịch kỳ phí, `DuePremiumJob`, hạn mức bồi thường. DB `policy_db` (host 5433) |
-| `services/api-gateway` | Spring Cloud Gateway, cổng 8080. BFF: đăng nhập Keycloak (Authorization Code + PKCE), `TokenRelay`, CSRF, Bearer cho client ngoài, rate limit Redis theo người dùng, trang web nộp/duyệt hồ sơ. Không route tới AI |
+| `services/api-gateway` | Spring Cloud Gateway, cổng 8080, `/actuator` ở cổng quản trị 8084. BFF: đăng nhập Keycloak (Authorization Code + PKCE), `TokenRelay`, CSRF, Bearer cho client ngoài, rate limit Redis theo người dùng, trang web nộp/duyệt hồ sơ. Không route tới AI |
 | `services/ai-intelligent-service` | Python 3.12, FastAPI, cổng 8083. OCR, Claim RAG + Fraud Score, Cross-sell. DB `ai_db` pgvector (host 5435) |
 | `contracts/events/*.avsc` | Hợp đồng sự kiện Avro: **nguồn sự thật duy nhất** |
 | `contracts/openapi/*.yaml` | OpenAPI 3.1 của từng service |
@@ -101,7 +101,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client.
 - Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`. Listener chạy luồng thường, không luồng ảo (`KafkaConsumerConfig`): trên Java 21 luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod.
 - `KafkaConsumerConfig` chỉ được có **một** bean `ContainerCustomizer`: Spring Boot lấy bằng `getIfUnique()`, thêm bean thứ hai thì nó bỏ qua cả hai và listener quay lại luồng ảo. Muốn thêm tùy chỉnh thì sửa bean `listenerContainerCustomizer`.
-- Đổi tên hoặc bỏ một số liệu, hay một giá trị nhãn mà rule lọc theo, thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm). Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
+- Đổi tên hoặc bỏ một số liệu, hay một giá trị nhãn mà rule lọc theo, thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm). Dùng số liệu có tiền tố mới thì thêm vào `OWNERS` trong `infra/observability/check.py` và `OWNED_PREFIXES` của `MonitoringContractIT` tương ứng. Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
 - Topic mới phải có trong `kafka-init` của Compose; vòng lặp ở đó tự tạo kèm `.DLT`.
 - Job `@Scheduled`: mỗi job một luồng thường, bean `taskScheduler` + `spring.task.scheduling.pool.size`. Thêm job thì tăng pool (`SchedulerPoolSizeTest` kiểm). Không bỏ bean này: scheduler mặc định khi bật luồng ảo chạy mọi job `fixedDelay` trên một luồng, một job chờ AI/ngân hàng là outbox đứng.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
