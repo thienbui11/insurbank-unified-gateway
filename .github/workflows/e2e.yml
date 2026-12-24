@@ -37,6 +37,12 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          # Khóa cache = hash các pom.xml dưới đây. Mặc định là mọi pom.xml trong repo, khi đó
+          # các workflow Java chung một khóa: job xong trước lưu cache của nó, job khác thiếu mãi.
+          cache-dependency-path: |
+            services/payment-service/pom.xml
+            services/policy-service/pom.xml
+            tests/e2e/pom.xml
       # Test từng service đã chạy ở payment-ci / policy-ci; ở đây chỉ cần jar
       - name: Package Payment and Policy services
         run: |
