@@ -21,6 +21,7 @@ spring:
     hikari:
       maximum-pool-size: 20
       connection-timeout: 3000
+      validation-timeout: 1000            # phải nhỏ hơn connection-timeout: mặc định 5 giây khiến DB treo bị chờ 5 giây, không phải 3
   jpa:
     open-in-view: false                   # không giữ connection suốt request
     hibernate:

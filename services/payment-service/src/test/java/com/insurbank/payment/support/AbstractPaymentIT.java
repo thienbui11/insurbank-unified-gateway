@@ -2,6 +2,7 @@ package com.insurbank.payment.support;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,6 +50,20 @@ public abstract class AbstractPaymentIT {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("spring.data.redis.password", () -> REDIS_PASSWORD);
+    }
+
+    /**
+     * Chạy {@code action} trong lúc PostgreSQL đứng hình: kết nối còn mở nhưng không trả lời. Khác với DB đã tắt, khi đó
+     * kết nối bị từ chối ngay.
+     */
+    protected static <T> T whileDatabaseHangs(Callable<T> action) throws Exception {
+        String container = POSTGRES.getContainerId();
+        POSTGRES.getDockerClient().pauseContainerCmd(container).exec();
+        try {
+            return action.call();
+        } finally {
+            POSTGRES.getDockerClient().unpauseContainerCmd(container).exec();
+        }
     }
 
     @Autowired
