@@ -1,0 +1,84 @@
+# Cảnh báo của InsurBank (ADR-0018). Mỗi cảnh báo có test ở ../tests/insurbank_test.yml và một mục trong
+# docs/runbook-alerts.md. Không đặt định danh khách hàng, hợp đồng, claim hay hóa đơn vào nhãn hoặc annotation.
+#
+# Chưa có Alertmanager: xem ở http://localhost:9090/alerts và dashboard Money flow.
+groups:
+  - name: insurbank
+    rules:
+      # Pod chết, hoặc DB treo làm scrape hết hạn.
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} cannot be scraped"
+          runbook: docs/runbook-alerts.md#servicedown
+
+      # ADR-0005. max: mọi pod của một service đọc cùng một bảng outbox.
+      - alert: OutboxStuck
+        expr: max by (job) (outbox_oldest_new_age_seconds) > 60
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Oldest unsent event in {{ $labels.job }} has waited {{ $value | humanizeDuration }}"
+          runbook: docs/runbook-alerts.md#outboxstuck
+
+      # Relay chuyển FAILED thì không bao giờ tự gửi lại (ADR-0011). Cửa sổ 1 giờ vì chưa có ai được báo: người mở
+      # dashboard muộn vẫn phải thấy. Counter được tạo bằng 0 lúc khởi động nên lần đầu tăng cũng tính.
+      - alert: OutboxEventFailed
+        expr: sum by (job) (increase(outbox_relay_events_total{result="failed"}[1h])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} has an event that will never be sent without a fix"
+          runbook: docs/runbook-alerts.md#outboxeventfailed
+
+      # ADR-0012. Hai rule cùng tên, khác nhãn kind: hai loại tiền không che nhau.
+      - alert: PaymentReconciliationLate
+        expr: max by (job) (payment_awaiting_reconciliation_oldest_age_seconds) > 1800
+        for: 1m
+        labels: { severity: critical, kind: payment }
+        annotations:
+          summary: "A payment has waited {{ $value | humanizeDuration }} for reconciliation"
+          runbook: docs/runbook-alerts.md#paymentreconciliationlate
+      - alert: PaymentReconciliationLate
+        expr: max by (job) (payment_disbursement_awaiting_reconciliation_oldest_age_seconds) > 1800
+        for: 1m
+        labels: { severity: critical, kind: disbursement }
+        annotations:
+          summary: "A claim payout has waited {{ $value | humanizeDuration }} for reconciliation"
+          runbook: docs/runbook-alerts.md#paymentreconciliationlate
+
+      # ADR-0011: lỗi tạm thời được thử lại vô hạn, partition đứng chờ. `for` 5 phút để group đang rảnh vừa nhận message
+      # mới không bị báo nhầm.
+      - alert: KafkaPartitionStalled
+        expr: |
+          kafka_consumergroup_lag > 0
+          and
+          changes(kafka_consumergroup_current_offset[5m]) == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.consumergroup }} makes no progress on {{ $labels.topic }}-{{ $labels.partition }}"
+          runbook: docs/runbook-alerts.md#kafkapartitionstalled
+
+      - alert: DeadLetterReceived
+        expr: sum by (topic) (delta(kafka_topic_partition_current_offset{topic=~".+[.]DLT"}[1h])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.topic }} received a message"
+          runbook: docs/runbook-alerts.md#deadletterreceived
+
+      # Gauge trả NaN khi DB lỗi, và "NaN > 60" là sai: không có rule này thì các rule trên im lặng đúng lúc DB chết.
+      # x != x chỉ đúng khi x là NaN.
+      - alert: BusinessMetricUnreadable
+        expr: |
+          count by (job) (
+            outbox_oldest_new_age_seconds != outbox_oldest_new_age_seconds
+            or payment_awaiting_reconciliation_oldest_age_seconds != payment_awaiting_reconciliation_oldest_age_seconds
+            or payment_disbursement_awaiting_reconciliation_oldest_age_seconds != payment_disbursement_awaiting_reconciliation_oldest_age_seconds
+          )
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} cannot read its business metrics (database unavailable?)"
+          runbook: docs/runbook-alerts.md#businessmetricunreadable

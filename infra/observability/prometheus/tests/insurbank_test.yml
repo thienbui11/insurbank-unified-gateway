@@ -1,0 +1,202 @@
+# Test cho rules/insurbank.yml. Chạy: `make observability-test`.
+# Mẫu cách 15 giây như scrape thật. "0+15x11" = 0, 15, ..., 165 (12 mẫu).
+rule_files:
+  - ../rules/insurbank.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------------------------------------------------------------- ServiceDown
+  - name: payment-service chết ở giây 135
+    interval: 15s
+    input_series:
+      - series: 'up{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '1x8 0x12'
+    alert_rule_test:
+      - { eval_time: 3m, alertname: ServiceDown, exp_alerts: [] }
+      - eval_time: 3m30s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: payment-service, instance: "host.docker.internal:8082" }
+            exp_annotations:
+              summary: payment-service cannot be scraped
+              runbook: docs/runbook-alerts.md#servicedown
+
+  # ---------------------------------------------------------------- OutboxStuck
+  - name: sự cố thật tuần 10, ClaimApproved nằm trong outbox 177,6 giây
+    interval: 15s
+    input_series:
+      - series: 'outbox_oldest_new_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0+15x11 177.6 0x20'
+    alert_rule_test:
+      - { eval_time: 2m, alertname: OutboxStuck, exp_alerts: [] }
+      - eval_time: 2m30s
+        alertname: OutboxStuck
+        exp_alerts:
+          - exp_labels: { severity: critical, job: policy-service }
+            exp_annotations:
+              summary: Oldest unsent event in policy-service has waited 2m 30s
+              runbook: docs/runbook-alerts.md#outboxstuck
+      - { eval_time: 3m30s, alertname: OutboxStuck, exp_alerts: [] }
+
+  - name: cùng tình huống sau khi sửa ở PR 46, đỉnh 3,8 giây
+    interval: 15s
+    input_series:
+      - series: 'outbox_oldest_new_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0 3.8 0 0 3.8 0x20'
+    alert_rule_test:
+      - { eval_time: 2m30s, alertname: OutboxStuck, exp_alerts: [] }
+
+  - name: hai pod cùng đọc một DB chỉ báo một lần
+    interval: 15s
+    input_series:
+      - series: 'outbox_oldest_new_age_seconds{job="policy-service", instance="pod-1"}'
+        values: '0+15x20'
+      - series: 'outbox_oldest_new_age_seconds{job="policy-service", instance="pod-2"}'
+        values: '0+15x20'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: OutboxStuck
+        exp_alerts:
+          - exp_labels: { severity: critical, job: policy-service }
+            exp_annotations:
+              summary: Oldest unsent event in policy-service has waited 2m 30s
+              runbook: docs/runbook-alerts.md#outboxstuck
+
+  # ---------------------------------------------------------------- OutboxEventFailed
+  - name: một sự kiện chuyển FAILED, còn gửi lại (retry) thì không tính
+    interval: 15s
+    input_series:
+      - series: 'outbox_relay_events_total{job="payment-service", instance="host.docker.internal:8082", result="failed"}'
+        values: '0x4 1x20'
+      - series: 'outbox_relay_events_total{job="policy-service", instance="host.docker.internal:8081", result="retry"}'
+        values: '0+1x24'
+    alert_rule_test:
+      - { eval_time: 30s, alertname: OutboxEventFailed, exp_alerts: [] }
+      - eval_time: 2m
+        alertname: OutboxEventFailed
+        exp_alerts:
+          - exp_labels: { severity: critical, job: payment-service }
+            exp_annotations:
+              summary: payment-service has an event that will never be sent without a fix
+              runbook: docs/runbook-alerts.md#outboxeventfailed
+
+  # ---------------------------------------------------------------- PaymentReconciliationLate
+  - name: chỉ lệnh chi bồi thường trễ đối soát
+    interval: 15s
+    input_series:
+      - series: 'payment_awaiting_reconciliation_oldest_age_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '0x30'
+      - series: 'payment_disbursement_awaiting_reconciliation_oldest_age_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '1700+15x30'
+    alert_rule_test:
+      - { eval_time: 2m, alertname: PaymentReconciliationLate, exp_alerts: [] }
+      - eval_time: 3m
+        alertname: PaymentReconciliationLate
+        exp_alerts:
+          - exp_labels: { severity: critical, job: payment-service, kind: disbursement }
+            exp_annotations:
+              summary: A claim payout has waited 31m 20s for reconciliation
+              runbook: docs/runbook-alerts.md#paymentreconciliationlate
+
+  - name: cả hai loại tiền cùng trễ thì báo cả hai
+    interval: 15s
+    input_series:
+      - series: 'payment_awaiting_reconciliation_oldest_age_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '1900x20'
+      - series: 'payment_disbursement_awaiting_reconciliation_oldest_age_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '1900x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PaymentReconciliationLate
+        exp_alerts:
+          - exp_labels: { severity: critical, job: payment-service, kind: payment }
+            exp_annotations:
+              summary: A payment has waited 31m 40s for reconciliation
+              runbook: docs/runbook-alerts.md#paymentreconciliationlate
+          - exp_labels: { severity: critical, job: payment-service, kind: disbursement }
+            exp_annotations:
+              summary: A claim payout has waited 31m 40s for reconciliation
+              runbook: docs/runbook-alerts.md#paymentreconciliationlate
+
+  # ---------------------------------------------------------------- KafkaPartitionStalled
+  - name: một message bị thử lại mãi, offset đã commit đứng yên
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '0x3 1x40'
+      - series: 'kafka_consumergroup_current_offset{job="kafka", instance="kafka-exporter:9308", consumergroup="payment-service", topic="insurbank.claim.approved.v1", partition="1"}'
+        values: '7x43'
+    alert_rule_test:
+      - { eval_time: 5m, alertname: KafkaPartitionStalled, exp_alerts: [] }
+      - eval_time: 6m30s
+        alertname: KafkaPartitionStalled
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: kafka
+              instance: "kafka-exporter:9308"
+              consumergroup: payment-service
+              topic: insurbank.claim.approved.v1
+              partition: "1"
+            exp_annotations:
+              summary: payment-service makes no progress on insurbank.claim.approved.v1-1
+              runbook: docs/runbook-alerts.md#kafkapartitionstalled
+
+  - name: group rảnh vừa nhận một message (giây 465) rồi xử lý xong
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{job="kafka", consumergroup="payment-service", topic="insurbank.policy.premium-due.v1", partition="0"}'
+        values: '0x30 1 0x12'
+      - series: 'kafka_consumergroup_current_offset{job="kafka", consumergroup="payment-service", topic="insurbank.policy.premium-due.v1", partition="0"}'
+        values: '5x30 5 6x12'
+    alert_rule_test:
+      - { eval_time: 7m45s, alertname: KafkaPartitionStalled, exp_alerts: [] }
+      - { eval_time: 10m, alertname: KafkaPartitionStalled, exp_alerts: [] }
+
+  - name: luôn còn message chờ nhưng offset vẫn tiến đều
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{job="kafka", consumergroup="policy-service", topic="insurbank.payment.succeeded.v1", partition="2"}'
+        values: '3x43'
+      - series: 'kafka_consumergroup_current_offset{job="kafka", consumergroup="policy-service", topic="insurbank.payment.succeeded.v1", partition="2"}'
+        values: '0+2x43'
+    alert_rule_test:
+      - { eval_time: 9m, alertname: KafkaPartitionStalled, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- DeadLetterReceived
+  - name: một message vào DLT, topic gốc nhận message là bình thường
+    interval: 15s
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{job="kafka", topic="insurbank.claim.approved.v1.DLT", partition="0"}'
+        values: '0x4 1x20'
+      - series: 'kafka_topic_partition_current_offset{job="kafka", topic="insurbank.claim.approved.v1", partition="0"}'
+        values: '0+1x24'
+    alert_rule_test:
+      - { eval_time: 30s, alertname: DeadLetterReceived, exp_alerts: [] }
+      - eval_time: 2m
+        alertname: DeadLetterReceived
+        exp_alerts:
+          - exp_labels: { severity: critical, topic: insurbank.claim.approved.v1.DLT }
+            exp_annotations:
+              summary: insurbank.claim.approved.v1.DLT received a message
+              runbook: docs/runbook-alerts.md#deadletterreceived
+
+  # ---------------------------------------------------------------- BusinessMetricUnreadable
+  - name: DB lỗi nên gauge là NaN, OutboxStuck không thể bật
+    interval: 15s
+    input_series:
+      - series: 'outbox_oldest_new_age_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'outbox_oldest_new_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0x16'
+    alert_rule_test:
+      - { eval_time: 1m30s, alertname: BusinessMetricUnreadable, exp_alerts: [] }
+      - { eval_time: 2m30s, alertname: OutboxStuck, exp_alerts: [] }
+      - eval_time: 2m30s
+        alertname: BusinessMetricUnreadable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: payment-service }
+            exp_annotations:
+              summary: payment-service cannot read its business metrics (database unavailable?)
+              runbook: docs/runbook-alerts.md#businessmetricunreadable
