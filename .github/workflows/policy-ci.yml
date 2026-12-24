@@ -30,5 +30,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          # Khóa cache = hash các pom.xml dưới đây. Mặc định là mọi pom.xml trong repo, khi đó
+          # các workflow Java chung một khóa: job xong trước lưu cache của nó, job khác thiếu mãi.
+          cache-dependency-path: services/policy-service/pom.xml
       - name: Build, unit test, ArchUnit, Testcontainers
         run: mvn -B -f services/policy-service/pom.xml verify
