@@ -24,9 +24,18 @@ groups:
           runbook: docs/runbook-alerts.md#outboxstuck
 
       # Relay chuyển FAILED thì không bao giờ tự gửi lại (ADR-0011). Cửa sổ 1 giờ vì chưa có ai được báo: người mở
-      # dashboard muộn vẫn phải thấy. Counter được tạo bằng 0 lúc khởi động nên lần đầu tăng cũng tính.
+      # dashboard muộn vẫn phải thấy.
+      # Vế thứ hai cho pod mới: increase() lấy mẫu đầu tiên làm gốc, nên bỏ sót sự kiện bị đánh FAILED giữa lúc pod khởi
+      # động và lần scrape đầu. Chuỗi chưa có mặt cách đây 1 giờ thì toàn bộ giá trị của nó là mới.
       - alert: OutboxEventFailed
-        expr: sum by (job) (increase(outbox_relay_events_total{result="failed"}[1h])) > 0
+        expr: |
+          sum by (job) (increase(outbox_relay_events_total{result="failed"}[1h])) > 0
+          or
+          sum by (job) (
+            outbox_relay_events_total{result="failed"}
+            unless
+            last_over_time(outbox_relay_events_total{result="failed"}[1h] offset 1h)
+          ) > 0
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.job }} has an event that will never be sent without a fix"
@@ -61,8 +70,18 @@ groups:
           summary: "{{ $labels.consumergroup }} makes no progress on {{ $labels.topic }}-{{ $labels.partition }}"
           runbook: docs/runbook-alerts.md#kafkapartitionstalled
 
+      # Topic .DLT tạo muộn có thể đã chứa message ngay ở lần đo đầu, nên so với giá trị cách đây 1 giờ (chưa có thì coi là
+      # 0) thay cho delta(). last_over_time: mất số liệu dưới 1 giờ không làm message cũ báo lại.
       - alert: DeadLetterReceived
-        expr: sum by (topic) (delta(kafka_topic_partition_current_offset{topic=~".+[.]DLT"}[1h])) > 0
+        expr: |
+          sum by (topic) (
+            kafka_topic_partition_current_offset{topic=~".+[.]DLT"}
+            - (
+              last_over_time(kafka_topic_partition_current_offset{topic=~".+[.]DLT"}[1h] offset 1h)
+              or
+              kafka_topic_partition_current_offset{topic=~".+[.]DLT"} * 0
+            )
+          ) > 0
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.topic }} received a message"

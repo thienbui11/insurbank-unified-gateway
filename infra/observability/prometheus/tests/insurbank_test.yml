@@ -182,6 +182,55 @@ tests:
               summary: insurbank.claim.approved.v1.DLT received a message
               runbook: docs/runbook-alerts.md#deadletterreceived
 
+  - name: topic DLT vừa được tạo đã có message ở lần đo đầu (gặp thật ngày 24/12, delta() bỏ sót)
+    interval: 15s
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{job="kafka", topic="insurbank.claim.approved.v1.DLT", partition="2"}'
+        values: '_x4 1x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DeadLetterReceived
+        exp_alerts:
+          - exp_labels: { severity: critical, topic: insurbank.claim.approved.v1.DLT }
+            exp_annotations:
+              summary: insurbank.claim.approved.v1.DLT received a message
+              runbook: docs/runbook-alerts.md#deadletterreceived
+
+  - name: message DLT cũ không báo lại, kể cả khi mất số liệu 30 phút
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{job="kafka", topic="insurbank.claim.approved.v1.DLT", partition="2"}'
+        values: '3x120 _x30 3x120'
+    alert_rule_test:
+      - { eval_time: 1h50m, alertname: DeadLetterReceived, exp_alerts: [] }
+      - { eval_time: 3h15m, alertname: DeadLetterReceived, exp_alerts: [] }
+      - { eval_time: 4h20m, alertname: DeadLetterReceived, exp_alerts: [] }
+
+  - name: pod mới đánh FAILED trước lần scrape đầu tiên, counter xuất hiện đã bằng 1
+    interval: 15s
+    input_series:
+      - series: 'outbox_relay_events_total{job="payment-service", instance="pod-cu", result="failed"}'
+        values: '0x8'
+      - series: 'outbox_relay_events_total{job="payment-service", instance="pod-moi", result="failed"}'
+        values: '_x8 1x20'
+    alert_rule_test:
+      - { eval_time: 1m30s, alertname: OutboxEventFailed, exp_alerts: [] }
+      - eval_time: 3m
+        alertname: OutboxEventFailed
+        exp_alerts:
+          - exp_labels: { severity: critical, job: payment-service }
+            exp_annotations:
+              summary: payment-service has an event that will never be sent without a fix
+              runbook: docs/runbook-alerts.md#outboxeventfailed
+
+  - name: sự kiện FAILED từ 2 giờ trước không báo lại
+    interval: 1m
+    input_series:
+      - series: 'outbox_relay_events_total{job="payment-service", instance="host.docker.internal:8082", result="failed"}'
+        values: '0x5 1x180'
+    alert_rule_test:
+      - { eval_time: 2h, alertname: OutboxEventFailed, exp_alerts: [] }
+
   # ---------------------------------------------------------------- BusinessMetricUnreadable
   - name: DB lỗi nên gauge là NaN, OutboxStuck không thể bật
     interval: 15s
