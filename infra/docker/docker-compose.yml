@@ -101,8 +101,12 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
-        for t in insurbank.policy.premium-due.v1 insurbank.policy.premium-due.v1.DLT insurbank.payment.succeeded.v1 insurbank.payment.succeeded.v1.DLT insurbank.payment.failed.v1 insurbank.payment.failed.v1.DLT insurbank.claim.approved.v1; do
-          kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions 3 --replication-factor 1
+        # Kafka tắt tự tạo topic, và message hỏng không có topic .DLT để tới thì bị thử lại mãi, đứng cả partition
+        # (ADR-0011). Vì vậy vòng lặp tạo .DLT cho mọi topic thay vì liệt kê từng cái.
+        for t in insurbank.policy.premium-due.v1 insurbank.payment.succeeded.v1 insurbank.payment.failed.v1 insurbank.claim.approved.v1; do
+          for topic in "$$t" "$$t.DLT"; do
+            kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+          done
         done
     restart: "no"
 
