@@ -22,6 +22,7 @@ Hai điểm khiến việc này khó hơn "cắm Prometheus vào":
 5. **Có cảnh báo cho việc không đo được** (`BusinessMetricUnreadable`). Gauge đọc DB trả `NaN` khi DB lỗi, và mọi phép so sánh với `NaN` đều sai, nên các cảnh báo khác im đúng lúc DB chết. Cùng cảnh báo này bật khi kafka-exporter trả lời mà không có số liệu lag. Để lần scrape kịp xong khi DB treo, `validation-timeout` của pool đặt 1 giây: mặc định 5 giây dài hơn cả `connection-timeout` 3 giây.
 6. **"Có việc mới xảy ra" không chỉ dựa vào `increase()`.** `increase()` và `delta()` lấy mẫu đầu tiên làm gốc, nên một chuỗi số liệu vừa xuất hiện đã bằng 1 sẽ không bật cảnh báo. Lỗi này chỉ lộ ra khi chạy thật. Mỗi loại số liệu có thêm một vế:
    - Counter của service (`OutboxEventFailed`, `PaymentNeedsAttention`): tiến trình khởi động chưa tới 1 giờ thì mọi giá trị khác 0 của nó đều là mới. Vế này cũng bắt được trường hợp khởi động lại làm counter từ 1 về đúng 1. Mọi tổ hợp nhãn được tạo sẵn bằng 0 khi khởi động.
+   - Ô dashboard đếm cùng loại việc cũng cần vế này, nếu không nó ghi số 0 màu xanh lúc cảnh báo đang bật. Ô "Payments that need a person" vì vậy có test bằng `promtool`, và `check.py` buộc biểu thức được test trùng với biểu thức dashboard đang dùng.
    - Offset của topic `.DLT`: so với giá trị cách đây 1 giờ, chưa có thì coi là 0. Ở đây không có tiến trình nào để hỏi tuổi.
 7. **Chưa có Alertmanager.** Không có kênh trực nào để gửi tới trong một dự án demo; rule dùng nguyên khi thêm sau.
 

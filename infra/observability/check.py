@@ -116,6 +116,34 @@ def check_runbook(errors):
             errors.append(f"{name}: annotation runbook must be {RUNBOOK}#{name.lower()}")
 
 
+def tested_expressions(text):
+    """`expr` của mỗi `promql_expr_test` viết dạng khối; `expr: *tên` chỉ dùng lại một khối đã có."""
+    return [
+        block for _, block in re.findall(r"^( *)- expr: (?:&\w+ )?\|\n((?:\1 {3,}.*\n)+)", text, flags=re.MULTILINE)
+    ]
+
+
+def check_tested_expressions(errors):
+    """Biểu thức được test phải là biểu thức dashboard đang dùng: sửa ô mà quên test thì test chứng minh cho ô cũ."""
+    used = set()
+    for file in sorted((HERE / "grafana/dashboards").glob("*.json")):
+        try:
+            board = json.loads(file.read_text(encoding="utf-8"))
+        except ValueError:
+            continue  # check_dashboards đã báo
+        used.update(" ".join(expr.split()) for expr in dashboard_expressions(board))
+    for file in sorted((HERE / "prometheus/tests").glob("*.yml")):
+        text = file.read_text(encoding="utf-8")
+        expressions = tested_expressions(text)
+        written = len(re.findall(r"\bexpr: (?!\*)", text))
+        if len(expressions) != written:
+            errors.append(f"{file.name}: read {len(expressions)} of {written} tested expressions")
+        for expr in expressions:
+            expr = " ".join(expr.split())
+            if expr not in used:
+                errors.append(f"{file.name}: no dashboard panel uses the tested expression {expr!a}")
+
+
 def owns(owner, name):
     return name.startswith(owner) if owner.endswith("_") else name == owner
 
@@ -153,6 +181,7 @@ def main():
     check_dashboards(errors)
     check_runbook(errors)
     check_owners(errors)
+    check_tested_expressions(errors)
     for error in errors:
         print(f"ERROR {error}")
     print("dashboards, runbook and metric owners: " + ("FAILED" if errors else "OK"))

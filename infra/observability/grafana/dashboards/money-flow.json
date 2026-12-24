@@ -201,7 +201,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (outcome) (increase(policy_payment_results_total{attention=\"true\"}[1h]))",
+          "expr": "sum by (outcome) (\n  increase(policy_payment_results_total{attention=\"true\"}[1h]) > 0\n  or\n  (policy_payment_results_total{attention=\"true\"} > 0 and on (job, instance) (time() - process_start_time_seconds < 3600))\n  or\n  policy_payment_results_total{attention=\"true\"} * 0\n)",
           "legendFormat": "{{outcome}}",
           "instant": true,
           "range": false

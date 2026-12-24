@@ -511,6 +511,20 @@ tests:
     alert_rule_test:
       - { eval_time: 9m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
       - { eval_time: 1h20m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+    promql_expr_test:
+      # Ô "Payments that need a person" ở dashboard Money flow: không được ghi 0 khi cảnh báo đang bật.
+      - expr: &money_needs_person |
+          sum by (outcome) (
+            increase(policy_payment_results_total{attention="true"}[1h]) > 0
+            or
+            (policy_payment_results_total{attention="true"} > 0 and on (job, instance) (time() - process_start_time_seconds < 3600))
+            or
+            policy_payment_results_total{attention="true"} * 0
+          )
+        eval_time: 9m
+        exp_samples:
+          - { labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 1 }
+      - { eval_time: 1h20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 0 }] }
 
   - name: service khởi động lại rồi trừ hai lần nữa, counter từ 1 về đúng 1 nên increase() không thấy gì
     interval: 1m
@@ -522,6 +536,22 @@ tests:
     alert_rule_test:
       - { eval_time: 1h20m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
       - { eval_time: 1h40m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+    promql_expr_test:
+      - { eval_time: 1h20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 1 }] }
+      - { eval_time: 1h40m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 0 }] }
+
+  - name: khách bị trừ hai lần rồi Policy khởi động lại, counter về 0 thì vẫn phải thấy việc cũ
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '0x5 1x4 0x80'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x10 600x80'
+    alert_rule_test:
+      - { eval_time: 20m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
+    promql_expr_test:
+      - { eval_time: 20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 1 }] }
+      - { eval_time: 1h20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 0 }] }
 
   - name: service khởi động lại rồi lại có sự kiện FAILED, counter từ 1 về đúng 1
     interval: 1m
