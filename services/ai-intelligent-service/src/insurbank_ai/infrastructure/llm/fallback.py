@@ -9,6 +9,7 @@
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Final, Protocol, runtime_checkable
 
@@ -42,6 +43,13 @@ _FALLBACK_REASONS: Final[dict[UnavailableReason, str]] = {
     UnavailableReason.BLOCKED: "GEMINI_BLOCKED",
 }
 
+FALLBACK_REASONS: Final = (NOT_SYNTHETIC, *dict.fromkeys(_FALLBACK_REASONS.values()))
+"""Tập đóng các lý do chuyển model: nhãn số liệu và dashboard dựa vào nó."""
+
+
+def _ignore(reason: str) -> None:
+    """Mặc định khi bên gọi không cần biết chuyển model."""
+
 
 @runtime_checkable
 class ReadinessCheck(Protocol):
@@ -49,9 +57,15 @@ class ReadinessCheck(Protocol):
 
 
 class FallbackVisionExtractor:
-    def __init__(self, primary: VisionExtractorPort | None, local: VisionExtractorPort) -> None:
+    def __init__(
+        self,
+        primary: VisionExtractorPort | None,
+        local: VisionExtractorPort,
+        on_fallback: Callable[[str], None] = _ignore,
+    ) -> None:
         self._primary = primary
         self._local = local
+        self._on_fallback = on_fallback
 
     async def check_ready(self) -> None:
         """Gọi khi khởi động: kiểm extractor local nếu nó có bước kiểm (Ollama chặn model có thinking
@@ -69,6 +83,8 @@ class FallbackVisionExtractor:
                 return await self._primary.extract(image, invoice_type)
             except ExtractorUnavailable as unavailable:
                 reason = _FALLBACK_REASONS[unavailable.reason]
+        # Báo trước khi gọi model local: cả hai model cùng chết là lúc cần thấy nhất.
+        self._on_fallback(reason)
         return await self._extract_local(image, invoice_type, reason)
 
     async def _extract_local(self, image: bytes, invoice_type: InvoiceType, reason: str) -> ExtractionResult:
@@ -82,9 +98,15 @@ class FallbackVisionExtractor:
 
 
 class FallbackChatLLM:
-    def __init__(self, primary: ChatLLMPort | None, local: ChatLLMPort) -> None:
+    def __init__(
+        self,
+        primary: ChatLLMPort | None,
+        local: ChatLLMPort,
+        on_fallback: Callable[[str], None] = _ignore,
+    ) -> None:
         self._primary = primary
         self._local = local
+        self._on_fallback = on_fallback
 
     async def check_ready(self) -> None:
         """Gọi khi khởi động: kiểm model local (Ollama chặn model thinking hoặc lệch digest ghim)."""
@@ -101,6 +123,7 @@ class FallbackChatLLM:
                 return await self._primary.complete_json(request)
             except ChatUnavailableError as unavailable:
                 reason = _FALLBACK_REASONS[unavailable.reason]
+        self._on_fallback(reason)
         completion = await self._local.complete_json(request)
         logger.warning("Chat fallback: reason=%s", reason)
         return replace(completion, fallback_reason=reason)

@@ -84,3 +84,37 @@ async def test_check_ready_checks_local_model() -> None:
     await FallbackChatLLM(_FakeChat("gemini"), local).check_ready()
 
     assert local.ready_checks == 1
+
+
+async def test_reports_fallback_reason_even_when_local_fails() -> None:
+    """Gemini hết hạn mức và Ollama cũng chết là lúc cần thấy nhất."""
+    reasons: list[str] = []
+    primary = _FakeChat("gemini", ChatUnavailableError(UnavailableReason.RATE_LIMITED, "HTTP 429"))
+    local = _FakeChat("ollama", ChatUnavailableError(UnavailableReason.CONNECTION, "x"))
+
+    with pytest.raises(ChatUnavailableError):
+        await FallbackChatLLM(primary, local, reasons.append).complete_json(_request(DataClass.SYNTHETIC))
+
+    assert reasons == ["GEMINI_RATE_LIMITED"]
+
+
+async def test_reports_unmarked_data_as_fallback() -> None:
+    reasons: list[str] = []
+    chain = FallbackChatLLM(_FakeChat("gemini"), _FakeChat("ollama"), reasons.append)
+
+    await chain.complete_json(_request(DataClass.UNMARKED))
+
+    assert reasons == ["NOT_SYNTHETIC"]
+
+
+async def test_does_not_report_when_there_was_no_switch() -> None:
+    reasons: list[str] = []
+
+    await FallbackChatLLM(_FakeChat("gemini"), _FakeChat("ollama"), reasons.append).complete_json(
+        _request(DataClass.SYNTHETIC)
+    )
+    await FallbackChatLLM(None, _FakeChat("ollama"), reasons.append).complete_json(
+        _request(DataClass.UNMARKED)
+    )
+
+    assert reasons == []

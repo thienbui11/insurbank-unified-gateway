@@ -12,7 +12,7 @@ from insurbank_ai.application.ports.vision import (
     UnavailableReason,
 )
 from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, InvoiceType
-from insurbank_ai.infrastructure.llm.fallback import FallbackVisionExtractor
+from insurbank_ai.infrastructure.llm.fallback import FALLBACK_REASONS, FallbackVisionExtractor
 
 
 def _chunk(kind: bytes, data: bytes) -> bytes:
@@ -196,3 +196,48 @@ async def test_check_ready_delegates_to_local_only() -> None:
 
 async def test_check_ready_is_noop_when_local_has_no_check() -> None:
     await FallbackVisionExtractor(None, StubExtractor("ollama")).check_ready()
+
+
+def test_reasons_are_a_closed_set() -> None:
+    """Nhãn số liệu và dashboard dựa vào đúng các giá trị này."""
+    assert FALLBACK_REASONS == (
+        "NOT_SYNTHETIC",
+        "GEMINI_RATE_LIMITED",
+        "GEMINI_UNAVAILABLE",
+        "GEMINI_AUTH",
+        "GEMINI_BLOCKED",
+    )
+
+
+@pytest.mark.parametrize("unavailable", list(UnavailableReason))
+async def test_reports_fallback_reason_even_when_local_fails(unavailable: UnavailableReason) -> None:
+    reasons: list[str] = []
+    primary = StubExtractor("gemini", ExtractorUnavailable(unavailable, "x"))
+    local = StubExtractor("ollama", ExtractorUnavailable(UnavailableReason.CONNECTION, "x"))
+
+    with pytest.raises(ExtractorUnavailable):
+        await FallbackVisionExtractor(primary, local, reasons.append).extract(SYNTHETIC, InvoiceType.HOSPITAL)
+
+    assert len(reasons) == 1
+    assert reasons[0] in FALLBACK_REASONS
+
+
+async def test_reports_unmarked_image_as_fallback() -> None:
+    reasons: list[str] = []
+    chain = FallbackVisionExtractor(StubExtractor("gemini"), StubExtractor("ollama"), reasons.append)
+
+    await chain.extract(UNMARKED, InvoiceType.HOSPITAL)
+
+    assert reasons == ["NOT_SYNTHETIC"]
+
+
+async def test_does_not_report_when_there_was_no_switch() -> None:
+    reasons: list[str] = []
+    local = StubExtractor("ollama")
+
+    await FallbackVisionExtractor(StubExtractor("gemini"), local, reasons.append).extract(
+        SYNTHETIC, InvoiceType.HOSPITAL
+    )
+    await FallbackVisionExtractor(None, local, reasons.append).extract(UNMARKED, InvoiceType.HOSPITAL)
+
+    assert reasons == []
