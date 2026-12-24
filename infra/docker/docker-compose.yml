@@ -196,7 +196,8 @@ services:
   kafka-exporter:
     image: danielqsj/kafka-exporter:v1.12.0
     profiles: ["observability"]
-    command: ["--kafka.server=kafka:29092"]
+    # Schema Registry dùng group protocol riêng mà exporter không giải mã được: báo lỗi ở mỗi lần đo.
+    command: ["--kafka.server=kafka:29092", "--group.exclude=^schema-registry$$"]
     depends_on:
       kafka: { condition: service_healthy }
     restart: on-failure

@@ -5,10 +5,12 @@
 groups:
   - name: insurbank
     rules:
-      # Pod chết, hoặc DB treo làm scrape hết hạn.
+      # Pod chết, hoặc DB treo làm scrape hết hạn. keep_firing_for: khi Kafka chết, kafka-exporter lâu lâu vẫn trả lời một
+      # lần (không có số liệu nào), cảnh báo không được tắt rồi đếm lại từ đầu.
       - alert: ServiceDown
         expr: up == 0
         for: 1m
+        keep_firing_for: 1m
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.job }} cannot be scraped"

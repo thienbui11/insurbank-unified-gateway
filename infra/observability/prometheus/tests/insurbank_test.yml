@@ -22,6 +22,22 @@ tests:
               summary: payment-service cannot be scraped
               runbook: docs/runbook-alerts.md#servicedown
 
+  - name: Kafka chết, exporter lỡ trả lời một lần (gặp thật ngày 24/12) thì cảnh báo không được nhấp nháy
+    interval: 15s
+    input_series:
+      - series: 'up{job="kafka", instance="kafka-exporter:9308"}'
+        values: '1x3 0x10 1 0x8 1x20'
+    alert_rule_test:
+      - eval_time: 3m45s
+        alertname: ServiceDown
+        exp_alerts: &kafka_down
+          - exp_labels: { severity: critical, job: kafka, instance: "kafka-exporter:9308" }
+            exp_annotations:
+              summary: kafka cannot be scraped
+              runbook: docs/runbook-alerts.md#servicedown
+      - { eval_time: 4m, alertname: ServiceDown, exp_alerts: *kafka_down }
+      - { eval_time: 8m, alertname: ServiceDown, exp_alerts: [] }
+
   # ---------------------------------------------------------------- OutboxStuck
   - name: sự cố thật tuần 10, ClaimApproved nằm trong outbox 177,6 giây
     interval: 15s
