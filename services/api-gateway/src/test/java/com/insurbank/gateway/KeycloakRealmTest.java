@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,7 +17,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Kiểm file realm {@code infra/keycloak/insurbank-realm.json}: đây là mô hình phân quyền của cả hệ thống (ai có
  * {@code claims:approve}), sửa nhầm một dòng là người nhập hồ sơ tự duyệt được tiền. Unit test, không cần Docker;
- * hành vi thật của Keycloak 26.8 với file này đã kiểm tay khi làm 10b (token officer chỉ có {@code claims:submit}).
+ * hành vi thật của Keycloak 26.8 với file này đã kiểm tay khi làm 10b (token officer chỉ có {@code claims:submit}) và
+ * ngày 24/12/2026 (xóa rồi tạo lại container: {@code sub} của {@code policy-service} giữ nguyên, scope không đổi).
  */
 class KeycloakRealmTest {
 
@@ -77,6 +80,36 @@ class KeycloakRealmTest {
                         .map(mapper -> mapper.path("protocolMapper").asText()))
                 .contains("oidc-sub-mapper");
         assertThat(texts(client("insurbank-web").path("defaultClientScopes"))).contains("basic");
+    }
+
+    @Test
+    @DisplayName("sub cố định: container Keycloak không có volume, id sinh ngẫu nhiên là mất chủ sở hữu job OCR sau mỗi lần tạo lại")
+    void shouldPinUserIdsSoSubjectsSurviveContainerRecreation() {
+        assertThat(StreamSupport.stream(realm.path("users").spliterator(), false)
+                        .collect(Collectors.toMap(user -> user.path("username").asText(), user -> user.path("id").asText())))
+                .as("đổi một id là đổi sub: AI coi Policy là chủ khác, submitted_by/reviewed_by trỏ sai người")
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        "officer", "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a01",
+                        "reviewer", "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02",
+                        "service-account-policy-service", "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a03"));
+    }
+
+    @Test
+    @DisplayName("Mọi client có tài khoản dịch vụ đều khai báo người dùng dịch vụ, không vai trò, không mật khẩu")
+    void shouldDeclareServiceAccountUsersWithoutExtraRights() {
+        List<String> serviceClients = StreamSupport.stream(realm.path("clients").spliterator(), false)
+                .filter(client -> client.path("serviceAccountsEnabled").asBoolean())
+                .map(client -> client.path("clientId").asText())
+                .toList();
+
+        assertThat(serviceClients).containsExactly("policy-service").allSatisfy(clientId -> {
+            JsonNode account = find(realm.path("users"), "serviceAccountClientId", clientId);
+            assertThat(account.path("username").asText()).isEqualTo("service-account-" + clientId);
+            assertThat(account.path("enabled").asBoolean()).isTrue();
+            assertThat(account.has("realmRoles")).isFalse();
+            assertThat(account.has("clientRoles")).isFalse();
+            assertThat(account.has("credentials")).isFalse();
+        });
     }
 
     @Test

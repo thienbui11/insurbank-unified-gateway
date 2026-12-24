@@ -148,6 +148,7 @@
   ],
   "users": [
     {
+      "id": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a01",
       "username": "officer",
       "enabled": true,
       "email": "officer@insurbank.local",
@@ -158,6 +159,7 @@
       "realmRoles": ["claims-submitter"]
     },
     {
+      "id": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02",
       "username": "reviewer",
       "enabled": true,
       "email": "reviewer@insurbank.local",
@@ -166,6 +168,12 @@
       "lastName": "Reviewer",
       "credentials": [{ "type": "password", "value": "${DEMO_REVIEWER_PASSWORD}", "temporary": false }],
       "realmRoles": ["claims-submitter", "claims-approver"]
+    },
+    {
+      "id": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a03",
+      "username": "service-account-policy-service",
+      "enabled": true,
+      "serviceAccountClientId": "policy-service"
     }
   ]
 }

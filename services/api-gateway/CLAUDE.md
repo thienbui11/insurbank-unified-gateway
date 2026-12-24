@@ -47,5 +47,6 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 - Secret và mật khẩu chỉ là placeholder `${...}`, Keycloak thay bằng biến môi trường lúc import. Không ghi giá trị thật vào file.
 - Scope chỉ cấp qua vai trò (`scopeMappings`), client `fullScopeAllowed = false`.
 - File liệt kê `clientScopes` nên phải tự khai báo `basic` (mapper `sub`) và `profile`; thiếu `basic` thì token không có `sub`.
+- Mọi người dùng, kể cả người dùng dịch vụ của `policy-service` (`serviceAccountClientId`), có `id` cố định vì `id` là `sub` của token. Container không có volume: thiếu `id` thì mỗi lần tạo lại là một `sub` mới, AI coi Policy là chủ khác và job OCR cũ mất liên kết. Không đổi các `id` này; thêm client có `serviceAccountsEnabled` thì khai báo luôn người dùng dịch vụ (`KeycloakRealmTest` kiểm).
 - Realm chỉ được import ở lần khởi động đầu của container. Sửa realm thì tạo lại container Keycloak (dev mode không có volume dữ liệu).
 - Thu tay kỳ phí ở Payment (`/v1/payments`, ADR-0013) cần scope `payments:collect`, chỉ cấp qua vai trò `payments-collector` (Thien chốt 21/12). Client `insurbank-web` có scope này trong `defaultClientScopes`, nhưng không người dùng demo nào có vai trò: `officer`/`reviewer` đăng nhập Gateway vẫn bị Payment trả 403. Muốn demo thu tay thì gán vai trò trong admin console Keycloak.

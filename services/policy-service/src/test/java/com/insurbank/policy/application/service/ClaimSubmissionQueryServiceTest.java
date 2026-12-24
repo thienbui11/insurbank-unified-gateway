@@ -4,6 +4,8 @@ import static com.insurbank.policy.application.service.FakeClaimServices.assessm
 import static com.insurbank.policy.application.service.FakeClaimServices.invoice;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.insurbank.policy.application.port.in.GetClaimOcrQuery.Result;
+import com.insurbank.policy.application.port.out.InvoiceOcrPort.OcrJobDocument;
 import com.insurbank.policy.domain.model.AssessmentDecision;
 import com.insurbank.policy.domain.model.BehaviorStatus;
 import com.insurbank.policy.domain.model.Benefit;
@@ -13,6 +15,7 @@ import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.PolicyFixtures;
 import com.insurbank.policy.domain.model.RequestKey;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,8 +27,9 @@ class ClaimSubmissionQueryServiceTest {
     private static final String LOSER = "CLM-2026-0000000AA55";
 
     private final InMemoryPolicyStore store = new InMemoryPolicyStore();
+    private final FakeClaimServices.Ocr ocr = new FakeClaimServices.Ocr();
     private final ClaimSubmissionQueryService service =
-            new ClaimSubmissionQueryService(store, store, new FakeClaimServices.Ocr());
+            new ClaimSubmissionQueryService(store, store, ocr);
 
     private ClaimSubmission submitted(String claimId) {
         UUID id = UUID.nameUUIDFromBytes(claimId.getBytes());
@@ -77,5 +81,17 @@ class ClaimSubmissionQueryServiceTest {
 
         assessed(LOSER, InvoiceIdentity.from(null, null, null, "NOT_ELIGIBLE"));
         assertThat(duplicateOf(LOSER)).isNull();
+    }
+
+    @Test
+    @DisplayName("AI không có job (404) khác với job đã dọn theo hạn lưu: không báo sai lý do cho người xem")
+    void shouldTellMissingOcrJobFromPurgedOne() {
+        submitted(LOSER);
+
+        ocr.document = Optional.of(new OcrJobDocument("{\"status\":\"SUCCEEDED\"}", true));
+        assertThat(service.ocr(LOSER)).isEqualTo(new Result.Purged());
+
+        ocr.document = Optional.empty();
+        assertThat(service.ocr(LOSER)).isEqualTo(new Result.Missing());
     }
 }
