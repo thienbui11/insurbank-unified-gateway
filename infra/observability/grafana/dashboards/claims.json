@@ -520,7 +520,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Model calls by result (last hour)",
-      "description": "vision reads invoice images, chat (dashed) assesses claims. unavailable: the model did not answer. unparseable: it answered, but the output cannot be used. cancelled: the assessment ran out of time (CLAIM_AUDIT_TIMEOUT_SECONDS). An assessment that breaks a business rule still counts as ok here; that claim goes to a reviewer. A call is counted when it ends, so one still running is not shown.",
+      "description": "Stacked: the height is the number of calls. vision (dark) reads invoice images, chat (light, dashed in the legend) assesses claims. unavailable: the model did not answer. unparseable: it answered, but the output cannot be used. cancelled: the assessment ran out of time (CLAIM_AUDIT_TIMEOUT_SECONDS). An assessment that breaks a business rule still counts as ok here; that claim goes to a reviewer. A call is counted when it ends, so one still running is not shown.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -550,8 +550,8 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 0,
+            "lineWidth": 0,
+            "fillOpacity": 70,
             "showPoints": "never",
             "spanNulls": false,
             "axisSoftMin": 0,
@@ -559,7 +559,7 @@
               "mode": "off"
             },
             "stacking": {
-              "mode": "none",
+              "mode": "normal",
               "group": "A"
             }
           },
@@ -615,6 +615,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -655,6 +659,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -695,6 +703,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -735,6 +747,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -775,6 +791,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           }
@@ -951,7 +971,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Switched to the local model (last hour)",
-      "description": "Calls that Ollama had to take over from Gemini. NOT_SYNTHETIC is by design: only data labelled synthetic may leave this machine (ADR-0016). GEMINI_RATE_LIMITED: free tier quota is used up. GEMINI_AUTH: check the API key. Always 0 when Ollama is the configured provider.",
+      "description": "Stacked. Calls that Ollama had to take over from Gemini. NOT_SYNTHETIC is by design: only data labelled synthetic may leave this machine (ADR-0016). GEMINI_RATE_LIMITED: free tier quota is used up. GEMINI_AUTH: check the API key. Always 0 when Ollama is the configured provider.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -981,8 +1001,8 @@
           "min": 0,
           "custom": {
             "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 0,
+            "lineWidth": 0,
+            "fillOpacity": 70,
             "showPoints": "never",
             "spanNulls": false,
             "axisSoftMin": 0,
@@ -990,7 +1010,7 @@
               "mode": "off"
             },
             "stacking": {
-              "mode": "none",
+              "mode": "normal",
               "group": "A"
             }
           },
@@ -1046,6 +1066,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -1086,6 +1110,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -1126,6 +1154,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -1166,6 +1198,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -1206,6 +1242,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           }
