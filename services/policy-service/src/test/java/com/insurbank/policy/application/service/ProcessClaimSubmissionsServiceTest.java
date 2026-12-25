@@ -236,14 +236,72 @@ class ProcessClaimSubmissionsServiceTest {
     }
 
     @Test
-    void shouldFailWhenOcrFailed() {
+    @DisplayName("Ảnh không đọc được là việc của người nộp: không tính là lỗi hệ thống")
+    void shouldBlameTheImageWhenInvoiceIsUnreadable() {
         submittedHealthClaim(PolicyStatus.ACTIVE);
         ocr.state = () -> new OcrJobState.Failed("EXTRACTION_UNPARSEABLE");
 
-        assertThat(service.processNext()).contains(Outcome.FAILED);
+        assertThat(service.processNext()).contains(Outcome.FAILED_UNREADABLE);
 
         assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.FAILED);
         assertThat(stored().failureCode()).isEqualTo("OCR_EXTRACTION_UNPARSEABLE");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EXTRACTORS_UNAVAILABLE", "ATTEMPTS_EXHAUSTED", "PROCESSING_ERROR", "MA_MOI_CUA_AI"})
+    @DisplayName("OCR thất bại vì lý do khác, kể cả mã chưa biết: lỗi hệ thống, để cảnh báo thừa chứ không im lặng")
+    void shouldBlameTheSystemForEveryOtherOcrFailure(String reason) {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        ocr.state = () -> new OcrJobState.Failed(reason);
+
+        assertThat(service.processNext()).contains(Outcome.FAILED_SYSTEM);
+
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.FAILED);
+        assertThat(stored().failureCode()).isEqualTo("OCR_" + reason);
+    }
+
+    @Test
+    void shouldBlameTheSystemWhenOcrFailedWithoutReason() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        ocr.state = () -> new OcrJobState.Failed(null);
+
+        assertThat(service.processNext()).contains(Outcome.FAILED_SYSTEM);
+
+        assertThat(stored().failureCode()).isEqualTo("OCR_FAILED");
+    }
+
+    @Test
+    void shouldBlameTheSystemWhenOcrJobIsLost() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        ocr.state = OcrJobState.Missing::new;
+
+        assertThat(service.processNext()).contains(Outcome.FAILED_SYSTEM);
+
+        assertThat(stored().failureCode()).isEqualTo("OCR_JOB_NOT_FOUND");
+    }
+
+    @Test
+    void shouldBlameTheSystemWhenProductHasNoRules() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        store.rulesVersions.remove(POLICY_ID);
+
+        assertThat(service.processNext()).contains(Outcome.FAILED_SYSTEM);
+
+        assertThat(stored().failureCode()).isEqualTo("PRODUCT_RULES_UNKNOWN");
+    }
+
+    @Test
+    @DisplayName("Pod khác đã nhận lại hồ sơ thì lượt này không được đếm là thất bại")
+    void shouldNotCountFailureWhenLeaseLost() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        ocr.state = () -> {
+            store.leases.put(stored().id(), UUID.randomUUID());
+            return new OcrJobState.Failed("EXTRACTORS_UNAVAILABLE");
+        };
+
+        assertThat(service.processNext()).contains(Outcome.LEASE_LOST);
+
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.OCR_PENDING);
     }
 
     @Test
@@ -305,7 +363,7 @@ class ProcessClaimSubmissionsServiceTest {
             assertThat(service.processNext()).contains(Outcome.RETRY_SCHEDULED);
             store.submissions.put(stored().id(), new ClaimSubmissionTestCopy(stored()).dueAt(NOW));
         }
-        assertThat(service.processNext()).contains(Outcome.FAILED);
+        assertThat(service.processNext()).contains(Outcome.FAILED_SYSTEM);
 
         assertThat(stored().failureCode()).isEqualTo(ClaimSubmission.AI_UNAVAILABLE);
         assertThat(stored().attempts()).isEqualTo(8);
@@ -328,7 +386,7 @@ class ProcessClaimSubmissionsServiceTest {
         submittedHealthClaim(PolicyStatus.ACTIVE);
         assessor.script.add(() -> new AssessOutcome.Rejected("claim-ocr-result-purged"));
 
-        assertThat(service.processNext()).contains(Outcome.FAILED);
+        assertThat(service.processNext()).contains(Outcome.FAILED_SYSTEM);
 
         assertThat(stored().failureCode()).isEqualTo("claim-ocr-result-purged");
     }

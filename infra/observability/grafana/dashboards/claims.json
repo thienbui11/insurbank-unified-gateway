@@ -120,7 +120,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "Claim processing results (per 5 minutes)",
-      "description": "RETRY_SCHEDULED: AI could not be called (AI down, or no service token from Keycloak) or was not ready. FAILED: gave up after 8 attempts, or the claim cannot be read or assessed; it must be submitted again. LEASE_LOST: another instance took over.",
+      "description": "RETRY_SCHEDULED: AI could not be called (AI down, or no service token from Keycloak) or was not ready. FAILED_SYSTEM: the system could not read or assess the claim, which must be submitted again. Alert ClaimSubmissionFailed. FAILED_UNREADABLE: the model answered but found no usable invoice in the image. LEASE_LOST: another instance took over.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -291,7 +291,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "FAILED"
+              "options": "FAILED_SYSTEM"
             },
             "properties": [
               {
@@ -299,6 +299,31 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "FAILED_UNREADABLE"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
                 }
               }
             ]

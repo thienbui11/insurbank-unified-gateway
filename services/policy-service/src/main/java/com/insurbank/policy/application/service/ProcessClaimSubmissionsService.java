@@ -69,6 +69,9 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
     private static final Logger log = LoggerFactory.getLogger(ProcessClaimSubmissionsService.class);
     private static final String CORRELATION_ID = "correlation_id";
 
+    /** Mã lỗi duy nhất mà nguyên nhân là ảnh của người nộp ({@code failureReason} trong hợp đồng của AI Service). */
+    private static final String UNREADABLE_INVOICE = "OCR_EXTRACTION_UNPARSEABLE";
+
     /** Chờ giữa các lần hỏi lại Payment; tách ra để unit test không ngủ thật. */
     @FunctionalInterface
     public interface Sleeper {
@@ -155,12 +158,11 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
                         return saveLeased(waiting, submission, leaseToken, null, Outcome.WAITING_FOR_OCR);
                     }
                     case OcrJobState.Failed failed -> {
-                        String code = "OCR_" + (failed.reason() == null ? "FAILED" : failed.reason());
-                        return saveLeased(submission.fail(code, now()), submission, leaseToken, code, Outcome.FAILED);
+                        return fail(submission, leaseToken,
+                                "OCR_" + (failed.reason() == null ? "FAILED" : failed.reason()));
                     }
                     case OcrJobState.Missing missing -> {
-                        return saveLeased(submission.fail("OCR_JOB_NOT_FOUND", now()), submission, leaseToken,
-                                "OCR_JOB_NOT_FOUND", Outcome.FAILED);
+                        return fail(submission, leaseToken, "OCR_JOB_NOT_FOUND");
                     }
                     case OcrJobState.Succeeded succeeded -> {
                         current = submission.withInvoice(succeeded.invoice());
@@ -174,7 +176,7 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
             log.warn("Hồ sơ {}: {} (lần {}), {}", submission.claimId(), e.getMessage(), retry.attempts(),
                     retry.status() == ClaimSubmissionStatus.FAILED ? "dừng thử lại" : "hẹn " + retry.nextAttemptAt());
             return saveLeased(retry, submission, leaseToken, retry.failureCode(),
-                    retry.status() == ClaimSubmissionStatus.FAILED ? Outcome.FAILED : Outcome.RETRY_SCHEDULED);
+                    retry.status() == ClaimSubmissionStatus.FAILED ? Outcome.FAILED_SYSTEM : Outcome.RETRY_SCHEDULED);
         }
     }
 
@@ -182,8 +184,7 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
         ClaimIntake intake = policies.findClaimIntake(submission.policyId())
                 .orElseThrow(() -> new IllegalStateException("Hồ sơ " + submission.claimId() + " mất hợp đồng"));
         if (intake.rulesVersion() == null) {
-            return saveLeased(submission.fail("PRODUCT_RULES_UNKNOWN", now()), submission, leaseToken,
-                    "PRODUCT_RULES_UNKNOWN", Outcome.FAILED);
+            return fail(submission, leaseToken, "PRODUCT_RULES_UNKNOWN");
         }
         Optional<BehaviorFeatures> features = fetchBehavior(intake.debitAccountRef(), submission);
         BehaviorStatus behaviorStatus = features.isPresent() ? BehaviorStatus.PROVIDED : BehaviorStatus.UNAVAILABLE;
@@ -206,8 +207,7 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
             case AssessOutcome.NotReady notReady -> saveLeased(
                     submission.retryAssessmentLater(now().plus(notReady.retryAfter()), now()), submission,
                     leaseToken, null, Outcome.RETRY_SCHEDULED);
-            case AssessOutcome.Rejected rejected -> saveLeased(submission.fail(rejected.code(), now()), submission,
-                    leaseToken, rejected.code(), Outcome.FAILED);
+            case AssessOutcome.Rejected rejected -> fail(submission, leaseToken, rejected.code());
             case AssessOutcome.Assessed assessed -> decide(submission, assessed.assessment(), behaviorStatus,
                     leaseToken);
         };
@@ -360,6 +360,15 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
                         coverage.policyYearOf(submission.eventDate()).start())
                 .map(ClaimLimit::used)
                 .orElse(Money.zero(coverage.sumInsured().currencyCode()));
+    }
+
+    /**
+     * Dừng hẳn, không thử lại. Mã chưa biết được coi là lỗi hệ thống: AI Service thêm mã mới thì cảnh báo bật thừa một
+     * lần, thay vì hồ sơ của khách hỏng mà không ai hay.
+     */
+    private Outcome fail(ClaimSubmission submission, UUID leaseToken, String code) {
+        return saveLeased(submission.fail(code, now()), submission, leaseToken, code,
+                UNREADABLE_INVOICE.equals(code) ? Outcome.FAILED_UNREADABLE : Outcome.FAILED_SYSTEM);
     }
 
     private Outcome saveLeased(
