@@ -8,7 +8,7 @@
 
 **Công nghệ:** Python 3.12 thư viện chuẩn, GNU Make, GitHub Actions (`workflow_call`), Docker Compose (máy GitHub 2.38.2, máy Thien 5.7.1), Spring Boot 3.5, uv. Không thêm thư viện hay action mới.
 
-**Trạng thái:** chờ Thien duyệt.
+**Trạng thái:** Thien duyệt kế hoạch này ngày 25/12/2026, làm native.
 
 **Thiết kế (duyệt 25/12/2026):** [2026-12-25-ci-contracts-images-design.md](2026-12-25-ci-contracts-images-design.md).
 

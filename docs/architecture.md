@@ -171,7 +171,7 @@ Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroD
 | `insurbank.payment.succeeded.v1.DLT`, `insurbank.payment.failed.v1.DLT` | Policy (message hỏng hoặc không khớp kỳ phí) | Vận hành, phát lại tay | `policyId` | Schema gốc hoặc byte gốc |
 | `insurbank.claim.approved.v1` | Policy | Payment | `policyId` | `ClaimApproved.avsc` |
 
-Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào cùng partition, giữ thứ tự. Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`), `traceparent`, `correlation_id`. Subject naming: `TopicNameStrategy`, compatibility `BACKWARD`.
+Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào cùng partition, giữ thứ tự. Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`), `traceparent`, `correlation_id`. Subject naming: `TopicNameStrategy`, compatibility `FULL` (ADR-0019).
 
 ## 8. Bảo mật
 
