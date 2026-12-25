@@ -6,7 +6,7 @@
 
 **Kiến trúc:** `contracts/check.py` so từng `.avsc` với bản trên `origin/main`; hook trên máy và CI gọi cùng các hàm đó. Một file Compose chồng lên hạ tầng sẵn có để build và khởi động từng image; một workflow dùng chung được workflow của từng service gọi.
 
-**Công nghệ:** Python 3.12 thư viện chuẩn, GNU Make, GitHub Actions (`workflow_call`), Docker Compose (máy GitHub 2.38.2, máy Thien 5.7.1), Spring Boot 3.5, uv. Không thêm thư viện hay action mới.
+**Công nghệ:** Python 3.12 thư viện chuẩn, GNU Make, GitHub Actions (`workflow_call`), Docker Compose (máy GitHub 5.1.3 trên `ubuntu-26.04`, máy Thien 5.7.1), Spring Boot 3.5, uv. Không thêm thư viện hay action mới.
 
 **Trạng thái:** Thien duyệt kế hoạch này ngày 25/12/2026, làm native.
 

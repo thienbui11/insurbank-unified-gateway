@@ -100,6 +100,9 @@ Giới hạn chấp nhận: chỉ so với bản mới nhất trên `main`. Xóa
 - Gateway cần Keycloak thật vì nó đọc cấu hình issuer lúc khởi động; thiếu thì thoát ngay.
 - Payment chạy profile `local`. Profile mặc định cố ý không có ngân hàng giả nên không khởi động (`PaymentConfig`).
 - Bản chạy thử không mở cổng ra máy và để DB trong bộ nhớ, dùng tên project riêng `insurbank-smoke`. Chạy trên máy không đụng hạ tầng `make infra-up` và không để lại volume.
+- AI chạy với `VISION_PROVIDER` và `CHAT_PROVIDER` là `ollama` dù không có Ollama. Chế độ `fake` không đọc prompt, nên image thiếu `prompts/` vẫn xanh; với `ollama` thì prompt được nạp lúc khởi động, còn không gọi được Ollama chỉ là cảnh báo.
+- Mỗi lần chạy đều tạo lại container. Lần hỏng để container lại cho người xem log; nếu lần sau dùng lại DB đó thì migration vừa sửa không được chạy.
+- Kafka và Schema Registry không được bật: service khởi động được khi chưa có Kafka, còn luồng qua Kafka đã có `make e2e` kiểm.
 - Mật khẩu lấy từ `.env.example`, chỉ là giá trị giả.
 
 ### 5.2. Sửa Dockerfile
@@ -115,7 +118,8 @@ Bảng giá `price_reference.csv` là dữ liệu của công ty bảo hiểm, �
 ### 5.3. Trong CI
 
 - `.github/workflows/image-smoke.yml` là workflow dùng chung, nhận tên service. Mỗi workflow của service gọi nó thành một job `image`, chạy song song với test, đúng ADR-0001.
-- Lỗi thì in log của các container rồi mới dọn.
+- Job `image` cũng chạy khi sửa `infra/docker/`, `.env.example`, `Makefile` hoặc chính workflow dùng chung, vì mỗi thứ đó đều có thể làm service không khởi động được. Đổi lại, sửa một trong số đó thì CI của cả bốn service cùng chạy.
+- Lỗi thì in trạng thái và log của các container. Trên GitHub máy chạy bị bỏ sau mỗi job nên không cần dọn; trên máy thì dùng `make image-smoke-down`.
 - Mỗi job tối đa 20 phút.
 - **Không dùng cache của GitHub Actions cho image Java.** Tài liệu Docker ghi rõ cache mount (nơi chứa `/root/.m2`) không được lưu vào đó, nên bật cũng vẫn tải lại thư viện.
 - Trên máy: `make image-smoke SERVICE=payment-service`.
@@ -135,6 +139,26 @@ Bảng giá `price_reference.csv` là dữ liệu của công ty bảo hiểm, �
 | Build image Payment, cache trống, bỏ `go-offline` | Bước Maven 7 phút 35 giây |
 
 Ba dịch vụ Java khởi động bằng jar build sẵn trên máy, đóng gói theo đúng các bước của Dockerfile. Hai lần build Payment có lúc chạy chồng nhau nên chỉ nên đọc là "nhanh hơn nhiều", không phải tỉ lệ chính xác. Phần lớn thời gian là độ trễ mạng của từng file nhỏ, nên con số trên GitHub phải đo ở PR đầu tiên.
+
+Đo lại cùng ngày bằng `make image-smoke` ở nhánh PR 2, tính cả build, khởi động và dọn. Kho thư viện Maven trong cache mount đã có một phần từ lần thử trước.
+
+| Service | Kết quả |
+| --- | --- |
+| AI, Dockerfile cũ | Đỏ: `ai-migrate` báo `No 'script_location' key found in configuration` |
+| AI, sau khi sửa | 68 giây |
+| Policy | 259 giây, trong đó Maven tải thư viện và build 220 giây |
+| Payment, chạy sau Policy | 95 giây |
+| Gateway cùng Keycloak | 139 giây |
+| Gateway trỏ sang realm không có | Đỏ sau 62 giây, log nêu tên realm |
+
+Sau mỗi lần chạy không còn container, network hay volume nào của `insurbank-smoke`. Image vừa build được giữ lại để lần sau nhanh hơn, mỗi image khoảng 400 đến 520 MB.
+
+Reviewer độc lập đọc nhánh này và tìm ra hai lỗi mà các lần chạy trên đều xanh:
+
+- **Compose của GitHub cũ hơn máy Thien** (5.1.3 so với 5.7.1). `!reset` đặt trong anchor rồi dùng qua alias thì bản cũ làm mất, nên `payment-db` và `policy-db` giữ nguyên cổng và volume. Đã ghi `!reset` thẳng ở từng service.
+- **Image AI thiếu `prompts/` vẫn xanh**, vì bản chạy thử dùng chế độ `fake`. Sau khi đổi sang `ollama`, bỏ dòng `COPY prompts` thì đỏ với `Không có prompt 'ocr_invoice'`.
+
+Cùng lượt đó sửa healthcheck của ba Postgres thành `pg_isready -h 127.0.0.1`. Lúc khởi tạo, image Postgres chạy một server tạm chỉ nghe Unix socket, nên lệnh cũ có thể báo khỏe trước khi nhận kết nối mạng.
 
 ## 7. Kiểm chứng
 

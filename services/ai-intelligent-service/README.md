@@ -98,6 +98,13 @@ Qwen3-VL 8b-instruct on Ollama (Colab T4, prompt v3, temperature 0, 14 Dec 2026)
 - Gemini has not been measured with prompt v3 yet.
 - The confidence table for this model, digest and prompt ships in `src/insurbank_ai/resources/confidence/`.
 
+### Container image
+
+The image carries its own migrations: run `alembic upgrade head` from the image being deployed, then start the
+service. The price table is not in the image, because it is the insurer's data and changes without a release. Mount it
+and set `PRICE_REFERENCE_PATH`; without it the service refuses to start. `make image-smoke
+SERVICE=ai-intelligent-service` (repository root) runs exactly this sequence.
+
 ### Run OCR locally
 
 ```bash

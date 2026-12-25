@@ -129,6 +129,7 @@ make test-ai           # uv run pytest in services/ai-intelligent-service
 make e2e               # package Payment + Policy, then run tests/e2e (needs Docker, not infra-up)
 make observability-test   # unit-test the alert rules, check dashboards and runbook (needs Docker)
 make contracts-test    # compare the event contracts with origin/main
+make image-smoke SERVICE=payment-service   # build one image and start it with the database, Redis or Keycloak it needs
 ```
 
 On Windows without `make`, run the Maven commands listed in [tests/e2e/README.md](tests/e2e/README.md).
@@ -226,6 +227,7 @@ Two decisions worth a question ([ADR-0018](docs/adr/0018-tested-alert-rules-and-
 | --- | --- | --- |
 | Repository | Monorepo; each service is built and deployed independently | [0001](docs/adr/0001-monorepo-polyglot-microservices.md) |
 | Java build | Maven, one `pom.xml` per service | [0002](docs/adr/0002-maven-build.md) |
+| Container images | Every service pipeline builds its image and starts it with the real database, Redis or Keycloak it needs, because a green build proves little: the AI image once built fine but had no migrations in it. Kafka is covered by the end-to-end tests | [compose](infra/docker/docker-compose.smoke.yml) |
 | Service boundaries | Payment and Policy are separate services, each with its own database | [0003](docs/adr/0003-split-payment-policy-database-per-service.md) |
 | Events | Avro + Confluent Schema Registry | [0004](docs/adr/0004-avro-schema-registry.md) |
 | Changing events | Old and new versions must read each other; CI also blocks changes the registry accepts, such as the scale of a money field or the order of fields | [0019](docs/adr/0019-two-way-event-compatibility.md) |

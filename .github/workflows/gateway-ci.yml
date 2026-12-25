@@ -6,11 +6,19 @@ on:
     paths:
       - "services/api-gateway/**"
       - "infra/keycloak/**"
+      - "infra/docker/**"                 # job image khởi động service bằng Compose
+      - ".env.example"
+      - "Makefile"
+      - ".github/workflows/image-smoke.yml"
       - ".github/workflows/gateway-ci.yml"
   pull_request:
     paths:
       - "services/api-gateway/**"
       - "infra/keycloak/**"
+      - "infra/docker/**"                 # job image khởi động service bằng Compose
+      - ".env.example"
+      - "Makefile"
+      - ".github/workflows/image-smoke.yml"
       - ".github/workflows/gateway-ci.yml"
 
 permissions:
@@ -35,3 +43,9 @@ jobs:
           cache-dependency-path: services/api-gateway/pom.xml
       - name: Build, unit test (realm Keycloak), IT (Redis Testcontainers, Keycloak giả)
         run: mvn -B -f services/api-gateway/pom.xml verify
+
+  # Build image rồi khởi động với hạ tầng thật: Dockerfile hỏng hay thiếu file thì đỏ ở đây, không đợi tới lúc triển khai
+  image:
+    uses: ./.github/workflows/image-smoke.yml
+    with:
+      service: api-gateway

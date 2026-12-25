@@ -1,0 +1,29 @@
+name: Image smoke test
+
+# Workflow dùng chung: workflow của từng service gọi (ADR-0001, mỗi service một pipeline)
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Tên service trong infra/docker/docker-compose.smoke.yml
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SERVICE: ${{ inputs.service }}
+    steps:
+      - uses: actions/checkout@v4
+      # Không dùng cache của GitHub Actions: thư viện nằm trong cache mount (/root/.m2), thứ không được lưu vào đó
+      - name: Build the image and start it with real infrastructure
+        timeout-minutes: 15    # ngắn hơn job: bước quá giờ là lỗi nên log vẫn in, còn job quá giờ thì bị hủy luôn
+        run: make image-smoke
+      - name: Container logs
+        if: failure()
+        run: make image-smoke-logs

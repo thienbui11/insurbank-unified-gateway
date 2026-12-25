@@ -8,6 +8,10 @@ on:
       - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
       - "contracts/events/**"
       - "mock-data/seed/payment_seed.sql"
+      - "infra/docker/**"                 # job image khởi động service bằng Compose
+      - ".env.example"
+      - "Makefile"
+      - ".github/workflows/image-smoke.yml"
       - ".github/workflows/payment-ci.yml"
   pull_request:
     paths:
@@ -15,6 +19,10 @@ on:
       - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
       - "contracts/events/**"
       - "mock-data/seed/payment_seed.sql"
+      - "infra/docker/**"                 # job image khởi động service bằng Compose
+      - ".env.example"
+      - "Makefile"
+      - ".github/workflows/image-smoke.yml"
       - ".github/workflows/payment-ci.yml"
 
 permissions:
@@ -39,3 +47,9 @@ jobs:
           cache-dependency-path: services/payment-service/pom.xml
       - name: Build, unit test, ArchUnit, Testcontainers
         run: mvn -B -f services/payment-service/pom.xml verify
+
+  # Build image rồi khởi động với hạ tầng thật: Dockerfile hỏng hay thiếu file thì đỏ ở đây, không đợi tới lúc triển khai
+  image:
+    uses: ./.github/workflows/image-smoke.yml
+    with:
+      service: payment-service
