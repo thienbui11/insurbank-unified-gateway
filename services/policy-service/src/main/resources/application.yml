@@ -42,7 +42,11 @@ spring:
       properties:
         enable.idempotence: true
         auto.register.schemas: false      # schema đăng ký qua CI, không để producer tự đăng ký
-        use.latest.version: true
+        # Ghi bằng schema của chính bản code này, không phải bản mới nhất trên Registry (ADR-0020): Avro ghi theo vị trí
+        # field, nên pod bản cũ dùng schema mới sẽ không gửi được, hoặc gửi sai số tiền mà không có lỗi
+        use.latest.version: false
+        # Bắt buộc đi kèm: class sinh tự động có thêm avro.java.string nên không khớp file .avsc đã đăng ký (404)
+        avro.remove.java.properties: true
         # OutboxRelay gửi khi đang giữ khóa dòng outbox: mọi lần chờ phải ngắn và có giới hạn
         max.block.ms: 5000                # chờ metadata khi Kafka sập (mặc định 60 s)
         request.timeout.ms: 5000

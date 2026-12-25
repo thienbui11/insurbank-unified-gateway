@@ -1,12 +1,8 @@
 package com.insurbank.policy.support;
 
+import static com.insurbank.policy.support.EventContracts.contract;
 import static org.awaitility.Awaitility.await;
 
-import com.insurbank.events.v1.ClaimApproved;
-import com.insurbank.events.v1.PaymentFailed;
-import com.insurbank.events.v1.PaymentSucceeded;
-import com.insurbank.events.v1.PremiumDue;
-import io.confluent.kafka.schemaregistry.avro.AvroSchema;
 import io.confluent.kafka.schemaregistry.client.SchemaRegistryClient;
 import io.confluent.kafka.schemaregistry.testutil.MockSchemaRegistry;
 import io.confluent.kafka.serializers.KafkaAvroDeserializer;
@@ -43,9 +39,8 @@ import org.testcontainers.kafka.KafkaContainer;
 /**
  * Nền cho IT có Kafka thật (Testcontainers) và Schema Registry giả trong bộ nhớ ({@code mock://}).
  *
- * <p>Schema đăng ký sẵn giống cách CI làm ở production ({@code auto.register.schemas=false},
- * {@code use.latest.version=true}). Listener chạy thật; OutboxRelay bật nhưng scheduler không tự chạy (chu kỳ 1 giờ),
- * test gọi {@code relayPending()} trực tiếp.
+ * <p>Hợp đồng đăng ký sẵn từ file {@code .avsc}, giống production ({@code auto.register.schemas=false}). Listener chạy
+ * thật; OutboxRelay bật nhưng scheduler không tự chạy (chu kỳ 1 giờ), test gọi {@code relayPending()} trực tiếp.
  */
 public abstract class AbstractKafkaIT extends AbstractPolicyIT {
 
@@ -85,7 +80,9 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
         record.headers().add("correlation_id", ("corr-" + eventId).getBytes(StandardCharsets.UTF_8));
         KafkaAvroSerializer serializer = new KafkaAvroSerializer();
         serializer.configure(Map.of(
-                "schema.registry.url", REGISTRY_URL, "auto.register.schemas", false, "use.latest.version", true), false);
+                "schema.registry.url", REGISTRY_URL,
+                "auto.register.schemas", false,
+                "avro.remove.java.properties", true), false);
         try (KafkaProducer<String, Object> producer =
                 new KafkaProducer<>(producerConfig(), new StringSerializer(), serializer)) {
             producer.send(record).get();
@@ -193,12 +190,12 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
     private static void registerSchemas() {
         SchemaRegistryClient registry = MockSchemaRegistry.getClientForScope(REGISTRY_SCOPE);
         try {
-            registry.register(PREMIUM_DUE + "-value", new AvroSchema(PremiumDue.getClassSchema()));
-            registry.register(CLAIM_APPROVED + "-value", new AvroSchema(ClaimApproved.getClassSchema()));
-            registry.register(PAYMENT_SUCCEEDED + "-value", new AvroSchema(PaymentSucceeded.getClassSchema()));
-            registry.register(PAYMENT_SUCCEEDED + DLT + "-value", new AvroSchema(PaymentSucceeded.getClassSchema()));
-            registry.register(PAYMENT_FAILED + "-value", new AvroSchema(PaymentFailed.getClassSchema()));
-            registry.register(PAYMENT_FAILED + DLT + "-value", new AvroSchema(PaymentFailed.getClassSchema()));
+            registry.register(PREMIUM_DUE + "-value", contract("PremiumDue"));
+            registry.register(CLAIM_APPROVED + "-value", contract("ClaimApproved"));
+            registry.register(PAYMENT_SUCCEEDED + "-value", contract("PaymentSucceeded"));
+            registry.register(PAYMENT_SUCCEEDED + DLT + "-value", contract("PaymentSucceeded"));
+            registry.register(PAYMENT_FAILED + "-value", contract("PaymentFailed"));
+            registry.register(PAYMENT_FAILED + DLT + "-value", contract("PaymentFailed"));
         } catch (Exception e) {
             throw new IllegalStateException("Không đăng ký được schema", e);
         }

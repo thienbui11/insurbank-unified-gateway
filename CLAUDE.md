@@ -121,6 +121,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Sửa `.avsc` = sửa hợp đồng: field mới **phải có `default`** (BACKWARD), không đổi kiểu field cũ, không đổi namespace `com.insurbank.events.v1`. Thay đổi phá vỡ → schema/topic `.v2`.
 - Mọi sự kiện có `eventId` (= `outbox_event.id`) và `occurredAt`. Tiền là `decimal(19,2)`.
 - Producer và consumer của một thay đổi hợp đồng đi cùng một PR.
+- Producer ghi bằng schema của chính nó (ADR-0020): giữ `use.latest.version: false` cùng `avro.remove.java.properties: true`, thiếu một trong hai là chi sai tiền hoặc không gửi được. Test đăng ký schema từ `.avsc` (`EventContracts`), không từ `getClassSchema()`.
 
 ## Quy trình làm việc
 

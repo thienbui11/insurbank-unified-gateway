@@ -15,7 +15,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 | Auto-debit on `PremiumDue` | `PremiumDueConsumer` → `ExecuteAutoDebitService` | [0006](../../docs/adr/0006-idempotency-and-locking.md), [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md), [0011](../../docs/adr/0011-kafka-error-handling-and-relay.md) |
 | Manual re-collection of a failed installment | `POST /v1/payments` → `CreateManualPaymentService` | [0013](../../docs/adr/0013-manual-api-recollects-failed-installments.md) |
 | Payment lookup | `GET /v1/payments/{paymentId}` | |
-| Event publishing | `OutboxRelay` (Avro, Schema Registry) | [0005](../../docs/adr/0005-transactional-outbox-inbox.md) |
+| Event publishing | `OutboxRelay` (Avro, Schema Registry; writes with the schema it was built with) | [0005](../../docs/adr/0005-transactional-outbox-inbox.md), [0020](../../docs/adr/0020-producers-write-with-their-own-schema.md) |
 | Reconciliation of `UNKNOWN` / stuck `PROCESSING` | `PaymentReconciliationJob` → `ReconcilePaymentsService`, `ReconcileDisbursementsService` | [0012](../../docs/adr/0012-payment-reconciliation.md) |
 | Retention of outbox, inbox and idempotency keys | `HousekeepingJob` | |
 | Claim payout on `ClaimApproved` | `ClaimApprovedConsumer` → `ExecuteDisbursementService` | [0006](../../docs/adr/0006-idempotency-and-locking.md), [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md) |

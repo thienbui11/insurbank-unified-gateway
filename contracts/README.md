@@ -24,6 +24,8 @@ Code generation:
 - Java: `avro-maven-plugin` in the `pom.xml` of payment-service and policy-service reads `../../contracts/events`.
 - Python: the `.avsc` files are used directly with `confluent_kafka.schema_registry.avro.AvroDeserializer`.
 
+Registration ([ADR-0020](../docs/adr/0020-producers-write-with-their-own-schema.md)): each service writes with the schema it was built with, so a newer version in the registry never changes what a running pod sends. The `.avsc` files of a release must be registered for each topic and its `.DLT` before that release starts, and older versions must stay registered for rollbacks. Editing only a `doc` also creates a new version. The `local` profile registers contracts by itself.
+
 ## openapi/
 
 | File | Service | Notes |

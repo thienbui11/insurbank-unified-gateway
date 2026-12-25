@@ -26,6 +26,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
 - **Làm gì:**
   - Có `retry`: khôi phục Kafka hoặc Schema Registry. Relay tự gửi tiếp, sự kiện cũ trước, không cần thao tác nào khác.
+  - `last_error` có `Error retrieving Avro schema`: Registry vẫn trả lời, nhưng schema của bản đang chạy chưa đăng ký (ADR-0020). Đăng ký file `.avsc` của đúng bản đó cho subject `<topic>-value`; relay tự gửi tiếp, không cần khởi động lại.
   - Không có `retry`: lấy thread dump (`jcmd <pid> Thread.print`), tìm các luồng `scheduling-` để biết job nào đang chiếm chỗ, rồi khởi động lại service. An toàn: sự kiện vẫn `NEW`, gửi trùng thì inbox bên nhận bỏ qua.
 - **Không được làm gì:** không tự chép sự kiện sang Kafka rồi đánh dấu `SENT`: chỉ cần sai `eventId` là inbox bên nhận không nhận ra bản trùng.
 

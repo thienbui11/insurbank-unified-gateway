@@ -13,7 +13,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 | Feature | Entry point | ADR |
 | --- | --- | --- |
 | Publish `PremiumDue` for due installments; several pods share the work with `FOR UPDATE SKIP LOCKED` | `DuePremiumJob` → `ScanDuePremiumsService` | [0005](../../docs/adr/0005-transactional-outbox-inbox.md) |
-| Event publishing (JSON outbox → Avro) | `OutboxRelay` | [0005](../../docs/adr/0005-transactional-outbox-inbox.md) |
+| Event publishing (JSON outbox → Avro, written with the schema it was built with) | `OutboxRelay` | [0005](../../docs/adr/0005-transactional-outbox-inbox.md), [0020](../../docs/adr/0020-producers-write-with-their-own-schema.md) |
 | Apply `PaymentSucceeded` / `PaymentFailed`: installment `PAID` / `OVERDUE`, retry scheduling, `ACTIVE ⇄ GRACE` | `PaymentResultConsumer` → `RecordPaymentResultService` | [0011](../../docs/adr/0011-kafka-error-handling-and-relay.md), [0014](../../docs/adr/0014-premium-retry-grace-and-lapse.md) |
 | Lapse policies whose oldest unpaid installment is past the grace period | `PolicyLapseJob` → `LapseOverduePoliciesService` | [0014](../../docs/adr/0014-premium-retry-grace-and-lapse.md) |
 | Claim approval: `approvedAmount = min(AI proposal, remaining annual limit)`, limit deduction, claim record and `ClaimApproved` outbox event in one transaction locked per policy | `POST /v1/claims/{claimId}/approval` → `ApproveClaimService` | [0006](../../docs/adr/0006-idempotency-and-locking.md), [0010](../../docs/adr/0010-deterministic-fraud-score.md) |
