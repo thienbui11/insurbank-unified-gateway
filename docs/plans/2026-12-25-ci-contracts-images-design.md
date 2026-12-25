@@ -100,6 +100,9 @@ Giới hạn chấp nhận: chỉ so với bản mới nhất trên `main`. Xóa
 - Gateway cần Keycloak thật vì nó đọc cấu hình issuer lúc khởi động; thiếu thì thoát ngay.
 - Payment chạy profile `local`. Profile mặc định cố ý không có ngân hàng giả nên không khởi động (`PaymentConfig`).
 - Bản chạy thử không mở cổng ra máy và để DB trong bộ nhớ, dùng tên project riêng `insurbank-smoke`. Chạy trên máy không đụng hạ tầng `make infra-up` và không để lại volume.
+- AI chạy với `VISION_PROVIDER` và `CHAT_PROVIDER` là `ollama` dù không có Ollama. Chế độ `fake` không đọc prompt, nên image thiếu `prompts/` vẫn xanh; với `ollama` thì prompt được nạp lúc khởi động, còn không gọi được Ollama chỉ là cảnh báo.
+- Mỗi lần chạy đều tạo lại container. Lần hỏng để container lại cho người xem log; nếu lần sau dùng lại DB đó thì migration vừa sửa không được chạy.
+- Kafka và Schema Registry không được bật: service khởi động được khi chưa có Kafka, còn luồng qua Kafka đã có `make e2e` kiểm.
 - Mật khẩu lấy từ `.env.example`, chỉ là giá trị giả.
 
 ### 5.2. Sửa Dockerfile
@@ -148,7 +151,14 @@ Ba dịch vụ Java khởi động bằng jar build sẵn trên máy, đóng gó
 | Gateway cùng Keycloak | 139 giây |
 | Gateway trỏ sang realm không có | Đỏ sau 62 giây, log nêu tên realm |
 
-Sau mỗi lần chạy không còn container, network hay volume nào của `insurbank-smoke`.
+Sau mỗi lần chạy không còn container, network hay volume nào của `insurbank-smoke`. Image vừa build được giữ lại để lần sau nhanh hơn, mỗi image khoảng 400 đến 520 MB.
+
+Reviewer độc lập đọc nhánh này và tìm ra hai lỗi mà các lần chạy trên đều xanh:
+
+- **Compose của GitHub cũ hơn máy Thien** (5.1.3 so với 5.7.1). `!reset` đặt trong anchor rồi dùng qua alias thì bản cũ làm mất, nên `payment-db` và `policy-db` giữ nguyên cổng và volume. Đã ghi `!reset` thẳng ở từng service.
+- **Image AI thiếu `prompts/` vẫn xanh**, vì bản chạy thử dùng chế độ `fake`. Sau khi đổi sang `ollama`, bỏ dòng `COPY prompts` thì đỏ với `Không có prompt 'ocr_invoice'`.
+
+Cùng lượt đó sửa healthcheck của ba Postgres thành `pg_isready -h 127.0.0.1`. Lúc khởi tạo, image Postgres chạy một server tạm chỉ nghe Unix socket, nên lệnh cũ có thể báo khỏe trước khi nhận kết nối mạng.
 
 ## 7. Kiểm chứng
 

@@ -22,7 +22,7 @@ services:
     volumes: [policy-db-data:/var/lib/postgresql/data]
     healthcheck:
       <<: *pg-health
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d policy_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d policy_db"]    # -h: server tạm lúc khởi tạo chỉ nghe Unix socket
 
   payment-db:
     image: postgres:16-alpine
@@ -35,7 +35,7 @@ services:
     volumes: [payment-db-data:/var/lib/postgresql/data]
     healthcheck:
       <<: *pg-health
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d payment_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d payment_db"]
 
   ai-db:
     image: pgvector/pgvector:pg16
@@ -50,7 +50,7 @@ services:
       - ./initdb/ai-db:/docker-entrypoint-initdb.d:ro
     healthcheck:
       <<: *pg-health
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ai_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d ai_db"]
 
   # ---------- Redis: distributed lock + rate limit ----------
   redis:

@@ -46,10 +46,12 @@ contracts-test: ## So hợp đồng sự kiện với origin/main (không cần 
 
 SMOKE = docker compose -p insurbank-smoke -f infra/docker/docker-compose.yml \
         -f infra/docker/docker-compose.smoke.yml --env-file .env.example
+# Lần thử hỏng để lại container để xem log. Không tạo lại thì lần sau dùng DB đã migrate, migration vừa sửa không được chạy
+SMOKE_FRESH = --force-recreate --always-recreate-deps
 
 image-smoke: ## Build image của một service và khởi động với hạ tầng thật, VD: make image-smoke SERVICE=payment-service
 	$(if $(SERVICE),,$(error Thiếu SERVICE, VD: make image-smoke SERVICE=payment-service))
-	$(SMOKE) up --build --wait $(SERVICE)
+	$(SMOKE) up --build --wait $(SMOKE_FRESH) $(SERVICE)
 	$(SMOKE) down
 
 image-smoke-logs: ## Trạng thái và log của lần chạy thử vừa thất bại
