@@ -67,9 +67,9 @@ design: [ADR-0016](../../docs/adr/0016-vision-ocr-fallback-and-async.md). The
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |
-| `ai_llm_request_duration_seconds` (histogram) | `operation` (`vision`, `chat`), `provider` (`gemini`, `ollama`), `outcome` | One call to one model. `ok`, `unavailable` (no answer), `unparseable` (answered, unusable output), `cancelled` (the assessment hit `CLAIM_AUDIT_TIMEOUT_SECONDS`), `error` |
+| `ai_llm_request_duration_seconds` (histogram) | `operation` (`vision`, `chat`), `provider` (`gemini`, `ollama`), `outcome` | One call to one model. `ok`, `unavailable` (no answer), `unparseable` (answered, unusable output), `cancelled` (the assessment hit `CLAIM_AUDIT_TIMEOUT_SECONDS`), `error`. For `chat`, `ok` only means that the model answered: the fields and business rules are checked later, and a claim that fails them goes to a reviewer |
 | `ai_llm_fallbacks_total` | `operation`, `reason` | Ollama took over from Gemini. Counted when the decision is made, so it also shows when Ollama fails too |
-| `ai_llm_tokens_total` | `operation`, `provider`, `kind` (`input`, `output`) | As reported by the model, including output that could not be used |
+| `ai_llm_tokens_total` | `operation`, `provider`, `kind` (`input`, `output`) | As reported by the model, including output that could not be used, but not answers that Gemini blocked |
 
 Every series exists at 0 from the start, and label values come from closed sets. The names are a contract with the Grafana dashboard *Claims & AI*: `tests/unit/infrastructure/test_monitoring_contract.py` fails the build when a panel uses a name or label value that no longer exists ([ADR-0018](../../docs/adr/0018-tested-alert-rules-and-committed-lag.md)). Embedding calls are not measured.
 

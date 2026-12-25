@@ -38,7 +38,7 @@ Hai điểm khiến việc này khó hơn "cắm Prometheus vào":
   - `MonitoringFiles` có hai bản giống nhau ở Payment và Policy, vì hai service không chia sẻ code (ADR-0001).
   - Gateway phục vụ `/actuator` ở cổng quản trị riêng 8084. Để ở cổng công khai 8080 thì ai cũng đọc được số liệu, còn bắt đăng nhập thì Prometheus không đọc được. Kubernetes phải chặn 8084 với bên ngoài bằng NetworkPolicy.
   - `/metrics` của AI Service nằm cùng cổng 8083 với API và không cần token. Nó chỉ có số đếm, nhưng Kubernetes vẫn phải chặn nó với bên ngoài.
-  - AI Service chỉ có cảnh báo `ServiceDown`. Hết hạn mức Gemini hay model chậm chỉ thấy ở dashboard: vài lời gọi mỗi giờ thì một lỗi đã là tỉ lệ rất cao, ngưỡng nào cũng báo nhầm.
+  - AI Service chỉ có cảnh báo `ServiceDown`. Hết hạn mức Gemini hay model chậm chỉ thấy ở dashboard: vài lời gọi mỗi giờ thì một lỗi đã là tỉ lệ rất cao, ngưỡng nào cũng báo nhầm. Cái giá: mọi model cùng chết thì hồ sơ thành `FAILED` sau 3 lần đọc hóa đơn mà không cảnh báo nào bật.
 - Việc phải làm kèm theo: Alertmanager khi có kênh nhận thật.
 
 ## Phương án đã cân nhắc

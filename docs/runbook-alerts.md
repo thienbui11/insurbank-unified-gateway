@@ -126,6 +126,10 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   WHERE status = 'FAILED' AND updated_at > now() - interval '1 day' ORDER BY updated_at;
   ```
 
+- **Model hỏng mà AI Service vẫn sống: thường không có cảnh báo nào bật.** Dấu hiệu là nhiều hồ sơ `FAILED`, hoặc nhiều hồ sơ sang người duyệt bất thường. Xem ô *Model calls by result* và *Switched to the local model*:
+  - `unavailable` tăng và `ok` cũng tăng: chỉ Gemini hỏng, Ollama vẫn làm thay. Ô *Switched to the local model* ghi lý do. Hồ sơ vẫn chạy, chỉ chậm hơn.
+  - `vision unavailable` tăng mà `vision ok` đứng yên: không model nào đọc được hóa đơn. Ollama chưa chạy, hoặc máy chậm hơn `OLLAMA_TIMEOUT_SECONDS`. AI Service thử 3 lần, cách nhau 30 giây và 2 phút, rồi bỏ cuộc: hồ sơ thành `FAILED` với `failure_code = 'OCR_EXTRACTORS_UNAVAILABLE'`, thường trước mốc 30 phút của cảnh báo này. Khôi phục Ollama, rồi báo người nộp gửi lại các hồ sơ trong câu SQL trên.
+  - `chat unavailable` tăng mà `chat ok` đứng yên, hoặc `chat cancelled` tăng: bước thẩm định không có LLM (chết, hoặc chậm hơn `CLAIM_AUDIT_TIMEOUT_SECONDS`). Hồ sơ không mất, chỉ sang người duyệt.
 - **Không được làm gì:** không sửa `status` hay `lease_token` bằng tay. Hai pod có thể cùng xử lý một hồ sơ, hoặc hồ sơ có trạng thái mà không có quyết định đi kèm.
 
 ## CircuitBreakerRejecting
@@ -140,7 +144,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
 - **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims & AI; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ, lần thử, và loại lỗi trong ngoặc).
 - **Kiểm Keycloak trước.** Policy cần token của Keycloak cho cả ba breaker. Keycloak chết hoặc sai secret của `policy-service` thì breaker mở dù AI và Payment vẫn khỏe. Dấu hiệu: loại lỗi có chữ `Authorization`. `CallNotPermittedException` chỉ nói breaker đã mở; xem các dòng ngay trước đó để thấy lỗi gốc.
-- **Với AI, phân biệt service hỏng và model hỏng.** `ServiceDown` cũng bật thì AI Service chết. Còn sống thì xem ô *Model calls by result*: `unavailable` tăng là model không trả lời (Ollama chưa chạy, hoặc Gemini hết hạn mức và Ollama cũng hỏng); `cancelled` tăng là model quá chậm nên bước thẩm định bỏ qua nó, hồ sơ vẫn có kết quả và sang người duyệt; ô *Switched to the local model* ghi lý do không dùng được Gemini.
+- **Với AI, tìm lỗi ở AI Service, không phải ở model.** `ServiceDown` cũng bật thì AI Service chết. Còn sống thì xem lỗi 5xx và lỗi DB trong log của nó. Model chậm hay chết không làm mở breaker: OCR chạy nền, còn bước thẩm định thiếu LLM vẫn trả kết quả và chuyển hồ sơ cho người duyệt. Khi nghi model, xem mục "Model hỏng mà AI Service vẫn sống" ở `ClaimSubmissionWaiting`.
 - **Làm gì:** khôi phục hệ thống gây lỗi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
 - **Không được làm gì:** không khởi động lại Policy để "đóng" breaker khi hệ thống kia chưa sống: hồ sơ lại lần lượt chờ hết timeout. Không sửa trạng thái hồ sơ bằng tay.
 - **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật. Cảnh báo cũng **tự tắt dù hệ thống kia vẫn chết** khi 5 phút liền không có ai gọi: từ lần thử thứ tư, hồ sơ chờ 10 phút mới thử lại. Cả hai trường hợp thì `ClaimSubmissionWaiting` là dấu hiệu.
@@ -151,5 +155,5 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck`, `PaymentReconciliationLate` và `ClaimSubmissionWaiting` của service đó không thể bật.
   - `job="kafka"`: kafka-exporter trả lời nhưng không có số liệu lag của group nào. `KafkaPartitionStalled` không thể bật. Kafka vừa tạo mới mà chưa service nào chạy thì cũng báo.
 - **Xem ở đâu:** nhãn `job`; `/actuator/health`; log có lỗi lấy kết nối từ pool.
-- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
+- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims & AI, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
 - **Không được làm gì:** không coi đây là lỗi của phần giám sát rồi bỏ qua.

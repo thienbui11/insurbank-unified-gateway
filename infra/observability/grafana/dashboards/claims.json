@@ -520,7 +520,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Model calls by result (last hour)",
-      "description": "Stacked: the height is the number of calls. vision (dark) reads invoice images, chat (light, dashed in the legend) assesses claims. unavailable: the model did not answer. unparseable: it answered, but the output cannot be used. cancelled: the assessment ran out of time (CLAIM_AUDIT_TIMEOUT_SECONDS). An assessment that breaks a business rule still counts as ok here; that claim goes to a reviewer. A call is counted when it ends, so one still running is not shown.",
+      "description": "Stacked: the height is the number of calls. vision (dark) reads invoice images, chat (light, dashed in the legend) assesses claims. unavailable: the model did not answer; when Gemini fails and Ollama takes over, both calls are counted. unparseable: it answered, but the output cannot be used. cancelled: the assessment ran out of time (CLAIM_AUDIT_TIMEOUT_SECONDS). chat ok only means that the model answered: an assessment with wrong fields, or one that breaks a business rule, still counts as ok, and that claim goes to a reviewer. A call is counted when it ends, so one still running is not shown.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1267,7 +1267,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Tokens (last hour)",
-      "description": "As reported by the model, including output that could not be used. Output (dashed) includes Gemini thinking tokens. A cancelled call reports nothing.",
+      "description": "As reported by the model, including output that could not be used, but not answers that Gemini blocked. Output (dashed) includes Gemini thinking tokens. A cancelled call reports nothing.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
