@@ -1,0 +1,62 @@
+# Cửa vào duy nhất của cụm. Cổng quản trị 8084 không nằm trong Service: chỉ kubelet gọi để kiểm sức khỏe.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: api-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      nodePort: 30080    # k3d nối 127.0.0.1:8080 của máy tới cổng này
+---
+# Một pod: phiên đăng nhập nằm trong bộ nhớ, thêm pod thì người dùng bị đăng xuất ngẫu nhiên (ADR-0021).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api-gateway
+    spec:
+      containers:
+        - name: app
+          image: insurbank/api-gateway:unset
+          env:
+            - name: REDIS_HOST
+              value: redis
+            - name: JWT_ISSUER_URI
+              value: http://keycloak.localhost:9000/realms/insurbank
+            - name: POLICY_SERVICE_URL
+              value: http://policy-service:8081
+            - name: PAYMENT_SERVICE_URL
+              value: http://payment-service:8082
+          envFrom:
+            - secretRef:
+                name: api-gateway
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 8084
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: management}
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: management}
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: management}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:              # không giới hạn CPU: bị bóp CPU lúc khởi động là quá hạn probe
+              memory: 512Mi

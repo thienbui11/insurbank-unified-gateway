@@ -5,3 +5,4 @@ namespace: insurbank
 resources:
   - namespace.yaml
   - infra.yaml
+  - network-policies.yaml

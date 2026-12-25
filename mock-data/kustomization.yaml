@@ -1,0 +1,7 @@
+# Bảng giá tham chiếu cho AI Service trong Kubernetes (infra/k8s). Đặt ở đây vì Kustomize không đọc file ngoài thư mục
+# của nó, và để không có bản sao thứ hai của dữ liệu. Đổi nội dung thì tên ConfigMap đổi theo, pod tự được thay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: price-reference
+    files: [price_reference.csv]

@@ -1,0 +1,14 @@
+# Bước migration, chạy từ đúng image sắp triển khai và trước khi thay pod nào. deploy.py xóa Job cũ rồi áp lại.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: insurbank
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: insurbank
+      app.kubernetes.io/component: migration
+    includeTemplates: true
+resources:
+  - migrate.yaml
+  - ../../../mock-data/policy-rules
+components:
+  - ../pod-defaults

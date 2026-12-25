@@ -1,0 +1,72 @@
+# Mặc định không ai gọi được vào pod nào, rồi mở đúng những đường cần. Kubelet trên node vẫn kiểm sức khỏe được.
+# Chưa chặn chiều ra: việc của bản production (README.md).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  ingress:
+    - ports:
+        - port: 8080    # không mở 8084: số liệu và sức khỏe của Gateway không dành cho ai ngoài kubelet
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: policy-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: policy-service
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api-gateway
+      ports:
+        - port: 8081
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payment-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: payment-service
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api-gateway
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: policy-service    # đặc trưng hành vi tài khoản cho thẩm định
+      ports:
+        - port: 8082
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ai-intelligent-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ai-intelligent-service
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: policy-service    # nơi duy nhất gọi AI
+      ports:
+        - port: 8083
