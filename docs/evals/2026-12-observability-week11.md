@@ -99,6 +99,27 @@ Thời điểm bật là lúc công cụ theo dõi nhìn thấy, lệch tối đ
 
 Phá thử rule: 13 lần sửa sai rule, mỗi lần đều làm ít nhất một test đỏ. Lượt đầu có một lần không đỏ (so tuổi tiến trình mà không phân biệt pod), nên đã thêm ca "thêm pod mới thì việc cũ của pod đang chạy không báo lại".
 
+## Lượt 3: AI Service
+
+Chạy lúc 01:27 đến 01:51 ngày 25/12/2026. AI Service chạy trên máy host, nghe `127.0.0.1:8083`; model `qwen3-vl:4b-instruct` trên Ollama, chỉ có CPU; ảnh golden H1 mang nhãn `SYNTHETIC`. Khóa Gemini luôn để trống nên không có gì được gửi ra ngoài. Token do một bộ phát JWT giả ở máy cấp, vì máy không đủ RAM để chạy thêm Keycloak.
+
+| Tình huống | Số liệu ghi được | Kết quả với hồ sơ |
+| --- | --- | --- |
+| Đọc một hóa đơn | `vision/ollama/ok` = 1, 524,5 giây, 3.501 token vào, 725 token ra | Job xong sau 525,2 giây tính từ lúc nộp (theo DB), lệch 0,7 giây |
+| Thẩm định đủ thời gian | `chat/ollama/ok` = 1, 100,6 giây, 1.925 token vào, 273 token ra | `APPROVE` 21.838.000, đúng đáp án ca H1 |
+| Thẩm định với trần 5 giây | `chat/ollama/cancelled` = 1, đúng 5,0 giây | Trả lời sau 6,0 giây: `MANUAL_REVIEW`, lý do `AUDIT_UNAVAILABLE` |
+| Cấu hình Gemini mà không có khóa | `ai_llm_fallbacks_total{reason="GEMINI_UNAVAILABLE"}` = 1 cho mỗi loại việc | Ollama làm thay |
+| Ollama không trả lời (trỏ vào cổng không có ai nghe) | `vision/ollama/unavailable` = 1 | Job về `PENDING`, hẹn thử lại sau 30 giây |
+| AI Service chết lúc 01:32:05 | `ServiceDown` (`ai-service`) bật lúc 01:33:21, sau **1 phút 16 giây** | |
+
+- **Trần mặc định 90 giây cắt đúng lời gọi này.** Lần thẩm định đủ thời gian mất 100,6 giây. Với cấu hình mặc định trên máy chỉ có CPU, nó sẽ được đếm là `cancelled` chứ không biến mất.
+- **Máy đầy tải:** trong gần 9 phút Ollama đọc ảnh, một lần đo `/metrics` mất nhiều nhất 0,95 giây (trần 14 giây), `up` giữ bằng 1 và `ServiceDown` không bật.
+- **Nghe ở `127.0.0.1` vẫn đo được** với Docker Desktop trên Windows. Docker trên Linux thì phải thêm `--host 0.0.0.0`; trường hợp này chưa chạy thử.
+- **Qua Policy thật:** nộp ca H1 vào Policy lúc 01:48:43, Policy gọi AI Service, model local thẩm định, hồ sơ sang `AWAITING_REVIEW` lúc 01:49:47. Nó không được tự duyệt vì Payment không chạy nên thiếu dữ liệu ngân hàng, đúng thiết kế. Ảnh đã đọc trước đó nên bước OCR dùng lại kết quả cũ.
+- **Dashboard:** ở bản đầu, ô *Model calls by result* vẽ đường riêng cho từng kết quả, và `cancelled` = 1 nằm khuất dưới ba đường khác cũng bằng 1. Test không thấy được lỗi này. Ô đó và ô *Switched to the local model* giờ vẽ chồng lên nhau.
+
+Test tích hợp bắt được một lỗi của chính PR này: một test thay hàm dựng bộ thẩm định bằng hàm giả thiếu tham số số liệu mới. Bộ test mặc định và mypy đều không thấy, vì hàm giả được gắn lúc chạy.
+
 ## Bộ nhớ
 
 | Container | Đo được | Giới hạn |
@@ -111,6 +132,7 @@ Grafana mặc định tải thêm hơn 20 plugin không ghim số bản mỗi l�
 
 ## Chưa chứng minh bằng chạy thật
 
+- **Gemini với khóa thật:** số token và lý do `GEMINI_RATE_LIMITED`, `GEMINI_AUTH`, `GEMINI_BLOCKED` chỉ có test đơn vị theo dạng phản hồi trong tài liệu.
 - **`PaymentReconciliationLate`** chỉ có test `promtool`: muốn thấy thật phải để một payment treo quá 30 phút.
 - **Counter từ 1 về đúng 1 khi service khởi động lại** (`PaymentNeedsAttention`, `OutboxEventFailed`) chỉ có test `promtool`.
 - **Hồ sơ chuyển `FAILED` ở phút 43** chỉ có test `promtool` cho rule và test đơn vị cho số lần thử; lượt 2 dừng trước đó.

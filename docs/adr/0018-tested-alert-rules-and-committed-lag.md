@@ -16,7 +16,7 @@ Hai điểm khiến việc này khó hơn "cắm Prometheus vào":
 ## Quyết định
 
 1. **Cảnh báo là file rule Prometheus trong repo**, có test bằng `promtool test rules` chạy trong CI. Bộ test có cả số liệu của sự cố thật tuần 10.
-2. **Tên số liệu là hợp đồng.** `MonitoringContractIT` ở mỗi service đọc rule và dashboard, rồi kiểm từng tên và từng giá trị nhãn mà rule lọc theo (`result="failed"`) có thật ở `/actuator/prometheus`. Mỗi test chỉ kiểm số liệu mà service của nó nhận, nên bảng `OWNERS` trong `infra/observability/check.py` ghi ai nhận tiền tố nào: số liệu chưa có ai nhận thì CI đỏ, thay vì bị bỏ qua.
+2. **Tên số liệu là hợp đồng.** `MonitoringContractIT` ở mỗi service đọc rule và dashboard, rồi kiểm từng tên và từng giá trị nhãn mà rule lọc theo (`result="failed"`) có thật ở `/actuator/prometheus`. Mỗi test chỉ kiểm số liệu mà service của nó nhận, nên bảng `OWNERS` trong `infra/observability/check.py` ghi ai nhận tiền tố nào: số liệu chưa có ai nhận thì CI đỏ, thay vì bị bỏ qua. AI Service viết bằng Python nên có test riêng (`test_monitoring_contract.py`) làm cùng việc đó với `/metrics`, dùng lại bộ đọc biểu thức của `check.py`.
 3. **Lag đo từ offset đã commit ở broker**, bằng kafka-exporter. Cảnh báo dựa trên "còn lag **và** offset không tiến", không dựa trên lag lớn hay nhỏ: lag lớn mà vẫn tiến là hệ thống đang bận, không phải đang hỏng. Điều kiện 5 phút nằm trong cửa sổ của biểu thức, không dùng `for`: một lần scrape hỏng làm `for` đếm lại từ đầu, exporter chập chờn thì cảnh báo không bao giờ bật.
 4. **Consumer commit offset đầu tiên ngay khi được giao partition** (`AssignmentCommitOption.ALWAYS`). kafka-exporter bỏ qua topic mà group chưa commit lần nào, nên nếu không làm vậy, message đầu tiên của một topic mà bị kẹt sẽ vô hình.
 5. **Có cảnh báo cho việc không đo được** (`BusinessMetricUnreadable`). Gauge đọc DB trả `NaN` khi DB lỗi, và mọi phép so sánh với `NaN` đều sai, nên các cảnh báo khác im đúng lúc DB chết. Cùng cảnh báo này bật khi kafka-exporter trả lời mà không có số liệu lag. Để lần scrape kịp xong khi DB treo, `validation-timeout` của pool đặt 1 giây: mặc định 5 giây dài hơn cả `connection-timeout` 3 giây.
@@ -37,7 +37,9 @@ Hai điểm khiến việc này khó hơn "cắm Prometheus vào":
   - Thêm ba container, bật riêng bằng profile `observability`.
   - `MonitoringFiles` có hai bản giống nhau ở Payment và Policy, vì hai service không chia sẻ code (ADR-0001).
   - Gateway phục vụ `/actuator` ở cổng quản trị riêng 8084. Để ở cổng công khai 8080 thì ai cũng đọc được số liệu, còn bắt đăng nhập thì Prometheus không đọc được. Kubernetes phải chặn 8084 với bên ngoài bằng NetworkPolicy.
-- Việc phải làm kèm theo: số liệu của AI Service (PR 3 của tuần 11); Alertmanager khi có kênh nhận thật.
+  - `/metrics` của AI Service nằm cùng cổng 8083 với API và không cần token. Nó chỉ có số đếm, nhưng Kubernetes vẫn phải chặn nó với bên ngoài.
+  - AI Service chỉ có cảnh báo `ServiceDown`. Hết hạn mức Gemini hay model chậm chỉ thấy ở dashboard: vài lời gọi mỗi giờ thì một lỗi đã là tỉ lệ rất cao, ngưỡng nào cũng báo nhầm.
+- Việc phải làm kèm theo: Alertmanager khi có kênh nhận thật.
 
 ## Phương án đã cân nhắc
 

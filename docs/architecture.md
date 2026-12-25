@@ -187,8 +187,8 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 ## 9. Quan sát (Observability)
 
 - Log JSON có `correlation_id`, `trace_id` (MDC bên Java, structlog bên Python).
-- Metrics Micrometer ở `/actuator/prometheus` (Gateway: cổng quản trị 8084, không phải 8080), Prometheus đọc mỗi 15 giây: độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), tuổi payment và lệnh chi chờ đối soát, kết quả và thời gian gọi ngân hàng, tuổi hồ sơ bồi thường đang xử lý, circuit breaker, khoản thu không khớp nghĩa vụ phí. Lag của consumer đo từ offset đã commit ở broker bằng kafka-exporter (ADR-0018). Chưa có, làm tiếp ở tuần 11: token và tỉ lệ parse lỗi của LLM.
-- Cảnh báo là file rule có test (`infra/observability/prometheus`), cách xử lý ở [runbook](runbook-alerts.md). Hai dashboard Grafana "Money flow" và "Claims" nạp từ repo. Chưa có Alertmanager nên chưa ai được nhắn tin.
+- Metrics Micrometer ở `/actuator/prometheus` (Gateway: cổng quản trị 8084, không phải 8080), Prometheus đọc mỗi 15 giây: độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), tuổi payment và lệnh chi chờ đối soát, kết quả và thời gian gọi ngân hàng, tuổi hồ sơ bồi thường đang xử lý, circuit breaker, khoản thu không khớp nghĩa vụ phí. Lag của consumer đo từ offset đã commit ở broker bằng kafka-exporter (ADR-0018). AI Service có `/metrics` riêng ở cổng 8083 (`prometheus-client`): thời gian và kết quả từng lời gọi model (kể cả lời gọi bị hủy vì quá trần thời gian), số lần chuyển sang model local kèm lý do, số token.
+- Cảnh báo là file rule có test (`infra/observability/prometheus`), cách xử lý ở [runbook](runbook-alerts.md). Hai dashboard Grafana "Money flow" và "Claims & AI" nạp từ repo. Chưa có Alertmanager nên chưa ai được nhắn tin.
 - Tracing OpenTelemetry (W3C `traceparent` truyền qua header Kafka).
 
 ## 10. Câu hỏi còn mở

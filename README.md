@@ -115,7 +115,7 @@ make infra-down
 | Keycloak 26 | 9000 | Realm `insurbank` imported from `infra/keycloak/insurbank-realm.json` on first start; admin console with `KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` |
 | Ollama | 11434 | `llm` profile |
 | Prometheus | 9090 (localhost only) | `observability` profile; firing alerts at <http://localhost:9090/alerts> |
-| Grafana | 3000 (localhost only) | `observability` profile; dashboards *Money flow* and *Claims*, user `admin` with `GRAFANA_ADMIN_PASSWORD` |
+| Grafana | 3000 (localhost only) | `observability` profile; dashboards *Money flow* and *Claims & AI*, user `admin` with `GRAFANA_ADMIN_PASSWORD` |
 
 Docker Compose stops with "required variable ... is missing" until every variable it needs is set in `.env`, including the Keycloak secrets and demo passwords added in week 10 and `GRAFANA_ADMIN_PASSWORD` added in week 11 (needed even without the `observability` profile).
 
@@ -201,6 +201,23 @@ In the interview, open the claims prepared in step 2 one by one and walk through
 Every case in the table has an active account with three months of history in the seeded mock bank, so every claim is assessed with bank data and every approved claim is paid. Only H5's history is suspicious; the others are salary accounts opened years ago, so the AI adds no `BEHAVIOR_ANOMALY` points, as in the golden cases. `DemoSeedIT` (Payment) loads the seed file and checks these features on each case's incident date. A database seeded before 21 December 2026 lacks the H4, M4 and E3 accounts and has the E2 account blocked: run `make seed-local` again, which is safe to repeat.
 
 Measured timings of a full run on a CPU-only laptop are in [docs/evals/2026-12-claim-demo-week10.md](docs/evals/2026-12-claim-demo-week10.md). That run predates the accounts above, the duplicate check and the second E2 invoice: both E2 claims used one image, the payouts of E3 and E2 failed, and E2 scored 5 because its account had no salary credits. The last section of the report covers a rerun on 23 December 2026 with all of these in place, for H1, H1 submitted again and E2 with both images.
+
+## Monitoring
+
+`make infra-up-obs` adds Prometheus, Grafana and kafka-exporter. Ten alerts watch the promises this system makes about money: an event stuck in the outbox, a message that blocks its Kafka partition, a payment whose result the bank never confirmed, a payment that needs a person. Each alert has unit tests that run in CI and one entry in the [runbook](docs/runbook-alerts.md).
+
+![Money flow dashboard while faults were injected](docs/images/dashboard-money-flow.png)
+
+*Money flow* while faults were caused on purpose: a second payment event for an installment that was already paid was flagged for a person after 19 seconds, and the balance did not change. In another run, with Kafka stopped, `OutboxStuck` fired after 2 min 25 s, no event was lost, and each installment was collected exactly once ([report, in Vietnamese](docs/evals/2026-12-observability-week11.md)).
+
+![Claims and AI dashboard](docs/images/dashboard-claims-ai.png)
+
+*Claims & AI* shows which model answered, how long it took, whether the output was usable, and why the system switched to the local model.
+
+Two decisions worth a question ([ADR-0018](docs/adr/0018-tested-alert-rules-and-committed-lag.md)):
+
+- **Lag is measured from offsets committed at the broker.** The Kafka client reports lag 0 while a message is being retried forever, because it counts what it has read, not what it has finished.
+- **A renamed metric fails the build.** An alert or panel that points to a metric that no longer exists is silent, not broken, so each service has a test that compares the rules and dashboards with its real metrics endpoint.
 
 ## Key decisions
 
