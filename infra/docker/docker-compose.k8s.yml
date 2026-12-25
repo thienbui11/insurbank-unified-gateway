@@ -33,6 +33,12 @@ services:
     ports: !reset []
     volumes: !reset []
     tmpfs: ["/var/lib/kafka/data:uid=1000,gid=1000", /etc/kafka/secrets]
+    # Mỗi lần kiểm là một JVM chạy vài giây trên nhiều nhân. Cứ 10 giây một lần thì tốn trọn một nhân suốt đời cụm, đủ
+    # làm API server của k3s quá hạn trên máy ít tài nguyên. Kiểm dày chỉ cần cho tới khi Kafka sẵn sàng
+    healthcheck:
+      start_period: 120s
+      start_interval: 5s
+      interval: 5m
 
   schema-registry:
     tmpfs: [/etc/schema-registry/secrets]
