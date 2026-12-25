@@ -7,12 +7,20 @@ on:
       - "services/ai-intelligent-service/**"
       - "mock-data/**"
       - "infra/observability/**"          # test_monitoring_contract.py đọc rule và dashboard
+      - "infra/docker/**"                 # job image khởi động service bằng Compose
+      - ".env.example"
+      - "Makefile"
+      - ".github/workflows/image-smoke.yml"
       - ".github/workflows/ai-ci.yml"
   pull_request:
     paths:
       - "services/ai-intelligent-service/**"
       - "mock-data/**"
       - "infra/observability/**"          # test_monitoring_contract.py đọc rule và dashboard
+      - "infra/docker/**"                 # job image khởi động service bằng Compose
+      - ".env.example"
+      - "Makefile"
+      - ".github/workflows/image-smoke.yml"
       - ".github/workflows/ai-ci.yml"
 
 permissions:
@@ -58,3 +66,9 @@ jobs:
           python-version: "3.12"
       - run: uv sync
       - run: uv run pytest -m integration
+
+  # Build image rồi khởi động với hạ tầng thật: Dockerfile hỏng hay thiếu file thì đỏ ở đây, không đợi tới lúc triển khai
+  image:
+    uses: ./.github/workflows/image-smoke.yml
+    with:
+      service: ai-intelligent-service
