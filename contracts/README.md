@@ -23,7 +23,7 @@ Rules (ADR-0004, ADR-0019):
    | Reformat the JSON | Change the type of a field, including `logicalType`, `precision` and `scale` |
    | Add a new contract | Drop a `default`, rename the record, change its namespace, delete a contract |
 
-   Consumers match fields by name, but our producers write with the latest registered schema (`use.latest.version: true`), and Avro Java then takes the values by position. An old producer that meets a schema with `claimedAmount` and `approvedAmount` swapped sends the wrong payout amount without an error. A removed field also has a meaning: consumers that still know it read its `default`, so check what that value makes them do.
+   Consumers match fields by name, but Avro Java writes values by position. A producer set to write with the latest registered schema (`use.latest.version: true`) that meets `claimedAmount` and `approvedAmount` swapped sends the wrong payout amount without an error. Our producers write with their own schema instead (ADR-0020), and the ban on reordering stays as a second line of defence. A removed field also has a meaning: consumers that still know it read its `default`, so check what that value makes them do.
 
 2. Breaking change → a new schema in the `com.insurbank.events.v2` namespace and a new `.v2` topic, running side by side during the migration. Once nobody uses the old topic, delete its `.avsc` and add the file name to `RETIRED` in `check.py` in the same PR.
 3. Money: `decimal(19,2)`. Timestamps: `timestamp-millis` in UTC. Dates: `date`. Ids: `uuid`.
@@ -36,6 +36,8 @@ Code generation:
 
 - Java: `avro-maven-plugin` in the `pom.xml` of payment-service and policy-service reads `../../contracts/events`.
 - Python: the `.avsc` files are used directly with `confluent_kafka.schema_registry.avro.AvroDeserializer`.
+
+Registration ([ADR-0020](../docs/adr/0020-producers-write-with-their-own-schema.md)): each service writes with the schema it was built with, so a newer version in the registry never changes what a running pod sends. The `.avsc` files of a release must be registered for each topic and its `.DLT` before that release starts, and older versions must stay registered for rollbacks. Editing only a `doc` also creates a new version. The `local` profile registers contracts by itself.
 
 ## openapi/
 

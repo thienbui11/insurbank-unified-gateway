@@ -110,7 +110,7 @@ V1-V7 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
 
 ## Kafka
 
-- Produce qua outbox: `insurbank.policy.premium-due.v1`, `insurbank.claim.approved.v1` (aggregate `Claim`), key `policyId`.
+- Produce qua outbox: `insurbank.policy.premium-due.v1`, `insurbank.claim.approved.v1` (aggregate `Claim`), key `policyId`. Ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020).
 - Consume: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, group `policy-service`. DLT: `<topic>.DLT`. Header `kafka_dlt-original-consumer-group` phân biệt khi AI Service cũng consume `payment.succeeded`.
 
 ## Test
@@ -120,6 +120,7 @@ V1-V7 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
   - `DuePremiumScanIT`: 8 pod × 40 kỳ → mỗi kỳ đúng 1 `PremiumDue`; bỏ qua ngay khi hợp đồng đang bị khóa.
   - `PaymentResultIT`: GRACE → ACTIVE; 10 lần giao lặp đồng thời được xử lý 1 lần; inbox rollback khi lệch dữ liệu; job mất hiệu lực.
   - `PolicyKafkaIT`: outbox → Kafka (`PremiumDue`, `ClaimApproved`), consumer, DLT.
+  - `ProducerSchemaIT` (Schema Registry thật): Registry đã có bản mới hơn thì vẫn gửi được, đúng số tiền; DLT cũng vậy.
   - `ClaimSubmissionMetricsIT`, `MonitoringContractIT`: tuổi hồ sơ chờ; mọi số liệu và giá trị nhãn mà rule, dashboard dùng đều có thật; DB treo thì scrape vẫn kịp hạn.
   - `SlowJobIsolationIT`: job chạy bằng scheduler thật; AI chưa trả lời thì `OutboxRelay` và `DuePremiumJob` vẫn chạy, `ClaimSubmissionJob` không chạy chồng lên chính nó.
   - `ClaimApprovalApiIT`: E2 50 luồng × 2 claim → tổng chi đúng 8 triệu; idempotency; quyền theo scope và Fraud Score; CHECK hạn mức; **50 luồng cùng một hóa đơn trên hai hợp đồng → đúng 1 `APPROVED`, 1 `ClaimApproved`**, hạn mức bên thua không đổi.

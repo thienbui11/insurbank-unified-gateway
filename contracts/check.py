@@ -105,13 +105,17 @@ def compatibility_errors(path: str, old: dict, new: dict) -> list[str]:
 def _order_errors(path: str, old: list[str], new: list[str]) -> list[str]:
     """Chỉ thêm và chỉ bỏ field ở cuối.
 
-    Consumer ghép field theo tên, nhưng producer đặt `use.latest.version: true`: bản cũ ghi giá trị theo vị trí vào schema
-    mới nhất trên Registry. Lệch chỗ thì không gửi được, hoặc gửi sai giá trị mà không có lỗi (ADR-0019).
+    Consumer ghép field theo tên, nhưng Avro Java ghi giá trị theo vị trí. Producer ghi bằng schema mới nhất trên Registry
+    (`use.latest.version: true`) mà gặp field lệch chỗ thì không gửi được, hoặc gửi sai giá trị mà không có lỗi (ADR-0019).
+    Hai service nay ghi bằng schema của chính nó (ADR-0020). Luật này là lớp chặn thứ hai, cho image build trước ADR-0020
+    hoặc khi có người bật lại `use.latest.version: true`.
     """
     for before, after in zip(old, new, strict=False):
         if before != after:
-            message = f"từ field `{before}` trở đi lệch chỗ so với main (chỗ đó giờ là `{after}`)"
-            return [f"{path}: {message}, producer bản cũ sẽ ghi sai field. Chỉ thêm và chỉ bỏ field ở cuối."]
+            return [
+                f"{path}: từ field `{before}` trở đi lệch chỗ so với main (chỗ đó giờ là `{after}`), producer nào ghi bằng "
+                "schema mới nhất trên Registry sẽ ghi sai field. Chỉ thêm và chỉ bỏ field ở cuối."
+            ]
     return []
 
 

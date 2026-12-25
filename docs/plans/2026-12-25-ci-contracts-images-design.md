@@ -152,7 +152,7 @@ Hai PR không phụ thuộc nhau.
 ## 9. Để sang bước Kubernetes
 
 - **Đăng ký schema.** Production đặt `auto.register.schemas: false` nhưng chưa có gì đăng ký schema.
-- **Thứ tự đăng ký và deploy.** Producer đặt `use.latest.version: true`, tức ghi theo schema mới nhất trên Registry. Đã thử lúc review PR 1: schema mới có thêm field thì pod bản cũ khởi động sau đó không gửi được loại sự kiện này (ADR-0019). Phải đổi sang `use.latest.version: false` trước khi có bước đăng ký schema. Còn phải thử với Registry thật: schema trong class sinh ra có thêm thuộc tính `avro.java.string` nên có thể không khớp bản đăng ký từ `.avsc`.
+- **Thứ tự đăng ký và deploy.** Đã chốt ở ADR-0020: producer ghi bằng schema của chính nó (`use.latest.version: false` cùng `avro.remove.java.properties: true`), nên phải đăng ký `.avsc` của bản phát hành cho từng topic và `.DLT` trước khi chạy pod mới, và không xóa version cũ. Bước Kubernetes còn phải hiện thực thứ tự này.
 - **`runAsNonRoot`.** Dockerfile ghi `USER app` bằng tên, trong khi Kubernetes cần số UID để kiểm. Đặt `runAsUser` trong manifest hoặc đổi sang UID số.
 - **Nạp điều khoản hợp đồng** (`ingest_clauses`) từ `mock-data/policy-rules` khi chạy trong container.
 
