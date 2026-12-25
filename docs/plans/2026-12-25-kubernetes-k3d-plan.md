@@ -8,7 +8,7 @@
 
 **Công nghệ:** k3d 5.8.3, k3s `v1.35.2-k3s1`, Kustomize có sẵn trong `kubectl`, Python 3.12 thư viện chuẩn, Spring Boot 3.5, GNU Make, GitHub Actions. Không thêm thư viện.
 
-**Trạng thái:** chờ Thien duyệt.
+**Trạng thái:** Thien duyệt kế hoạch này ngày 25/12/2026, làm native.
 
 **Thiết kế (duyệt 25/12/2026):** [2026-12-25-kubernetes-k3d-design.md](2026-12-25-kubernetes-k3d-design.md).
 
