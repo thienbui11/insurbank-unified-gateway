@@ -32,7 +32,14 @@ def kubectl(*args: str, stdin: str | None = None) -> str:
 
 
 def apply(*resources: dict) -> None:
-    kubectl("apply", "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": list(resources)}))
+    """Áp ở phía server: kiểu cũ chép cả nội dung, gồm mật khẩu, vào annotation mà `kubectl describe` in ra."""
+    kubectl(
+        "apply",
+        "--server-side",
+        "-f",
+        "-",
+        stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": list(resources)}),
+    )
 
 
 def container(service: str) -> str:
@@ -79,7 +86,9 @@ def connect_infra() -> None:
         networks = json.loads(run("docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", container(name)))
         ip = networks.get(NETWORK, {}).get("IPAddress")
         if not ip:
-            raise ClusterError(f"Container {container(name)} không chạy trong mạng {NETWORK}. Chạy `make k8s-up` trước.")
+            raise ClusterError(
+                f"Container {container(name)} không chạy trong mạng {NETWORK}. Chạy `make k8s-up` trước."
+            )
         slices.append(endpoint_slice(service, ip))
     apply(*slices)
 

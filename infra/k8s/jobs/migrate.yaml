@@ -16,6 +16,10 @@ spec:
               value: policy-db
             - name: DB_PORT
               value: "5432"
+            # Chỉ thử lại việc kết nối, trước khi migration bắt đầu. Hikari bỏ kết nối nếu DB trả lời chậm hơn 1 giây lúc mới
+            # mở (validation-timeout), dễ gặp khi nhiều JVM khởi động cùng lúc
+            - name: SPRING_FLYWAY_CONNECT_RETRIES
+              value: "5"
           envFrom:
             - secretRef:
                 name: policy-service
@@ -46,6 +50,8 @@ spec:
               value: payment-db
             - name: DB_PORT
               value: "5432"
+            - name: SPRING_FLYWAY_CONNECT_RETRIES
+              value: "5"
           envFrom:
             - secretRef:
                 name: payment-service
