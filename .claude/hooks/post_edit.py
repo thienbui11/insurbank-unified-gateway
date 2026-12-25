@@ -32,10 +32,6 @@ from _common import (
     target_of,
 )
 
-# Cùng bộ luật với CI
-sys.path.insert(0, str(PROJECT_DIR / "contracts"))
-from check import compatibility_errors, schema_errors
-
 # ---------------------------------------------------------------- Java
 JAVA_RULES = [
     (
@@ -151,6 +147,12 @@ def check_migration(rel: str, text: str) -> list[str]:
 
 # ---------------------------------------------------------------- Avro
 def check_avro(rel: str, text: str) -> list[str]:
+    # Cùng bộ luật với CI. Import ở đây để check.py đang sửa dở không làm tắt các kiểm tra Java, SQL, Python
+    sys.path.insert(0, str(PROJECT_DIR / "contracts"))
+    try:
+        from check import compatibility_errors, schema_errors
+    except Exception as e:
+        return [f"{rel}: chưa kiểm được hợp đồng vì contracts/check.py lỗi: {type(e).__name__}: {e}"]
     try:
         schema = json.loads(text)
     except json.JSONDecodeError as e:

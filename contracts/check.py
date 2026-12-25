@@ -97,7 +97,22 @@ def compatibility_errors(path: str, old: dict, new: dict) -> list[str]:
                 f"{path}: không xóa hay đổi tên field bắt buộc `{name}`, consumer cũ không đọc được message mới. "
                 "Giữ field, hoặc tạo schema và topic .v2."
             )
+    if not errors:
+        errors = _order_errors(path, list(old_fields), list(new_fields))
     return errors
+
+
+def _order_errors(path: str, old: list[str], new: list[str]) -> list[str]:
+    """Chỉ thêm và chỉ bỏ field ở cuối.
+
+    Consumer ghép field theo tên, nhưng producer đặt `use.latest.version: true`: bản cũ ghi giá trị theo vị trí vào schema
+    mới nhất trên Registry. Lệch chỗ thì không gửi được, hoặc gửi sai giá trị mà không có lỗi (ADR-0019).
+    """
+    for before, after in zip(old, new, strict=False):
+        if before != after:
+            message = f"từ field `{before}` trở đi lệch chỗ so với main (chỗ đó giờ là `{after}`)"
+            return [f"{path}: {message}, producer bản cũ sẽ ghi sai field. Chỉ thêm và chỉ bỏ field ở cuối."]
+    return []
 
 
 def _git(root: Path, *args: str) -> str:

@@ -119,7 +119,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 
 ## Quy ước Avro / sự kiện
 
-- Sửa `.avsc` = sửa hợp đồng, phải tương thích **hai chiều** (ADR-0019): field mới **phải có `default`**, không xóa hay đổi tên field bắt buộc, không đổi kiểu field cũ (kể cả `scale`), không bỏ `default`, không đổi namespace `com.insurbank.events.v1`. Thay đổi phá vỡ → schema/topic `.v2`. Luật nằm ở `contracts/check.py`, hook và CI dùng chung.
+- Sửa `.avsc` = sửa hợp đồng, phải tương thích **hai chiều** (ADR-0019): field mới **phải có `default`** và nằm ở cuối, không đổi thứ tự field, không xóa hay đổi tên field bắt buộc, không đổi kiểu field cũ (kể cả `scale`), không bỏ `default`, không đổi namespace `com.insurbank.events.v1`. Thay đổi phá vỡ → schema/topic `.v2`. Luật nằm ở `contracts/check.py`, hook và CI dùng chung.
 - Mọi sự kiện có `eventId` (= `outbox_event.id`) và `occurredAt`. Tiền là `decimal(19,2)`.
 - Producer và consumer của một thay đổi hợp đồng đi cùng một PR.
 

@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "contracts/**"
+      - ".claude/hooks/**"        # test của hợp đồng chạy cả hook
+      - "Makefile"
       - ".github/workflows/contracts-ci.yml"
 
 permissions:

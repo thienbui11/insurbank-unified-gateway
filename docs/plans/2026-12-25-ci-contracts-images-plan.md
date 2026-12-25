@@ -28,7 +28,7 @@
 
 1. **Không đọc được `origin/main`:** phải đỏ, không được coi mọi file là mới rồi báo xanh (Task 2).
 2. **Nhánh cũ hơn `main`:** `main` vừa thêm một `.avsc` mà nhánh chưa có thì bị báo "xóa hợp đồng". Thông báo phải gợi ý merge `main` (Task 2).
-3. **Chỉ đổi thứ tự field, `doc` hoặc cách trình bày JSON:** phải qua, vì Avro ghép field theo tên (Task 1).
+3. **Chỉ đổi `doc` hoặc cách trình bày JSON:** phải qua (Task 1). Bản đầu cho qua cả đổi thứ tự field; review cho thấy producer bản cũ ghi theo vị trí nên giờ bị chặn (ADR-0019).
 4. **In tiếng Việt ra console Windows:** Python ở đó dùng `cp1252` và văng `UnicodeEncodeError` (đã thử), che mất thông báo lỗi thật (Task 2).
 5. **Chạy thử image trên máy:** không được để lại volume, và thất bại thì còn container để xem log (Task 5).
 
@@ -90,7 +90,7 @@ def money(scale):
 
 `test_rename_reports_both_sides`: đổi tên `bankReference` thành `bankRef` cho đúng hai lỗi, một lỗi cho mỗi tên.
 
-Các ca phải trả `[]`: `test_allows_same_schema`; `test_allows_new_field_with_default` (`"default": None`); `test_allows_removing_optional_field` (bỏ `note`); `test_ignores_field_order_and_doc` (đảo thứ tự field, thêm `doc` ở record và ở field).
+Các ca phải trả `[]`: `test_allows_same_schema`; `test_allows_new_field_with_default` (`"default": None`); `test_allows_removing_optional_field` (bỏ `note`); `test_ignores_doc` (thêm `doc` ở record và ở field).
 
 `schema_errors`: `event()` trả `[]`; `namespace="x"`, `type="enum"`, thiếu `eventId`, và `amount` là `money(0)` mỗi ca đúng một lỗi.
 

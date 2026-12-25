@@ -56,6 +56,7 @@ Hai điểm khác với lúc trình phương án, vì thử thật cho kết qu�
 | 4 | Bỏ `default` của field đang có | Message cũ hơn, còn trong topic, có thể thiếu field đó |
 | 5 | Đổi `name` hoặc `namespace` của record | Consumer không khớp được kiểu |
 | 6 | Xóa hoặc đổi tên file `.avsc` | Topic còn người dùng mà mất hợp đồng |
+| 7 | Thêm, bỏ hay đổi chỗ field ở giữa (thêm sau khi review) | Producer bản cũ ghi theo vị trí vào schema mới nhất: gửi sai giá trị hoặc không gửi được (ADR-0019) |
 
 Kèm bốn luật không cần so với `main`, đang nằm trong hook `post_edit.py`: là `record`, đúng namespace, có `eventId` và `occurredAt`, field tiền là `decimal(19,2)`.
 
@@ -151,7 +152,7 @@ Hai PR không phụ thuộc nhau.
 ## 9. Để sang bước Kubernetes
 
 - **Đăng ký schema.** Production đặt `auto.register.schemas: false` nhưng chưa có gì đăng ký schema.
-- **Thứ tự đăng ký và deploy.** Producer đặt `use.latest.version: true`, tức ghi theo schema mới nhất trên Registry. Pod bản cũ có thể không ghi được sau khi schema mới có thêm field. Chưa thử, phải thử trước khi chọn thứ tự.
+- **Thứ tự đăng ký và deploy.** Producer đặt `use.latest.version: true`, tức ghi theo schema mới nhất trên Registry. Đã thử lúc review PR 1: schema mới có thêm field thì pod bản cũ khởi động sau đó không gửi được loại sự kiện này (ADR-0019). Phải đổi sang `use.latest.version: false` trước khi có bước đăng ký schema. Còn phải thử với Registry thật: schema trong class sinh ra có thêm thuộc tính `avro.java.string` nên có thể không khớp bản đăng ký từ `.avsc`.
 - **`runAsNonRoot`.** Dockerfile ghi `USER app` bằng tên, trong khi Kubernetes cần số UID để kiểm. Đặt `runAsUser` trong manifest hoặc đổi sang UID số.
 - **Nạp điều khoản hợp đồng** (`ingest_clauses`) từ `mock-data/policy-rules` khi chạy trong container.
 

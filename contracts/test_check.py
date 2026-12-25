@@ -90,11 +90,75 @@ class CompatibilityTest(unittest.TestCase):
     def test_allows_removing_optional_field(self) -> None:
         self.assert_allowed(without("note"))
 
-    def test_ignores_field_order_and_doc(self) -> None:
+    def test_ignores_doc(self) -> None:
         new = with_field("amount", doc="Số tiền")
         new["doc"] = "Mô tả"
-        new["fields"].reverse()
         self.assert_allowed(new)
+
+    def test_blocks_reordered_fields(self) -> None:
+        """Producer bản cũ ghi theo vị trí vào schema mới: đổi chỗ hai số tiền là gửi sai số tiền, không có lỗi."""
+        claimed, approved = ({"name": n, "type": money(2)} for n in ("claimedAmount", "approvedAmount"))
+        self.assert_blocked(event(claimed, approved), event(approved, claimed), "claimedAmount")
+
+    def test_blocks_new_field_in_the_middle(self) -> None:
+        new = event()
+        new["fields"].insert(3, {"name": "x", "type": ["null", "string"], "default": None})
+        self.assert_blocked(event(), new, "bankReference")
+
+    def test_blocks_removing_optional_field_in_the_middle(self) -> None:
+        last = {"name": "last", "type": "string"}
+        new = event(last)
+        new["fields"] = [f for f in new["fields"] if f["name"] != "note"]
+        self.assert_blocked(event(last), new, "note")
+
+    def test_blocks_replacing_an_optional_field_in_place(self) -> None:
+        """Như đổi tên: giá trị của field cũ sẽ nằm trong field mới."""
+        self.assert_blocked(event(), with_field("note", name="reason"), "note")
+
+
+class HookTest(unittest.TestCase):
+    """Hook `post_edit.py` mượn luật ở đây: đổi tên hàm hay sửa dở `check.py` không được làm hook tắt lặng lẽ."""
+
+    HOOK = Path(__file__).resolve().parents[1] / ".claude/hooks/post_edit.py"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / check.EVENTS_DIR).mkdir(parents=True)
+
+    def edit(self, rel: str, text: str) -> tuple[int, str]:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root), "PYTHONIOENCODING": "utf-8"}
+        data = json.dumps({"tool_input": {"file_path": rel}}).encode()
+        result = subprocess.run([sys.executable, self.HOOK], input=data, env=env, capture_output=True, check=False)
+        return result.returncode, result.stderr.decode("utf-8")
+
+    def edit_java(self) -> tuple[int, str]:
+        path = "services/payment-service/src/main/java/com/insurbank/payment/domain/model/A.java"
+        return self.edit(path, "class A { double amount; }")
+
+    def test_applies_the_shared_rules(self) -> None:
+        (self.root / "contracts/check.py").write_bytes(Path(check.__file__).read_bytes())
+        code, message = self.edit(PATH, json.dumps(without("eventId")))
+        self.assertEqual(2, code, message)
+        self.assertIn("`eventId`", message)
+
+    def test_other_checks_survive_a_broken_check_script(self) -> None:
+        for script in (None, "def broken(:"):
+            with self.subTest(script=script):
+                if script:
+                    (self.root / "contracts/check.py").write_text(script, encoding="utf-8")
+                code, message = self.edit_java()
+                self.assertEqual(2, code, message)
+                self.assertIn("A.java", message)
+
+    def test_reports_a_broken_check_script_on_contract_edits(self) -> None:
+        code, message = self.edit(PATH, json.dumps(event()))
+        self.assertEqual(2, code, message)
+        self.assertIn("contracts/check.py", message)
 
 
 class SchemaTest(unittest.TestCase):

@@ -228,7 +228,7 @@ Two decisions worth a question ([ADR-0018](docs/adr/0018-tested-alert-rules-and-
 | Java build | Maven, one `pom.xml` per service | [0002](docs/adr/0002-maven-build.md) |
 | Service boundaries | Payment and Policy are separate services, each with its own database | [0003](docs/adr/0003-split-payment-policy-database-per-service.md) |
 | Events | Avro + Confluent Schema Registry | [0004](docs/adr/0004-avro-schema-registry.md) |
-| Changing events | Old and new versions must read each other; CI also blocks changes the registry accepts, such as the scale of a money field | [0019](docs/adr/0019-two-way-event-compatibility.md) |
+| Changing events | Old and new versions must read each other; CI also blocks changes the registry accepts, such as the scale of a money field or the order of fields | [0019](docs/adr/0019-two-way-event-compatibility.md) |
 | Publishing events | Transactional outbox + inbox (`processed_event`) | [0005](docs/adr/0005-transactional-outbox-inbox.md) |
 | Preventing double charges | Idempotency-Key + partial unique index; the Redis lock is only an optimization layer | [0006](docs/adr/0006-idempotency-and-locking.md) |
 | Preventing double payouts | One approved claim per invoice across all policies: partial unique index on an invoice fingerprint; the AI's duplicate signal only explains it to the reviewer | [0017](docs/adr/0017-one-payout-per-invoice.md) |
