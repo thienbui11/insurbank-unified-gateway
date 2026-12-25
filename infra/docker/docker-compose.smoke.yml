@@ -1,0 +1,54 @@
+# Chạy thử image: build từ Dockerfile rồi khởi động với hạ tầng thật.
+#   make image-smoke SERVICE=ai-intelligent-service
+#
+# Chồng lên docker-compose.yml, dùng project riêng `insurbank-smoke`. Không mở cổng ra máy và để dữ liệu trong bộ nhớ, nên
+# chạy được song song với `make infra-up` và không để lại volume. Service cần thêm biến bắt buộc để khởi động thì thêm ở
+# đây cùng PR, nếu không job `image` của service đó đỏ.
+
+x-in-memory-db: &in-memory-db
+  ports: !reset []
+  volumes: !reset []
+  tmpfs: [/var/lib/postgresql/data]
+
+x-ai-image: &ai-image
+  build:
+    context: ../../services/ai-intelligent-service
+  environment:
+    DATABASE_URL: postgresql+asyncpg://${AI_DB_USER:-ai_app}:${AI_DB_PASSWORD}@ai-db:5432/ai_db
+    PRICE_REFERENCE_PATH: /config/price_reference.csv
+    GEMINI_API_KEY: ""    # chạy thử không gọi model
+  volumes:
+    - ../../mock-data/price_reference.csv:/config/price_reference.csv:ro
+
+services:
+  payment-db: *in-memory-db
+  policy-db: *in-memory-db
+
+  ai-db:
+    ports: !reset []
+    volumes: !override
+      - ./initdb/ai-db:/docker-entrypoint-initdb.d:ro    # tạo extension vector
+    tmpfs: [/var/lib/postgresql/data]
+
+  redis:
+    ports: !reset []
+    volumes: !reset []
+    tmpfs: [/data]
+
+  # Triển khai phải chạy migration từ đúng image đang triển khai, nên thử luôn ở đây
+  ai-migrate:
+    <<: *ai-image
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      ai-db: { condition: service_healthy }
+
+  ai-intelligent-service:
+    <<: *ai-image
+    depends_on:
+      ai-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # Image không có curl hay wget
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8083/health', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 60
