@@ -6,7 +6,7 @@ This folder is committed so that every Claude Code session (VS Code, terminal, c
 | --- | --- |
 | `settings.json` | Permissions (allow/ask/deny) and hook registration |
 | `hooks/guard.py` | PreToolUse: blocks edits to merged migrations, secret files and `target/`, direct or force pushes to `main`, `flyway clean`, and volume deletion |
-| `hooks/post_edit.py` | PostToolUse: ruff for Python; checks Java, Flyway SQL and Avro conventions (BACKWARD compatibility against `main`), and JSON/YAML syntax |
+| `hooks/post_edit.py` | PostToolUse: ruff for Python; checks Java, Flyway SQL and Avro conventions (two-way compatibility against `main`, same rules as CI: `contracts/check.py`), and JSON/YAML syntax |
 | `hooks/stop_verify.py` | Stop: runs `mvn test`, or ruff + mypy + pytest, for the services just edited; on failure Claude must fix it (up to 3 rounds) |
 | `skills/implement-service/` | `/implement-service <payment\|policy> <use-case>` |
 | `skills/audit-security/` | `/audit-security [payment\|policy\|gateway\|ai\|contracts\|diff\|all]` |
