@@ -28,9 +28,11 @@ spec:
         - name: app
           image: insurbank/ai-intelligent-service:unset
           env:
+            - name: JWT_ISSUER_URI
+              value: http://keycloak.localhost:9000/realms/insurbank
             - name: PRICE_REFERENCE_PATH
               value: /config/price_reference.csv
-            # Cụm không có Ollama: service vẫn khởi động và ghi cảnh báo, hồ sơ bồi thường chuyển cho người duyệt
+            # Cụm không có mô hình AI: service vẫn chạy, hồ sơ nộp được nhưng đứng ở bước đọc hóa đơn
             - name: VISION_PROVIDER
               value: ollama
             - name: CHAT_PROVIDER

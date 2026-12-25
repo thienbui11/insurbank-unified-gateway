@@ -103,6 +103,29 @@ class SecretsTest(unittest.TestCase):
             self.assertNotIn(value, str(caught.exception))
 
 
+class ServiceAddressTest(unittest.TestCase):
+    # AI chưa đọc hai biến Kafka; cụm cố ý không có Ollama (base/ai-intelligent-service.yaml)
+    NOT_USED = {"KAFKA_BOOTSTRAP_SERVERS", "SCHEMA_REGISTRY_URL", "OLLAMA_BASE_URL"}
+
+    def test_no_service_falls_back_to_localhost(self) -> None:
+        """Quên một địa chỉ thì pod lặng lẽ gọi vào chính nó: vẫn báo sẵn sàng, chỉ hỏng khi có người dùng."""
+        made = {s["metadata"]["name"]: s["stringData"] for s in deploy.secrets(SecretsTest.ENV)}
+        for service in deploy.SERVICES:
+            source = ROOT / "services" / service / "src"
+            if service == "ai-intelligent-service":
+                config = (source / "insurbank_ai/core/config.py").read_text(encoding="utf-8")
+                wanted = {name.upper() for name in re.findall(r"^    (\w+): str = .*localhost", config, re.MULTILINE)}
+                wanted -= self.NOT_USED
+            else:
+                config = (source / "main/resources/application.yml").read_text(encoding="utf-8")
+                wanted = set(re.findall(r"\$\{(\w+):[^}]*localhost", config))
+            manifest = (ROOT / "infra/k8s/base" / f"{service}.yaml").read_text(encoding="utf-8")
+            given = set(re.findall(r"- name: ([A-Z_]+)$", manifest, re.MULTILINE)) | set(made[service])
+            with self.subTest(service=service):
+                self.assertTrue(wanted)
+                self.assertEqual(wanted - given, set())
+
+
 class ImageTagTest(unittest.TestCase):
     MANIFEST = "image: insurbank/policy-service:unset\nimage: insurbank/api-gateway:unset\n"
 

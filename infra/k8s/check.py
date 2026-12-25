@@ -7,6 +7,7 @@ Chạy: `make k8s-check`, sau `make k8s-deploy`.
 
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -28,6 +29,7 @@ TOKEN_URL = "http://localhost:9000/realms/insurbank/protocol/openid-connect/toke
 ACCOUNT_URL = (
     "http://localhost:8080/api/payment/v1/accounts/ACCTKN-K8S-CHECK/behavior-features?asOf=2026-12-25"  # không có thật
 )
+AI_JOB_URL = "http://ai-intelligent-service:8083/v1/ocr/jobs/00000000-0000-0000-0000-000000000000"  # không có thật
 
 
 def http(url: str, data: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, str]:
@@ -54,14 +56,34 @@ def exec_in(pod: dict, *command: str) -> str:
     return kubectl("-n", NAMESPACE, "exec", pod["metadata"]["name"], "--", *command).strip()
 
 
-def token_is_accepted_through_the_gateway(client_secret: str) -> str | None:
+def service_token(client_secret: str) -> str:
+    """Token của chính Policy Service, cùng loại nó dùng để gọi AI và Payment."""
     form = {"grant_type": "client_credentials", "client_id": "policy-service", "client_secret": client_secret}
     status, body = http(TOKEN_URL, data=urllib.parse.urlencode(form).encode())
     if status != 200:
-        return f"Keycloak trả {status} khi xin token"
-    status, body = http(ACCOUNT_URL, headers={"Authorization": f"Bearer {json.loads(body)['access_token']}"})
+        raise ClusterError(f"Keycloak trả {status} khi xin token")
+    return json.loads(body)["access_token"]
+
+
+def token_is_accepted_through_the_gateway(client_secret: str) -> str | None:
+    status, body = http(ACCOUNT_URL, headers={"Authorization": f"Bearer {service_token(client_secret)}"})
     # 404 kèm mã này là câu trả lời của chính Payment: đã qua Gateway, Keycloak và tới DB
     return None if status == 404 and "ACCOUNT_NOT_FOUND" in body else f"mong 404 ACCOUNT_NOT_FOUND, nhận {status}"
+
+
+def ai_accepts_the_token_of_policy(client_secret: str) -> str | None:
+    """Cổng mở chưa đủ: AI còn phải tải được khóa công khai của Keycloak, nếu không mọi hồ sơ đều bị từ chối."""
+    pod = pods("policy-service")[0]["metadata"]["name"]
+    # Token đi qua stdin, không nằm trong dòng lệnh, và không kèm xuống dòng: Windows đổi nó thành \r\n, làm hỏng header
+    script = (
+        'token=$(cat); wget -S -T 10 -O /dev/null --header "Authorization: Bearer $token" '
+        + AI_JOB_URL
+        + " 2>&1 || true"
+    )
+    answer = kubectl("-n", NAMESPACE, "exec", "-i", pod, "--", "sh", "-c", script, stdin=service_token(client_secret))
+    status = re.search(r"HTTP/1\.1 (\d{3})", answer)
+    # 404 là câu trả lời của chính AI: token hợp lệ, đủ scope, chỉ là không có job này
+    return None if status and status[1] == "404" else f"mong 404, nhận {status[1] if status else 'không trả lời'}"
 
 
 def anonymous_is_rejected() -> str | None:
@@ -132,7 +154,7 @@ def main(argv: list[str]) -> int:
         ("Mọi pod chạy bằng 10001", pods_run_as_10001),
         ("Đủ hợp đồng sự kiện trên Registry", lambda: contracts_are_registered(args.registry)),
         ("AI có điều khoản bảo hiểm", policy_rules_are_loaded),
-        ("Policy gọi được AI", lambda: network("policy-service", "ai-intelligent-service", 8083, True)),
+        ("AI nhận token của Policy", lambda: ai_accepts_the_token_of_policy(env["POLICY_SERVICE_CLIENT_SECRET"])),
         ("Policy gọi được Payment", lambda: network("policy-service", "payment-service", 8082, True)),
         ("AI không gọi được Payment", lambda: network("ai-intelligent-service", "payment-service", 8082, False)),
         # Hai mục đi cặp: cổng 8080 gọi được thì 8084 đóng là do luật mạng, không phải do sai địa chỉ
