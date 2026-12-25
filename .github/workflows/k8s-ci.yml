@@ -12,6 +12,8 @@ on:
       - "services/*/Dockerfile"
       - "services/*/src/main/resources/**"          # cấu hình và migration
       - "services/*/src/main/java/**/config/MigrateDatabase.java"
+      - "services/ai-intelligent-service/src/insurbank_ai/core/config.py"
+      - "services/ai-intelligent-service/src/insurbank_ai/ingest_clauses.py"
       - "services/ai-intelligent-service/alembic/**"
       - "mock-data/policy-rules/**"
       - "mock-data/price_reference.csv"

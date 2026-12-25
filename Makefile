@@ -93,9 +93,11 @@ k8s-check: ## Kiểm đăng nhập, quyền chạy, schema và đường mạng 
 	$(PYTHON) infra/k8s/check.py --env-file $(K8S_ENV_FILE)
 
 k8s-logs: ## Trạng thái và log của cụm, để tìm lỗi
-	kubectl --context k3d-insurbank -n insurbank get pods,jobs -o wide
-	kubectl --context k3d-insurbank -n insurbank get events --sort-by=.lastTimestamp
-	kubectl --context k3d-insurbank -n insurbank logs -l app.kubernetes.io/part-of=insurbank --prefix --tail=200
+	-$(K8S_INFRA) ps -a
+	-$(K8S_INFRA) logs --tail=60
+	-kubectl --context k3d-insurbank -n insurbank get pods,jobs -o wide
+	-kubectl --context k3d-insurbank -n insurbank get events --sort-by=.lastTimestamp
+	-kubectl --context k3d-insurbank -n insurbank logs -l app.kubernetes.io/part-of=insurbank --prefix --tail=200 --ignore-errors
 
 k8s-down: ## Xóa cụm k3d và hạ tầng của nó
 	k3d cluster delete insurbank
