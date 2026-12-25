@@ -6,11 +6,13 @@ on:
     paths:
       - "services/ai-intelligent-service/**"
       - "mock-data/**"
+      - "infra/observability/**"          # test_monitoring_contract.py đọc rule và dashboard
       - ".github/workflows/ai-ci.yml"
   pull_request:
     paths:
       - "services/ai-intelligent-service/**"
       - "mock-data/**"
+      - "infra/observability/**"          # test_monitoring_contract.py đọc rule và dashboard
       - ".github/workflows/ai-ci.yml"
 
 permissions:

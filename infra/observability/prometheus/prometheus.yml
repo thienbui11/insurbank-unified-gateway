@@ -22,6 +22,7 @@ scrape_configs:
   - job_name: payment-service
     metrics_path: /actuator/prometheus
     static_configs: [{ targets: ["host.docker.internal:8082"] }]
+  - job_name: ai-service
+    static_configs: [{ targets: ["host.docker.internal:8083"] }]
   - job_name: kafka
     static_configs: [{ targets: ["kafka-exporter:9308"] }]
-  # AI Service (8083) chưa có /metrics: thêm job cùng PR làm endpoint đó, nếu không ServiceDown bật mãi.

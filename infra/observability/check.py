@@ -13,20 +13,26 @@ HERE = Path(__file__).resolve().parent
 RUNBOOK = "docs/runbook-alerts.md"
 DATASOURCE_UID = "prometheus"  # provisioning/datasources/prometheus.yml
 
-# Ai kiểm một số liệu có thật: tên, hoặc tiền tố nếu kết thúc bằng "_", tới các service có MonitoringContractIT phải nhận
+# Ai kiểm một số liệu có thật: tên, hoặc tiền tố nếu kết thúc bằng "_", tới các service có test (CONTRACT_TEST) phải nhận
 # tiền tố đó. Danh sách rỗng là số liệu do Prometheus hay exporter sinh ra, không có code của mình để kiểm. Thiếu bảng này
-# thì một tiền tố chưa ai nhận bị bỏ qua: đổi tên số liệu trong Java, cảnh báo im lặng mà mọi test vẫn xanh.
+# thì một tiền tố chưa ai nhận bị bỏ qua: đổi tên số liệu trong code, cảnh báo im lặng mà mọi test vẫn xanh.
 OWNERS = {
     "payment_": ["payment"],
     "policy_": ["policy"],
     "outbox_": ["payment", "policy"],
     "resilience4j_": ["policy"],
     "process_": ["payment", "policy"],
+    "ai_": ["ai"],
     "kafka_": [],
     "up": [],
     "ALERTS": [],
 }
-CONTRACT_TEST = "services/{0}-service/src/test/java/com/insurbank/{0}/infrastructure/observability/MonitoringContractIT.java"
+JAVA_TEST = "services/{0}-service/src/test/java/com/insurbank/{0}/infrastructure/observability/MonitoringContractIT.java"
+CONTRACT_TEST = {
+    "payment": JAVA_TEST.format("payment"),
+    "policy": JAVA_TEST.format("policy"),
+    "ai": "services/ai-intelligent-service/tests/unit/infrastructure/test_monitoring_contract.py",
+}
 
 LABEL_LISTS = r"\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^)]*\)"
 KEYWORDS = {"and", "or", "unless", "offset", "bool", "by", "without", "on", "ignoring", "group_left", "group_right"}
@@ -46,6 +52,23 @@ def metric_names(expr):
     # Không đứng sau chữ số ("1h"), không phải tên hàm (theo sau là "(").
     names = re.findall(r"(?<![\w:])[a-zA-Z_:][\w:]*(?![\w:])(?!\s*\()", expr)
     return set(names) - KEYWORDS
+
+
+def label_matchers(expr):
+    """Giá trị nhãn mà biểu thức lọc theo: (số liệu, nhãn, giá trị). `!=`, `!~` không đòi giá trị nào phải có thật.
+
+    >>> sorted(label_matchers('sum(a_total{x="1", y!="2"}) / b_count{x=~"3|4", y!~"5"}'))
+    [('a_total', 'x', '1'), ('b_count', 'x', '3'), ('b_count', 'x', '4')]
+    >>> label_matchers('sum by (x) (a_total)')
+    set()
+    """
+    return {
+        (name, label, value)
+        for name, selector in re.findall(r"([a-zA-Z_:][\w:]*)\s*\{([^}]*)\}", expr)
+        for label, operator, text in re.findall(r'(\w+)\s*(=~|!=|!~|=)\s*"([^"]*)"', selector)
+        if operator in ("=", "=~")
+        for value in (text.split("|") if operator == "=~" else [text])
+    }
 
 
 def rule_expressions(text):
@@ -169,7 +192,7 @@ def check_owners(errors):
             errors.append(f"metric {name} has no owner in OWNERS")
         for owner in owners:
             for service in OWNERS[owner]:
-                test = CONTRACT_TEST.format(service)
+                test = CONTRACT_TEST[service]
                 if f'"{owner}"' not in (HERE.parent.parent / test).read_text(encoding="utf-8"):
                     error = f'{test} does not check "{owner}"'
                     if error not in errors:

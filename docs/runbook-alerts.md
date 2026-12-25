@@ -10,8 +10,8 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## ServiceDown
 
 - **Nghĩa là gì:** Prometheus không lấy được số liệu của một service trong 1 phút. Service đã chết, hoặc còn sống nhưng trả lời quá 14 giây. DB hỏng thường **không** gây ra cảnh báo này mà gây `BusinessMetricUnreadable`.
-- **Xem ở đâu:** ô *Services*; `/actuator/health` của service (Gateway: cổng 8084, không phải 8080); log của service.
-- **Làm gì:** tiến trình còn chạy thì xem DB và thread dump trước khi khởi động lại. Service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
+- **Xem ở đâu:** ô *Services*; `/actuator/health` của service (Gateway: cổng 8084, không phải 8080; AI Service: `/health` ở cổng 8083); log của service.
+- **Làm gì:** tiến trình còn chạy thì xem DB và thread dump trước khi khởi động lại. Service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="ai-service"`: người nộp hồ sơ nhận lỗi 503, hồ sơ đã nhận thì bị hẹn lại và thành `FAILED` sau 8 lần thử (xem `ClaimSubmissionWaiting`); thu phí và chi trả không bị ảnh hưởng. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
 - **Không được làm gì:** không xóa payment `PROCESSING` để "dọn" trước khi chạy lại.
 
 ## OutboxStuck
@@ -107,7 +107,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## ClaimSubmissionWaiting
 
 - **Nghĩa là gì:** có hồ sơ bồi thường nộp đã hơn 30 phút mà hệ thống chưa đọc xong hóa đơn hoặc chưa thẩm định xong. Hồ sơ đang chờ người duyệt không được tính.
-- **Xem ở đâu:** ô *Oldest open claim* ở dashboard Claims; và:
+- **Xem ở đâu:** ô *Oldest open claim* và *Model calls by result* ở dashboard Claims & AI; và:
 
   ```sql
   SELECT claim_id, status, attempts, next_attempt_at, lease_until, created_at
@@ -117,7 +117,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
 - **Làm gì:**
   - `attempts` tăng dần: Policy không gọi được AI Service, **hoặc không lấy được token từ Keycloak**. Log WARN "không sẵn sàng" ghi loại lỗi trong ngoặc: có chữ `Authorization` là Keycloak (chết, hoặc sai secret của `policy-service`), còn lại là AI. Khôi phục đúng hệ thống đó; job tự thử lại lúc `next_attempt_at`. Payment chết không làm `attempts` tăng: hồ sơ vẫn được thẩm định, chỉ thiếu dữ liệu giao dịch.
-  - `attempts` đứng yên mà vẫn `OCR_PENDING`: AI đang đọc hóa đơn hoặc hàng đợi OCR dài. Xem log và tải máy của AI Service.
+  - `attempts` đứng yên mà vẫn `OCR_PENDING`: AI đang đọc hóa đơn hoặc hàng đợi OCR dài. Ô *Model calls by result* chỉ đếm lời gọi đã xong, nên một ảnh đang đọc 10 phút chưa hiện ở đó. Xem log và tải máy của AI Service.
   - `next_attempt_at` đã qua lâu mà không có gì đổi: job không chạy. Xem log `ClaimSubmissionJob`, rồi thread dump như ở `OutboxStuck`.
 - **Cảnh báo tắt không có nghĩa là hồ sơ đã xong.** Sau 8 lần thử (khoảng 43 phút) hồ sơ thành `FAILED` với `failure_code = 'AI_UNAVAILABLE'` và người nộp phải nộp lại. Đếm số hồ sơ như vậy trước khi đóng sự cố:
 
@@ -138,8 +138,9 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   | `ai-service-assess` | Hồ sơ đã đọc xong hóa đơn bị hẹn lại, hết 8 lần thử là `FAILED` |
   | `payment-service` | Hồ sơ vẫn được thẩm định nhưng thiếu dữ liệu hành vi giao dịch |
 
-- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ, lần thử, và loại lỗi trong ngoặc).
+- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims & AI; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ, lần thử, và loại lỗi trong ngoặc).
 - **Kiểm Keycloak trước.** Policy cần token của Keycloak cho cả ba breaker. Keycloak chết hoặc sai secret của `policy-service` thì breaker mở dù AI và Payment vẫn khỏe. Dấu hiệu: loại lỗi có chữ `Authorization`. `CallNotPermittedException` chỉ nói breaker đã mở; xem các dòng ngay trước đó để thấy lỗi gốc.
+- **Với AI, phân biệt service hỏng và model hỏng.** `ServiceDown` cũng bật thì AI Service chết. Còn sống thì xem ô *Model calls by result*: `unavailable` tăng là model không trả lời (Ollama chưa chạy, hoặc Gemini hết hạn mức và Ollama cũng hỏng); `cancelled` tăng là model quá chậm nên bước thẩm định bỏ qua nó, hồ sơ vẫn có kết quả và sang người duyệt; ô *Switched to the local model* ghi lý do không dùng được Gemini.
 - **Làm gì:** khôi phục hệ thống gây lỗi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
 - **Không được làm gì:** không khởi động lại Policy để "đóng" breaker khi hệ thống kia chưa sống: hồ sơ lại lần lượt chờ hết timeout. Không sửa trạng thái hồ sơ bằng tay.
 - **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật. Cảnh báo cũng **tự tắt dù hệ thống kia vẫn chết** khi 5 phút liền không có ai gọi: từ lần thử thứ tư, hồ sơ chờ 10 phút mới thử lại. Cả hai trường hợp thì `ClaimSubmissionWaiting` là dấu hiệu.

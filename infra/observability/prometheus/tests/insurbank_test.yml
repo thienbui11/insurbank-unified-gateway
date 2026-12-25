@@ -22,6 +22,21 @@ tests:
               summary: payment-service cannot be scraped
               runbook: docs/runbook-alerts.md#servicedown
 
+  - name: AI Service chết, cùng thời điểm
+    interval: 15s
+    input_series:
+      - series: 'up{job="ai-service", instance="host.docker.internal:8083"}'
+        values: '1x8 0x12'
+    alert_rule_test:
+      - { eval_time: 3m, alertname: ServiceDown, exp_alerts: [] }
+      - eval_time: 3m30s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: ai-service, instance: "host.docker.internal:8083" }
+            exp_annotations:
+              summary: ai-service cannot be scraped
+              runbook: docs/runbook-alerts.md#servicedown
+
   - name: Kafka chết, exporter lỡ trả lời một lần (gặp thật ngày 24/12) thì cảnh báo không được nhấp nháy
     interval: 15s
     input_series:
