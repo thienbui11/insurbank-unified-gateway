@@ -409,7 +409,7 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
         String claimId = submitted(policy);
         STUBS.assessScript.add(Reply.problem(422, "claim-ocr-result-purged"));
 
-        assertThat(job.processNext()).contains(Outcome.FAILED);
+        assertThat(job.processNext()).contains(Outcome.FAILED_SYSTEM);
 
         assertThat(jdbc.queryForObject("SELECT failure_code FROM policy.claim_submission WHERE claim_id = ?",
                 String.class, claimId)).isEqualTo("claim-ocr-result-purged");
@@ -457,7 +457,7 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
         STUBS.ocrJob = jobId -> Reply.json(200, ServiceStubs.ocrJobJson(jobId, "SUCCEEDED", "2026-11-10T00:00:00Z"));
         STUBS.assessScript.add(Reply.problem(422, "claim-ocr-result-purged"));
 
-        assertThat(job.processNext()).contains(Outcome.FAILED);
+        assertThat(job.processNext()).contains(Outcome.FAILED_SYSTEM);
 
         assertThat(submissionRow(claimId))
                 .containsEntry("invoice_check", "MISSING")

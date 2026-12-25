@@ -18,7 +18,13 @@ public interface ProcessClaimSubmissionsUseCase {
         LIMIT_EXHAUSTED,
         AI_REJECTED,
         AWAITING_REVIEW,
-        FAILED,
+        /** Ảnh không đọc được: hồ sơ {@code FAILED}, người nộp phải nộp ảnh khác. Không phải sự cố. */
+        FAILED_UNREADABLE,
+        /**
+         * Hệ thống không đọc hay không thẩm định được: hồ sơ {@code FAILED} dù người nộp không làm gì sai. Làm bật cảnh báo
+         * {@code ClaimSubmissionFailed}, nên không gộp với {@link #FAILED_UNREADABLE}.
+         */
+        FAILED_SYSTEM,
         /** Pod khác đã nhận lại hồ sơ (hết hạn giữ): bỏ kết quả lượt này. */
         LEASE_LOST
     }

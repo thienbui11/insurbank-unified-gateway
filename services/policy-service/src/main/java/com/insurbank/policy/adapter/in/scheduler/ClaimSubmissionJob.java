@@ -55,7 +55,7 @@ class ClaimSubmissionJob {
                 if (outcome.isEmpty()) {
                     return;
                 }
-                // Metric theo kết quả: LEASE_LOST hay FAILED tăng là tín hiệu cảnh báo vận hành
+                // FAILED_SYSTEM làm bật cảnh báo ClaimSubmissionFailed: đổi tên giá trị thì sửa rule cùng PR
                 processed.get(outcome.get()).increment();
             }
         } catch (RuntimeException e) {

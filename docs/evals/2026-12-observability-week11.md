@@ -118,10 +118,24 @@ Tham số khác mặc định, vì CPU quá chậm so với trần mặc định
 - **Máy đầy tải:** trong gần 9 phút Ollama đọc ảnh, một lần đo `/metrics` mất nhiều nhất 0,95 giây (trần 14 giây), `up` giữ bằng 1 và `ServiceDown` không bật.
 - **Nghe ở `127.0.0.1` vẫn đo được** với Docker Desktop trên Windows. Docker trên Linux thì phải thêm `--host 0.0.0.0`; trường hợp này chưa chạy thử.
 - **Qua Policy thật:** nộp ca H1 vào Policy lúc 01:48:43, Policy gọi AI Service, model local thẩm định, hồ sơ sang `AWAITING_REVIEW` lúc 01:49:47. Nó không được tự duyệt vì Payment không chạy nên thiếu dữ liệu ngân hàng, đúng thiết kế. Ảnh đã đọc trước đó nên bước OCR dùng lại kết quả cũ.
-- **Lỗ hổng tìm ra khi review: mọi model chết mà không cảnh báo nào bật.** Với OCR, AI Service thử 3 lần trong khoảng 3 phút rồi bỏ cuộc, hồ sơ thành `FAILED`. Lúc đó hồ sơ chưa chờ đủ 30 phút, và breaker không mở vì AI Service vẫn trả lời. Suy ra từ code và test sẵn có, chưa gây lại bằng chạy thật. Runbook đã ghi cách nhận ra trên dashboard; một cảnh báo riêng cho hồ sơ `FAILED` thì chưa có.
+- **Lỗ hổng tìm ra khi review: mọi model chết mà không cảnh báo nào bật.** Với OCR, AI Service thử 3 lần trong khoảng 3 phút rồi bỏ cuộc, hồ sơ thành `FAILED`. Lúc đó hồ sơ chưa chờ đủ 30 phút, và breaker không mở vì AI Service vẫn trả lời. Suy ra từ code và test sẵn có, chưa gây lại bằng chạy thật. Runbook đã ghi cách nhận ra trên dashboard; lúc đo chưa có cảnh báo riêng cho hồ sơ `FAILED`. Sau đó đã thêm `ClaimSubmissionFailed`, xem Lượt 4.
 - **Dashboard:** ở bản đầu, ô *Model calls by result* vẽ đường riêng cho từng kết quả, và `cancelled` = 1 nằm khuất dưới ba đường khác cũng bằng 1. Test không thấy được lỗi này. Ô đó và ô *Switched to the local model* giờ vẽ chồng lên nhau.
 
 Test tích hợp bắt được một lỗi của chính PR này: một test thay hàm dựng bộ thẩm định bằng hàm giả thiếu tham số số liệu mới. Bộ test mặc định và mypy đều không thấy, vì hàm giả được gắn lúc chạy.
+
+## Lượt 4: hồ sơ hỏng vì hệ thống
+
+Chạy lúc 02:27 đến 02:35 ngày 25/12/2026, để gây lại lỗ hổng tìm ra ở Lượt 3 sau khi thêm `ClaimSubmissionFailed`. Policy (jar), AI Service, PostgreSQL và Prometheus 3.13.7 với đúng file rule trong repo đều chạy thật. Bộ phát token và Ollama là giả; khóa Gemini để trống. Kafka, Payment, Gateway không chạy nên `ServiceDown` của chúng bật suốt lượt này.
+
+| Tình huống | Hồ sơ | Cảnh báo |
+| --- | --- | --- |
+| Model trả lời nhưng không ra hóa đơn (như ảnh mờ) | Nộp 02:27:11, `FAILED` / `OCR_EXTRACTION_UNPARSEABLE` lúc 02:27:17 | Không cảnh báo hồ sơ nào bật trong 74 giây theo dõi; `FAILED_UNREADABLE` = 1 |
+| Tắt Ollama, AI Service vẫn sống | Nộp 02:28:57, AI Service gọi model 3 lần, `FAILED` / `OCR_EXTRACTORS_UNAVAILABLE` lúc 02:31:37 | `ClaimSubmissionFailed` bật lúc 02:32:05: **28 giây** sau khi hồ sơ hỏng, 3 phút 8 giây sau khi nộp |
+| Khởi động lại Policy lúc cảnh báo đang bật, counter về 0 | Không đổi | Vẫn bật |
+| Tắt AI Service khi hồ sơ đang chờ, khoảng chờ rút còn 2 giây (mặc định cộng lại khoảng 43 phút) | `FAILED` / `AI_UNAVAILABLE` sau đúng 8 lần thử | `FAILED_SYSTEM` tăng từ 0 lên 1. Cảnh báo đã bật sẵn từ tình huống trước nên không đo được lúc bật |
+
+- **Lỗ hổng ở Lượt 3 là thật.** Khi mọi model chết, `ClaimSubmissionWaiting` và `CircuitBreakerRejecting` không bật lần nào; `ClaimSubmissionFailed` là cảnh báo hồ sơ duy nhất.
+- **Phá thử rule:** 11 bản sửa sai, bản nào cũng làm test đỏ. Lần phá đầu có một bản lọt (rút cửa sổ 1 giờ còn 5 phút), nên đã thêm ca "50 phút sau vẫn còn báo".
 
 ## Bộ nhớ
 
@@ -137,8 +151,8 @@ Grafana mặc định tải thêm hơn 20 plugin không ghim số bản mỗi l�
 
 - **Gemini với khóa thật:** số token và lý do `GEMINI_RATE_LIMITED`, `GEMINI_AUTH`, `GEMINI_BLOCKED` chỉ có test đơn vị theo dạng phản hồi trong tài liệu.
 - **`PaymentReconciliationLate`** chỉ có test `promtool`: muốn thấy thật phải để một payment treo quá 30 phút.
-- **Counter từ 1 về đúng 1 khi service khởi động lại** (`PaymentNeedsAttention`, `OutboxEventFailed`) chỉ có test `promtool`.
-- **Hồ sơ chuyển `FAILED` ở phút 43** chỉ có test `promtool` cho rule và test đơn vị cho số lần thử; lượt 2 dừng trước đó.
+- **Counter từ 1 về đúng 1 khi service khởi động lại** (`PaymentNeedsAttention`, `OutboxEventFailed`, `ClaimSubmissionFailed`) chỉ có test `promtool`.
+- **Hồ sơ chuyển `FAILED` ở phút 43**, lúc `ClaimSubmissionWaiting` tắt và `ClaimSubmissionFailed` bật, chỉ có test `promtool`; lượt 2 dừng trước đó. Lượt 4 thấy đủ 8 lần thử nhưng với khoảng chờ rút ngắn.
 - **Lời gọi ngân hàng `unknown`, `error` và breaker thẩm định** không được gây thật ở lượt này; có test đơn vị.
 - **Bản sửa `keep_firing_for`** chỉ có test `promtool` cho tình huống nhấp nháy; chưa tắt Kafka lần thứ hai để xem lại.
 - **`DeadLetterReceived` khi topic bị xóa rồi tạo lại, hoặc khi exporter đổi `instance`** chỉ có test `promtool`.

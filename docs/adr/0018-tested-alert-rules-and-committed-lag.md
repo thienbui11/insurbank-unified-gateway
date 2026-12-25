@@ -21,7 +21,7 @@ Hai điểm khiến việc này khó hơn "cắm Prometheus vào":
 4. **Consumer commit offset đầu tiên ngay khi được giao partition** (`AssignmentCommitOption.ALWAYS`). kafka-exporter bỏ qua topic mà group chưa commit lần nào, nên nếu không làm vậy, message đầu tiên của một topic mà bị kẹt sẽ vô hình.
 5. **Có cảnh báo cho việc không đo được** (`BusinessMetricUnreadable`). Gauge đọc DB trả `NaN` khi DB lỗi, và mọi phép so sánh với `NaN` đều sai, nên các cảnh báo khác im đúng lúc DB chết. Cùng cảnh báo này bật khi kafka-exporter trả lời mà không có số liệu lag. Để lần scrape kịp xong khi DB treo, `validation-timeout` của pool đặt 1 giây: mặc định 5 giây dài hơn cả `connection-timeout` 3 giây.
 6. **"Có việc mới xảy ra" không chỉ dựa vào `increase()`.** `increase()` và `delta()` lấy mẫu đầu tiên làm gốc, nên một chuỗi số liệu vừa xuất hiện đã bằng 1 sẽ không bật cảnh báo. Lỗi này chỉ lộ ra khi chạy thật. Mỗi loại số liệu có thêm một vế:
-   - Counter của service (`OutboxEventFailed`, `PaymentNeedsAttention`): tiến trình khởi động chưa tới 1 giờ thì mọi giá trị khác 0 của nó đều là mới. Vế này cũng bắt được trường hợp khởi động lại làm counter từ 1 về đúng 1. Mọi tổ hợp nhãn được tạo sẵn bằng 0 khi khởi động.
+   - Counter của service (`OutboxEventFailed`, `PaymentNeedsAttention`, `ClaimSubmissionFailed`): tiến trình khởi động chưa tới 1 giờ thì mọi giá trị khác 0 của nó đều là mới. Vế này cũng bắt được trường hợp khởi động lại làm counter từ 1 về đúng 1. Mọi tổ hợp nhãn được tạo sẵn bằng 0 khi khởi động.
    - Ô dashboard đếm cùng loại việc cũng cần vế này, nếu không nó ghi số 0 màu xanh lúc cảnh báo đang bật. Ô "Payments that need a person" vì vậy có test bằng `promtool`, và `check.py` buộc biểu thức được test trùng với biểu thức dashboard đang dùng.
    - Offset của topic `.DLT`: so với giá trị cách đây 1 giờ, chưa có thì coi là 0. Ở đây không có tiến trình nào để hỏi tuổi.
 7. **Chưa có Alertmanager.** Không có kênh trực nào để gửi tới trong một dự án demo; rule dùng nguyên khi thêm sau.
@@ -30,15 +30,16 @@ Hai điểm khiến việc này khó hơn "cắm Prometheus vào":
 
 - Tích cực: đổi tên số liệu, sửa ngưỡng hay xóa rule đều làm CI đỏ. Consumer chết vẫn còn số liệu lag vì số liệu nằm ở broker. File rule mang nguyên sang Kubernetes được.
 - Tiêu cực / chi phí:
-  - Không ai được báo chủ động. Vì vậy `OutboxEventFailed`, `PaymentNeedsAttention` và `DeadLetterReceived` giữ trạng thái bật 1 giờ, để người mở dashboard muộn vẫn thấy.
-  - Ba cảnh báo đó tự tắt sau 1 giờ dù chưa ai xử lý. Runbook chỉ ra câu SQL và ô dashboard để kiểm lại.
+  - Không ai được báo chủ động. Vì vậy `OutboxEventFailed`, `PaymentNeedsAttention`, `ClaimSubmissionFailed` và `DeadLetterReceived` giữ trạng thái bật 1 giờ, để người mở dashboard muộn vẫn thấy.
+  - Bốn cảnh báo đó tự tắt sau 1 giờ dù chưa ai xử lý. Runbook chỉ ra câu SQL và ô dashboard để kiểm lại.
   - Topic `.DLT` đã có message cũ mà Prometheus chạy lần đầu, hoặc mất số liệu hơn 1 giờ, thì `DeadLetterReceived` bật lại trong 1 giờ. Chấp nhận: báo thừa một lần còn hơn bỏ sót một lệnh tiền.
-  - `OutboxEventFailed` và `PaymentNeedsAttention` còn một khe hở: Prometheus ngừng hơn 1 giờ mà service vẫn chạy thì việc xảy ra trong lúc đó không được báo. Đổi lại, thêm pod hay khởi động lại không làm việc cũ báo lại. Câu SQL và dòng log trong runbook vẫn thấy.
+  - `OutboxEventFailed`, `PaymentNeedsAttention` và `ClaimSubmissionFailed` còn một khe hở: Prometheus ngừng hơn 1 giờ mà service vẫn chạy thì việc xảy ra trong lúc đó không được báo. Đổi lại, thêm pod hay khởi động lại không làm việc cũ báo lại. Câu SQL và dòng log trong runbook vẫn thấy.
   - Thêm ba container, bật riêng bằng profile `observability`.
   - `MonitoringFiles` có hai bản giống nhau ở Payment và Policy, vì hai service không chia sẻ code (ADR-0001).
   - Gateway phục vụ `/actuator` ở cổng quản trị riêng 8084. Để ở cổng công khai 8080 thì ai cũng đọc được số liệu, còn bắt đăng nhập thì Prometheus không đọc được. Kubernetes phải chặn 8084 với bên ngoài bằng NetworkPolicy.
   - `/metrics` của AI Service nằm cùng cổng 8083 với API và không cần token. Nó chỉ có số đếm, nhưng Kubernetes vẫn phải chặn nó với bên ngoài.
-  - AI Service chỉ có cảnh báo `ServiceDown`. Hết hạn mức Gemini hay model chậm chỉ thấy ở dashboard: vài lời gọi mỗi giờ thì một lỗi đã là tỉ lệ rất cao, ngưỡng nào cũng báo nhầm. Cái giá: mọi model cùng chết thì hồ sơ thành `FAILED` sau 3 lần đọc hóa đơn mà không cảnh báo nào bật.
+  - AI Service chỉ có cảnh báo `ServiceDown`. Hết hạn mức Gemini hay model chậm chỉ thấy ở dashboard: vài lời gọi mỗi giờ thì một lỗi đã là tỉ lệ rất cao, ngưỡng nào cũng báo nhầm. Vì vậy cảnh báo đặt ở hậu quả: `ClaimSubmissionFailed` của Policy bật khi một hồ sơ hỏng vì hệ thống, chỉ cần một hồ sơ. Để dùng được, Policy đếm riêng ảnh không đọc được (`FAILED_UNREADABLE`), nếu không mỗi ảnh mờ là một lần báo nhầm.
+  - Model hỏng còn hai trường hợp không có cảnh báo: model thẩm định chết thì hồ sơ sang người duyệt, và model đọc ảnh trả toàn thứ không dùng được thì bị coi là ảnh hỏng. Runbook ghi cách nhận ra trên dashboard.
 - Việc phải làm kèm theo: Alertmanager khi có kênh nhận thật.
 
 ## Phương án đã cân nhắc

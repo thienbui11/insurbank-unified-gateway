@@ -118,7 +118,7 @@ Cùng exporter này cho luôn số message trong các topic `.DLT`, nên không 
 | `ClaimSubmissionWaiting` | Hồ sơ đang xử lý cũ nhất > 30 phút | warning | OCR trên CPU mất khoảng 10 phút, 30 phút là bất thường |
 
 - Nhiều pod cùng đọc một DB nên gauge được gộp bằng `max`, tránh một sự cố báo nhiều lần.
-- Không cảnh báo theo tỉ lệ lỗi của LLM: lưu lượng quá ít, một lỗi đã là 100%. Hậu quả của lỗi AI đã lộ ra ở hai cảnh báo cuối bảng; tỉ lệ để ở dashboard. *(Chỉnh 25/12: chỉ đúng khi AI Service chết. Mọi model chết mà AI Service còn sống thì hồ sơ thành `FAILED` sau khoảng 3 phút và không cảnh báo nào bật; xem Lượt 3 của báo cáo.)*
+- Không cảnh báo theo tỉ lệ lỗi của LLM: lưu lượng quá ít, một lỗi đã là 100%. Hậu quả của lỗi AI đã lộ ra ở hai cảnh báo cuối bảng; tỉ lệ để ở dashboard. *(Chỉnh 25/12: chỉ đúng khi AI Service chết. Mọi model chết mà AI Service còn sống thì hồ sơ thành `FAILED` sau khoảng 3 phút và không cảnh báo nào bật; xem Lượt 3 của báo cáo. Đã thêm `ClaimSubmissionFailed`, xem [thiết kế bổ sung](2026-12-25-claim-failed-alert-design.md).)*
 - Mỗi cảnh báo trỏ tới một mục trong `docs/runbook-alerts.md`: nghĩa là gì, xem ở đâu, làm gì, **không được làm gì** (VD không tự gửi lại lệnh trừ tiền khi trạng thái là `UNKNOWN`).
 
 ### 4.5 Dashboard
