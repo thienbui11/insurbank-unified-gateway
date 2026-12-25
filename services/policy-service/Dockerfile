@@ -7,8 +7,9 @@ FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 COPY contracts/events contracts/events
 COPY services/policy-service/pom.xml services/policy-service/pom.xml
-RUN --mount=type=cache,target=/root/.m2 mvn -B -q -f services/policy-service/pom.xml dependency:go-offline
 COPY services/policy-service/src services/policy-service/src
+# Không cần dependency:go-offline: cache mount đã giữ thư viện giữa các lần build, còn go-offline tải thêm nhiều thứ
+# build không dùng
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q -f services/policy-service/pom.xml package -DskipTests \
  && java -Djarmode=tools -jar services/policy-service/target/policy-service-*.jar extract --layers --launcher --destination /extracted
 

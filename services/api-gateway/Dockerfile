@@ -3,8 +3,9 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 COPY services/api-gateway/pom.xml services/api-gateway/pom.xml
-RUN --mount=type=cache,target=/root/.m2 mvn -B -q -f services/api-gateway/pom.xml dependency:go-offline
 COPY services/api-gateway/src services/api-gateway/src
+# Không cần dependency:go-offline: cache mount đã giữ thư viện giữa các lần build, còn go-offline tải thêm nhiều thứ
+# build không dùng
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q -f services/api-gateway/pom.xml package -DskipTests \
  && java -Djarmode=tools -jar services/api-gateway/target/api-gateway-*.jar extract --layers --launcher --destination /extracted
 

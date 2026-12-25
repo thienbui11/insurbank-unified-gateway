@@ -10,6 +10,11 @@ x-in-memory-db: &in-memory-db
   volumes: !reset []
   tmpfs: [/var/lib/postgresql/data]
 
+x-probe: &probe
+  interval: 3s
+  timeout: 4s
+  retries: 60
+
 x-ai-image: &ai-image
   build:
     context: ../../services/ai-intelligent-service
@@ -49,6 +54,63 @@ services:
     healthcheck:
       # Image không có curl hay wget
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8083/health', timeout=3)"]
-      interval: 3s
-      timeout: 4s
-      retries: 60
+      <<: *probe
+
+  payment-service:
+    build:
+      context: ../..
+      dockerfile: services/payment-service/Dockerfile
+    mem_limit: 768m
+    environment:
+      # Profile mặc định cố ý không có ngân hàng giả nên không khởi động (PaymentConfig)
+      SPRING_PROFILES_ACTIVE: local
+      DB_HOST: payment-db
+      DB_PORT: 5432
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    depends_on:
+      payment-db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/actuator/health"]
+      <<: *probe
+
+  policy-service:
+    build:
+      context: ../..
+      dockerfile: services/policy-service/Dockerfile
+    mem_limit: 768m
+    environment:
+      DB_HOST: policy-db
+      DB_PORT: 5432
+      DB_PASSWORD: ${POLICY_DB_PASSWORD}
+    depends_on:
+      policy-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/actuator/health"]
+      <<: *probe
+
+  keycloak:
+    ports: !reset []
+    environment:
+      # Issuer phải là địa chỉ mà container Gateway gọi được
+      KC_HOSTNAME: http://keycloak:8080
+
+  # Gateway đọc cấu hình issuer lúc khởi động, thiếu Keycloak là thoát ngay
+  api-gateway:
+    build:
+      context: ../..
+      dockerfile: services/api-gateway/Dockerfile
+    mem_limit: 512m
+    environment:
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      GATEWAY_CLIENT_SECRET: ${GATEWAY_CLIENT_SECRET}
+      JWT_ISSUER_URI: http://keycloak:8080/realms/insurbank
+    depends_on:
+      redis: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8084/actuator/health"]
+      <<: *probe
