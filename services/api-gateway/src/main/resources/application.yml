@@ -67,14 +67,14 @@ spring:
             - id: policy-service
               uri: ${POLICY_SERVICE_URL:http://localhost:8081}
               predicates:
-                - Path=/api/policy/**
+                - Path=/api/policy/v1/**
               filters:
                 - TokenRelay=
                 - StripPrefix=2
             - id: payment-service
               uri: ${PAYMENT_SERVICE_URL:http://localhost:8082}
               predicates:
-                - Path=/api/payment/**
+                - Path=/api/payment/v1/**
               filters:
                 - name: RequestRateLimiter
                   args:

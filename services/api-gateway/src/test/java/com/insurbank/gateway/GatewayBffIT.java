@@ -337,6 +337,36 @@ class GatewayBffIT {
         assertThat(response.statusCode()).isEqualTo(404);
     }
 
+    @Test
+    @DisplayName("Đã đăng nhập cũng không đọc được actuator của service qua Gateway, kể cả khi viết lách đường dẫn")
+    void shouldNotRouteServiceActuatorToLoggedInUsers() {
+        Browser client = new Browser(gateway());
+        String token = KEYCLOAK.serviceToken("curious-client", "claims:submit");
+
+        List<String> leaks = new ArrayList<>();
+        for (String path : List.of(
+                "/api/payment/actuator/prometheus",
+                "/api/policy/actuator/prometheus",
+                "/api/payment//actuator/prometheus",
+                "/api/payment/%61ctuator/prometheus",
+                "/api/payment/v1/../actuator/prometheus",
+                "/api/payment/v1/%2e%2e/actuator/prometheus")) {
+            // Ghép chuỗi thay vì Browser.resolve: URI.resolve tự rút gọn ".." nên Gateway không bao giờ thấy đường dẫn gốc
+            URI raw = URI.create("http://localhost:" + port + path);
+
+            HttpResponse<String> response = client.send(HttpRequest.newBuilder(raw)
+                    .header("Authorization", "Bearer " + token)
+                    .GET());
+
+            if (response.statusCode() != 400 && response.statusCode() != 404) {
+                leaks.add(response.statusCode() + " " + path);
+            }
+        }
+        assertThat(leaks).isEmpty();
+        assertThat(PAYMENT.received()).isEmpty();
+        assertThat(POLICY.received()).isEmpty();
+    }
+
     // ---------- Hỗ trợ ----------
 
     private static final String MULTIPART_MARKER = "policyId-" + UUID.randomUUID();
