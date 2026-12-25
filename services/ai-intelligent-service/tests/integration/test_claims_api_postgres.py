@@ -22,6 +22,7 @@ from insurbank_ai.application.ports.claim_audit import ClaimAuditPort
 from insurbank_ai.application.ports.ocr_jobs import CompletedJob, NewJob, Owner
 from insurbank_ai.core.config import Settings
 from insurbank_ai.domain.invoice.extraction import InvoiceType
+from insurbank_ai.infrastructure.llm.metrics import LlmMetrics
 from insurbank_ai.infrastructure.persistence.db import create_db_engine
 from insurbank_ai.infrastructure.persistence.ocr_job_repository import PostgresOcrJobRepository
 from insurbank_ai.infrastructure.system import SystemClock, UuidV7Generator
@@ -77,7 +78,9 @@ def test_assess_end_to_end_on_postgres(
     job_id = asyncio.run(_succeeded_ocr_job(pg_url))
     auditor = AnswerKeyAuditor(CASE)
 
-    async def answer_key(settings: Settings, client: httpx.AsyncClient) -> ClaimAuditPort:
+    async def answer_key(
+        settings: Settings, client: httpx.AsyncClient, metrics: LlmMetrics
+    ) -> ClaimAuditPort:
         return auditor
 
     monkeypatch.setattr("insurbank_ai.main.configure_logging", lambda: None)
