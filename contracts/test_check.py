@@ -96,7 +96,7 @@ class CompatibilityTest(unittest.TestCase):
         self.assert_allowed(new)
 
     def test_blocks_reordered_fields(self) -> None:
-        """Producer bản cũ ghi theo vị trí vào schema mới: đổi chỗ hai số tiền là gửi sai số tiền, không có lỗi."""
+        """Ghi bằng schema mới nhất trên Registry là ghi theo vị trí: đổi chỗ hai số tiền là gửi sai, không có lỗi."""
         claimed, approved = ({"name": n, "type": money(2)} for n in ("claimedAmount", "approvedAmount"))
         self.assert_blocked(event(claimed, approved), event(approved, claimed), "claimedAmount")
 
