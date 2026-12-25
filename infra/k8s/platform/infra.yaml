@@ -1,0 +1,94 @@
+# Hạ tầng nằm ngoài cụm (Compose), như database của ngân hàng thường nằm ngoài Kubernetes. Service không có selector;
+# deploy.py ghi EndpointSlice trỏ tới IP hiện tại của container. Tên trùng với tên trong Compose, nên địa chỉ mà Kafka
+# tự quảng bá (kafka:29092) dùng được ngay.
+apiVersion: v1
+kind: Service
+metadata:
+  name: policy-db
+  labels:
+    insurbank.dev/external: "true"
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-db
+  labels:
+    insurbank.dev/external: "true"
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-db
+  labels:
+    insurbank.dev/external: "true"
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels:
+    insurbank.dev/external: "true"
+spec:
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  labels:
+    insurbank.dev/external: "true"
+spec:
+  ports:
+    - name: kafka
+      port: 29092
+      targetPort: 29092
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-registry
+  labels:
+    insurbank.dev/external: "true"
+spec:
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    insurbank.dev/external: "true"
+spec:
+  clusterIP: 10.43.0.90    # cố định vì hostAliases của các pod trỏ thẳng tới; nằm trong dải dành cho IP tĩnh
+  ports:
+    - name: http
+      port: 9000
+      targetPort: 8080
+      protocol: TCP

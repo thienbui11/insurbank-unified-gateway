@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: insurbank
+  labels:
+    # Kubernetes từ chối mọi pod chạy root, xin thêm quyền hay thiếu seccomp, không phụ thuộc vào việc đọc từng manifest
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -6,7 +6,7 @@ PROMTOOL = $(COMPOSE) run --rm --no-deps -T --entrypoint promtool prometheus
 PYTHON ?= python
 
 .PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
-        contracts-test image-smoke image-smoke-logs image-smoke-down \
+        contracts-test image-smoke image-smoke-logs image-smoke-down k8s-test k8s-up k8s-down \
         build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
 
 help: ## Liệt kê các lệnh
@@ -60,6 +60,23 @@ image-smoke-logs: ## Trạng thái và log của lần chạy thử vừa thất
 
 image-smoke-down: ## Dọn lần chạy thử vừa thất bại
 	$(SMOKE) down
+
+# Dữ liệu của cụm nằm trong bộ nhớ nên giá trị mẫu trong .env.example là đủ. Muốn dùng file khác: K8S_ENV_FILE=...
+K8S_ENV_FILE ?= .env.example
+K8S_INFRA = docker compose -p insurbank-k8s -f infra/docker/docker-compose.yml \
+            -f infra/docker/docker-compose.k8s.yml --env-file $(K8S_ENV_FILE)
+
+k8s-test: ## Test các script Kubernetes (không cần cụm)
+	$(PYTHON) -m unittest discover -s infra/k8s
+
+k8s-up: ## Dựng hạ tầng và cụm k3d (cần Docker, k3d, kubectl; không chạy cùng lúc với make infra-up)
+	$(K8S_INFRA) up -d --wait policy-db payment-db ai-db redis kafka schema-registry keycloak
+	$(K8S_INFRA) run --rm --no-deps -T kafka-init
+	k3d cluster start insurbank || k3d cluster create --config infra/k8s/k3d.yaml
+
+k8s-down: ## Xóa cụm k3d và hạ tầng của nó
+	k3d cluster delete insurbank
+	$(K8S_INFRA) down
 
 build-payment: ## Build + test Payment Service
 	mvn -B -f services/payment-service/pom.xml verify
