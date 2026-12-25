@@ -42,6 +42,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 make infra-up                                   # hạ tầng local (cần .env, copy từ .env.example)
 make infra-up-obs                               # thêm Prometheus, Grafana, kafka-exporter
 make observability-test                         # test rule cảnh báo, kiểm dashboard và runbook (cần Docker)
+make contracts-test                             # so hợp đồng sự kiện với origin/main (không cần Docker)
 mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
 mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)
 mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
@@ -118,7 +119,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 
 ## Quy ước Avro / sự kiện
 
-- Sửa `.avsc` = sửa hợp đồng: field mới **phải có `default`** (BACKWARD), không đổi kiểu field cũ, không đổi namespace `com.insurbank.events.v1`. Thay đổi phá vỡ → schema/topic `.v2`.
+- Sửa `.avsc` = sửa hợp đồng, phải tương thích **hai chiều** (ADR-0019): field mới **phải có `default`** và nằm ở cuối, không đổi thứ tự field, không xóa hay đổi tên field bắt buộc, không đổi kiểu field cũ (kể cả `scale`), không bỏ `default`, không đổi namespace `com.insurbank.events.v1`. Thay đổi phá vỡ → schema/topic `.v2`. Luật nằm ở `contracts/check.py`, hook và CI dùng chung.
 - Mọi sự kiện có `eventId` (= `outbox_event.id`) và `occurredAt`. Tiền là `decimal(19,2)`.
 - Producer và consumer của một thay đổi hợp đồng đi cùng một PR.
 - Producer ghi bằng schema của chính nó (ADR-0020): giữ `use.latest.version: false` cùng `avro.remove.java.properties: true`, thiếu một trong hai là chi sai tiền hoặc không gửi được. Test đăng ký schema từ `.avsc` (`EventContracts`), không từ `getClassSchema()`.
@@ -135,7 +136,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 
 - **Hooks** (`.claude/settings.json`, script Python trong `.claude/hooks/`, chạy qua `uv run`):
   - `guard.py` (PreToolUse): chặn sửa migration đã có trên `main`, ghi file bí mật hoặc `target/`, push thẳng/force lên `main`, `flyway clean`, xóa volume.
-  - `post_edit.py` (PostToolUse): ruff cho Python; quét quy ước Java/SQL/Avro; kiểm tra BACKWARD của `.avsc` so với `main`.
+  - `post_edit.py` (PostToolUse): ruff cho Python; quét quy ước Java/SQL/Avro; kiểm tra tương thích hai chiều của `.avsc` so với `main`.
   - `stop_verify.py` (Stop): `mvn test` / ruff + mypy + pytest cho service đã sửa; lỗi thì Claude phải sửa tiếp (tối đa 3 vòng). Tắt tạm: `INSURBANK_SKIP_VERIFY=1`.
 - **Skills**: `/implement-service <service> <use-case>`, `/audit-security [service|diff]`.
 - **MCP** (`.mcp.json`): `context7` (tài liệu thư viện cập nhật, VD Spring Boot 3.5, Spring Kafka), `payment-db` / `policy-db` (Postgres local, **chỉ đọc**, cần `make infra-up`).

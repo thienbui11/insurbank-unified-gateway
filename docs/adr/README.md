@@ -7,7 +7,7 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0001](0001-monorepo-polyglot-microservices.md) | Monorepo for polyglot microservices | Accepted | 2026-12-01 |
 | [0002](0002-maven-build.md) | Maven as the Java build tool | Accepted | 2026-12-01 |
 | [0003](0003-split-payment-policy-database-per-service.md) | Separate Payment and Policy services, one database each | Accepted | 2026-12-01 |
-| [0004](0004-avro-schema-registry.md) | Avro + Confluent Schema Registry for events | Accepted | 2026-12-01 |
+| [0004](0004-avro-schema-registry.md) | Avro + Confluent Schema Registry for events | Accepted; compatibility level superseded by ADR-0019 | 2026-12-01 |
 | [0005](0005-transactional-outbox-inbox.md) | Transactional outbox + inbox | Accepted | 2026-12-01 |
 | [0006](0006-idempotency-and-locking.md) | Idempotency-Key, partial unique index and Redis lock | Accepted | 2026-12-01 |
 | [0007](0007-auto-debit-two-short-transactions.md) | Auto-debit with two short transactions | Accepted | 2026-12-01 |
@@ -22,4 +22,5 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0016](0016-vision-ocr-fallback-and-async.md) | Vision OCR: Gemini primary, Qwen3-VL fallback on availability only, asynchronous jobs | Supersedes ADR-0009 | 2026-12-10 |
 | [0017](0017-one-payout-per-invoice.md) | One payout per invoice, enforced by a unique index in Policy | Accepted | 2026-12-22 |
 | [0018](0018-tested-alert-rules-and-committed-lag.md) | Alert rules are tested files in the repo; consumer lag comes from committed offsets | Accepted | 2026-12-24 |
-| [0020](0020-producers-write-with-their-own-schema.md) | Producers write events with the schema they were built with, not the latest registered one | Accepted, amends ADR-0004 | 2026-12-25 |
+| [0019](0019-two-way-event-compatibility.md) | Event contracts must be compatible in both directions, more strictly than the registry's FULL level | Supersedes ADR-0004 (compatibility level only) | 2026-12-25 |
+| [0020](0020-producers-write-with-their-own-schema.md) | Producers write events with the schema they were built with, not the latest registered one | Accepted; amends ADR-0004, closes the open point of ADR-0019 | 2026-12-25 |

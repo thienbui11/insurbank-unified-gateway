@@ -6,7 +6,7 @@ PROMTOOL = $(COMPOSE) run --rm --no-deps -T --entrypoint promtool prometheus
 PYTHON ?= python
 
 .PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
-        build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
+        contracts-test build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
 
 help: ## Liệt kê các lệnh
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -38,6 +38,10 @@ observability-test: ## Test rule cảnh báo, kiểm dashboard và runbook (cầ
 	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
 	$(PROMTOOL) check rules /etc/prometheus/rules/insurbank.yml
 	$(PROMTOOL) test rules /etc/prometheus/tests/insurbank_test.yml
+
+contracts-test: ## So hợp đồng sự kiện với origin/main (không cần Docker)
+	$(PYTHON) -m unittest discover -s contracts
+	$(PYTHON) contracts/check.py
 
 build-payment: ## Build + test Payment Service
 	mvn -B -f services/payment-service/pom.xml verify

@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "contracts/**"
+      - ".claude/hooks/**"        # test của hợp đồng chạy cả hook
+      - "Makefile"
       - ".github/workflows/contracts-ci.yml"
 
 permissions:
@@ -20,7 +22,11 @@ jobs:
       - name: Parse Avro schemas
         run: |
           pip install fastavro==1.9.7
-          python -c "import glob, json, fastavro; [fastavro.parse_schema(json.load(open(f))) or print('OK', f) for f in sorted(glob.glob('contracts/events/*.avsc'))]"
+          python -c "import glob, json, fastavro; [fastavro.parse_schema(json.load(open(f))) or print('OK', f) for f in sorted(glob.glob('contracts/events/**/*.avsc', recursive=True))]"
+      # checkout chỉ tải commit của PR: phải tải thêm main để có bản mà so
+      - name: Fetch main
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - name: Compare event contracts with main
+        run: make contracts-test PYTHON=python3
       - name: Lint OpenAPI
         run: npx --yes @redocly/cli@1.25.0 lint contracts/openapi/*.yaml
-      # Tuần 11: thêm bước kiểm tra BACKWARD compatibility với Schema Registry

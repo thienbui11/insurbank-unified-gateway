@@ -1,6 +1,6 @@
 # ADR-0020: Producer ghi sự kiện bằng schema của chính nó, không phải bản mới nhất trên Registry
 
-- **Trạng thái:** Accepted (bổ sung ADR-0004)
+- **Trạng thái:** Accepted (bổ sung ADR-0004; giải quyết phần "Chưa giải quyết" của ADR-0019)
 - **Ngày:** 2026-12-25
 - **Người quyết định:** Thien
 

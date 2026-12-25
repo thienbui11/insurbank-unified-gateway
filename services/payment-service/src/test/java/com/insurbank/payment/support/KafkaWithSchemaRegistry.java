@@ -39,7 +39,7 @@ public final class KafkaWithSchemaRegistry {
             .withEnv("SCHEMA_REGISTRY_HOST_NAME", "schema-registry")
             .withEnv("SCHEMA_REGISTRY_LISTENERS", "http://0.0.0.0:8081")
             .withEnv("SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS", "PLAINTEXT://kafka:19092")
-            .withEnv("SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL", "backward") // như infra/docker/docker-compose.yml
+            .withEnv("SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL", "full") // ADR-0019, như infra/docker/docker-compose.yml
             .withEnv("SCHEMA_REGISTRY_HEAP_OPTS", "-Xms64m -Xmx256m")
             .withExposedPorts(8081)
             .dependsOn(kafka)

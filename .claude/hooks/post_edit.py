@@ -3,7 +3,7 @@
 - Python (AI Service): ruff format + ruff check --fix trên đúng file đó.
 - Java: quét nhanh các vi phạm quy ước (double cho tiền, framework trong domain, ...).
 - Flyway SQL: tên file, trùng version, quy ước G2-G5.
-- Avro .avsc: JSON hợp lệ, tiền là decimal(19,2), tương thích BACKWARD so với main.
+- Avro .avsc: JSON hợp lệ, tiền là decimal(19,2), tương thích hai chiều so với main (luật ở contracts/check.py).
 - JSON / YAML: cú pháp.
 
 Ghi service bị sửa vào .claude/state/dirty-targets.txt để hook Stop build + test.
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path, PurePosixPath
 
 from _common import (
@@ -30,10 +31,6 @@ from _common import (
     tail,
     target_of,
 )
-
-AVRO_NAMESPACE = "com.insurbank.events.v1"
-MONEY_NAME_RE = re.compile(r"^(amount|balance|premium|limit)$|[a-z](Amount|Balance|Premium|Limit)$")
-
 
 # ---------------------------------------------------------------- Java
 JAVA_RULES = [
@@ -149,51 +146,21 @@ def check_migration(rel: str, text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------- Avro
-def _is_money_decimal(t: object) -> bool:
-    if isinstance(t, list):
-        return any(_is_money_decimal(x) for x in t if x != "null")
-    return (
-        isinstance(t, dict) and t.get("logicalType") == "decimal" and t.get("precision") == 19 and t.get("scale") == 2
-    )
-
-
 def check_avro(rel: str, text: str) -> list[str]:
+    # Cùng bộ luật với CI. Import ở đây để check.py đang sửa dở không làm tắt các kiểm tra Java, SQL, Python
+    sys.path.insert(0, str(PROJECT_DIR / "contracts"))
+    try:
+        from check import compatibility_errors, schema_errors
+    except Exception as e:
+        return [f"{rel}: chưa kiểm được hợp đồng vì contracts/check.py lỗi: {type(e).__name__}: {e}"]
     try:
         schema = json.loads(text)
     except json.JSONDecodeError as e:
         return [f"{rel}: JSON không hợp lệ: {e}"]
-    errors: list[str] = []
-    if schema.get("type") != "record":
-        errors.append(f"{rel}: schema sự kiện phải là record.")
-    if schema.get("namespace") != AVRO_NAMESPACE:
-        errors.append(f"{rel}: namespace phải là {AVRO_NAMESPACE} (ADR-0004).")
-    fields = {f.get("name"): f for f in schema.get("fields", [])}
-    for required in ("eventId", "occurredAt"):
-        if required not in fields:
-            errors.append(f"{rel}: thiếu field bắt buộc `{required}` (eventId = outbox_event.id cho inbox).")
-    for fname, f in fields.items():
-        if fname and MONEY_NAME_RE.search(fname) and not _is_money_decimal(f.get("type")):
-            errors.append(f"{rel}: field tiền `{fname}` phải là bytes decimal(19,2) (G3).")
-
+    errors = schema_errors(rel, schema)
     old_text = file_on_main(rel)
-    if old_text:
-        try:
-            old_fields = {f.get("name"): f for f in json.loads(old_text).get("fields", [])}
-        except json.JSONDecodeError:
-            old_fields = {}
-        for fname, f in fields.items():
-            if fname not in old_fields and "default" not in f:
-                errors.append(
-                    f"{rel}: field mới `{fname}` phải có `default` để giữ BACKWARD (consumer mới đọc được "
-                    'message cũ). VD: "type": ["null", ...], "default": null.'
-                )
-            elif fname in old_fields and json.dumps(old_fields[fname].get("type"), sort_keys=True) != json.dumps(
-                f.get("type"), sort_keys=True
-            ):
-                errors.append(
-                    f"{rel}: đổi kiểu field `{fname}` phá vỡ tương thích. Thêm field mới (có default) "
-                    "hoặc tạo topic/schema .v2."
-                )
+    if old_text and isinstance(schema, dict):
+        errors += compatibility_errors(rel, json.loads(old_text), schema)
     return errors
 
 
