@@ -115,7 +115,8 @@ Bảng giá `price_reference.csv` là dữ liệu của công ty bảo hiểm, �
 ### 5.3. Trong CI
 
 - `.github/workflows/image-smoke.yml` là workflow dùng chung, nhận tên service. Mỗi workflow của service gọi nó thành một job `image`, chạy song song với test, đúng ADR-0001.
-- Lỗi thì in log của các container rồi mới dọn.
+- Job `image` cũng chạy khi sửa `infra/docker/`, `.env.example`, `Makefile` hoặc chính workflow dùng chung, vì mỗi thứ đó đều có thể làm service không khởi động được. Đổi lại, sửa một trong số đó thì CI của cả bốn service cùng chạy.
+- Lỗi thì in trạng thái và log của các container. Trên GitHub máy chạy bị bỏ sau mỗi job nên không cần dọn; trên máy thì dùng `make image-smoke-down`.
 - Mỗi job tối đa 20 phút.
 - **Không dùng cache của GitHub Actions cho image Java.** Tài liệu Docker ghi rõ cache mount (nơi chứa `/root/.m2`) không được lưu vào đó, nên bật cũng vẫn tải lại thư viện.
 - Trên máy: `make image-smoke SERVICE=payment-service`.
@@ -135,6 +136,19 @@ Bảng giá `price_reference.csv` là dữ liệu của công ty bảo hiểm, �
 | Build image Payment, cache trống, bỏ `go-offline` | Bước Maven 7 phút 35 giây |
 
 Ba dịch vụ Java khởi động bằng jar build sẵn trên máy, đóng gói theo đúng các bước của Dockerfile. Hai lần build Payment có lúc chạy chồng nhau nên chỉ nên đọc là "nhanh hơn nhiều", không phải tỉ lệ chính xác. Phần lớn thời gian là độ trễ mạng của từng file nhỏ, nên con số trên GitHub phải đo ở PR đầu tiên.
+
+Đo lại cùng ngày bằng `make image-smoke` ở nhánh PR 2, tính cả build, khởi động và dọn. Kho thư viện Maven trong cache mount đã có một phần từ lần thử trước.
+
+| Service | Kết quả |
+| --- | --- |
+| AI, Dockerfile cũ | Đỏ: `ai-migrate` báo `No 'script_location' key found in configuration` |
+| AI, sau khi sửa | 68 giây |
+| Policy | 259 giây, trong đó Maven tải thư viện và build 220 giây |
+| Payment, chạy sau Policy | 95 giây |
+| Gateway cùng Keycloak | 139 giây |
+| Gateway trỏ sang realm không có | Đỏ sau 62 giây, log nêu tên realm |
+
+Sau mỗi lần chạy không còn container, network hay volume nào của `insurbank-smoke`.
 
 ## 7. Kiểm chứng
 

@@ -43,6 +43,7 @@ make infra-up                                   # hạ tầng local (cần .env,
 make infra-up-obs                               # thêm Prometheus, Grafana, kafka-exporter
 make observability-test                         # test rule cảnh báo, kiểm dashboard và runbook (cần Docker)
 make contracts-test                             # so hợp đồng sự kiện với origin/main (không cần Docker)
+make image-smoke SERVICE=payment-service        # build image một service rồi khởi động với hạ tầng thật (cần Docker, project riêng)
 mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
 mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)
 mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
@@ -104,6 +105,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - `KafkaConsumerConfig` chỉ được có **một** bean `ContainerCustomizer`: Spring Boot lấy bằng `getIfUnique()`, thêm bean thứ hai thì nó bỏ qua cả hai và listener quay lại luồng ảo. Muốn thêm tùy chỉnh thì sửa bean `listenerContainerCustomizer`.
 - Đổi tên hoặc bỏ một số liệu, hay một giá trị nhãn mà rule lọc theo, thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm; AI Service: `test_monitoring_contract.py`). Dùng số liệu có tiền tố mới thì thêm vào `OWNERS` trong `infra/observability/check.py` và `OWNED_PREFIXES` của test tương ứng. Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
 - Topic mới phải có trong `kafka-init` của Compose; vòng lặp ở đó tự tạo kèm `.DLT`.
+- Thêm biến bắt buộc để một service khởi động thì thêm vào `infra/docker/docker-compose.smoke.yml` cùng PR; job `image` trong CI của service đó kiểm.
 - Job `@Scheduled`: mỗi job một luồng thường, bean `taskScheduler` + `spring.task.scheduling.pool.size`. Thêm job thì tăng pool (`SchedulerPoolSizeTest` kiểm). Không bỏ bean này: scheduler mặc định khi bật luồng ảo chạy mọi job `fixedDelay` trên một luồng, một job chờ AI/ngân hàng là outbox đứng.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
 - Cập nhật `contracts/openapi/<service>.yaml` cùng PR khi thêm/sửa endpoint.
