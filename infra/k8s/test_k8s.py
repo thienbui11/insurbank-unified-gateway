@@ -1,7 +1,9 @@
 """Test phần không cần cụm của các script Kubernetes. Chạy: `python -m unittest discover -s infra/k8s`."""
 
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -57,11 +59,25 @@ class ImageUserTest(unittest.TestCase):
                 self.assertRegex(users[-1], r"^[1-9]\d*$")
 
 
+@unittest.skipUnless(shutil.which("docker"), "cần lệnh docker compose, không cần Docker đang chạy")
 class ReadEnvTest(unittest.TestCase):
-    def test_reads_windows_line_endings_and_values_with_equals_signs(self) -> None:
-        text = '# ghi chú\r\n\r\nREDIS_PASSWORD=a=b=\r\nQUOTED="x y"\r\nNOTE=v   # giải thích\r\nEMPTY=\r\n'
+    def test_reads_the_file_exactly_like_compose(self) -> None:
+        """Container của DB nhận mật khẩu từ Compose, pod nhận từ Secret: hai bên hiểu khác nhau là sai mật khẩu."""
+        cases = {
+            "REDIS_PASSWORD": ("a=b=", "a=b="),
+            "POLICY_DB_PASSWORD": ('"x y"   # ghi chú', "x y"),
+            "PAYMENT_DB_PASSWORD": ("#hash", "#hash"),
+            "AI_DB_PASSWORD": ("pa$$word   # ghi chú", "pa$word"),
+            "GATEWAY_CLIENT_SECRET": ("'pa$word'", "pa$word"),
+        }
+        lines = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+        lines = [f"{n}={cases[n][0]}" if (n := line.split("=")[0]) in cases else line for line in lines]
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "windows.env"
+            file.write_text("\n".join(lines), encoding="utf-8", newline="\r\n")
+            env = cluster.read_env(file)
 
-        self.assertEqual(deploy.read_env(text), {"REDIS_PASSWORD": "a=b=", "QUOTED": "x y", "NOTE": "v", "EMPTY": ""})
+        self.assertEqual({name: env.get(name) for name in cases}, {name: value for name, (_, value) in cases.items()})
 
 
 class SecretsTest(unittest.TestCase):
@@ -137,6 +153,29 @@ class ImageTagTest(unittest.TestCase):
     def test_refuses_a_manifest_with_an_unknown_image(self) -> None:
         with self.assertRaisesRegex(cluster.ClusterError, "insurbank/api-gateway:unset"):
             deploy.with_tags(self.MANIFEST, {"policy-service": "aaa"})
+
+
+class SecretVersionTest(unittest.TestCase):
+    def test_every_deployment_changes_when_its_secret_changes(self) -> None:
+        """Pod chỉ đọc Secret lúc khởi động: không đổi gì trong Deployment thì pod giữ mật khẩu cũ mãi."""
+        for service in deploy.SERVICES:
+            with self.subTest(service=service):
+                manifest = (ROOT / "infra/k8s/base" / f"{service}.yaml").read_text(encoding="utf-8")
+                old, new = (deploy.with_secret_versions(manifest, {service: version}) for version in ("41", "42"))
+                self.assertNotEqual(old, new)
+                self.assertNotIn(f"secret/{service}:unset", new)
+
+
+class TopicTest(unittest.TestCase):
+    def test_names_what_kafka_does_not_have(self) -> None:
+        """Kafka giữ dữ liệu trong bộ nhớ: container khởi động lại là mất topic, mà Registry vẫn còn schema."""
+        listed = "__consumer_offsets\ninsurbank.payment.succeeded.v1\ninsurbank.payment.succeeded.v1.DLT\n"
+        with mock.patch.object(cluster, "run", return_value=listed):
+            missing = deploy.missing_topics()
+
+        self.assertEqual(len(missing), 2 * len(deploy.register.TOPICS) - 2)
+        self.assertIn("insurbank.policy.premium-due.v1", missing)
+        self.assertIn("insurbank.policy.premium-due.v1.DLT", missing)
 
 
 class JobStateTest(unittest.TestCase):

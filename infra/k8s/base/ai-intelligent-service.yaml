@@ -23,6 +23,8 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: ai-intelligent-service
+      annotations:
+        insurbank.dev/secret: secret/ai-intelligent-service:unset    # deploy.py điền; Secret đổi thì pod được thay
     spec:
       containers:
         - name: app

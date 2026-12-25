@@ -11,7 +11,8 @@ spec:
       maxUnavailable: 0    # pod mới sẵn sàng rồi mới tắt pod cũ: bản lỗi không làm giảm số pod đang phục vụ
   template:
     spec:
-      # 5 giây preStop + tối đa 30 giây Spring chờ việc đang làm + biên
+      # 5 giây preStop, rồi Spring tắt lần lượt job, Kafka listener, web server, mỗi phần chờ tối đa 30 giây. Bình thường
+      # xong trong vài giây; quá 60 giây thì pod bị giết, lệnh trừ tiền dở nằm ở PROCESSING và được đối soát (ADR-0007)
       terminationGracePeriodSeconds: 60
       hostAliases:         # tên của Keycloak trong token; IP cố định của Service keycloak (platform/infra.yaml)
         - ip: 10.43.0.90

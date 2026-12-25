@@ -38,11 +38,12 @@ Open <http://localhost:8080> and sign in as `officer` or `reviewer` with the dem
 
 ## What a deployment does
 
-`deploy.py` stops at the first step that fails, before any running pod is touched:
+`deploy.py` stops at the first step that fails. Up to and including migrations, no running pod has been touched:
 
-1. **Schemas.** Registers `contracts/events/*.avsc` for each topic and its `.DLT`. Services never register schemas themselves; without this step their events wait in the outbox ([ADR-0020](../../docs/adr/0020-producers-write-with-their-own-schema.md)). Older versions stay, because a rollback needs them.
-2. **Migrations.** One Job per service, from the exact image about to be rolled out. Pods do not migrate on startup.
-3. **Rollout.** A new pod must be ready before an old one stops, so a broken release never reduces the number of pods serving traffic.
+1. **Topics.** Recreated if Kafka restarted, because it keeps its data in memory here.
+2. **Schemas.** Registers `contracts/events/*.avsc` for each topic and its `.DLT`. Services never register schemas themselves; without this step their events wait in the outbox ([ADR-0020](../../docs/adr/0020-producers-write-with-their-own-schema.md)). Older versions stay, because a rollback needs them.
+3. **Migrations.** One Job per service, from the exact image about to be rolled out. Pods do not migrate on startup.
+4. **Rollout.** A new pod must be ready before an old one stops, so a broken release never reduces the number of pods serving traffic. All four services roll at once: if one fails, the others may already run the new version, so fix it and deploy again, or undo each one. Pods are also replaced when their Secret changes.
 
 Roll back with `kubectl --context k3d-insurbank -n insurbank rollout undo deployment/payment-service`. The database is never rolled back, so **every migration must also work with the previous version of the code**.
 

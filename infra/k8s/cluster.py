@@ -6,7 +6,9 @@ Chỉ dùng thư viện chuẩn để CI và máy local không phải cài gì.
 import json
 import subprocess
 import sys
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "insurbank"
 CONTEXT = "k3d-insurbank"
 NODE = "k3d-insurbank-server-0"
@@ -40,6 +42,20 @@ def apply(*resources: dict) -> None:
         "-",
         stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": list(resources)}),
     )
+
+
+def compose(env_file: Path, *args: str) -> str:
+    """Compose của hạ tầng cụm, cùng file và project với K8S_INFRA trong Makefile."""
+    files = [ROOT / "infra/docker" / name for name in ("docker-compose.yml", "docker-compose.k8s.yml")]
+    chosen = [part for file in files for part in ("-f", str(file))]
+    return run("docker", "compose", "-p", PROJECT, *chosen, "--env-file", str(env_file), *args)
+
+
+def read_env(env_file: Path) -> dict[str, str]:
+    """Để chính Compose đọc file env. Nó đã đặt mật khẩu cho các DB; tự đọc theo cách khác (dấu nháy, `$`, ghi chú cuối
+    dòng) thì service báo sai mật khẩu mà không rõ vì sao."""
+    lines = compose(env_file, "config", "--environment").splitlines()
+    return dict(line.split("=", 1) for line in lines if "=" in line)
 
 
 def container(service: str) -> str:

@@ -1,11 +1,12 @@
 """Triển khai bốn service lên cụm k3d theo đúng thứ tự (ADR-0021):
 
 1. namespace, Service của hạ tầng, quyền mạng, Secret;
-2. đăng ký hợp đồng sự kiện, vì service không tự đăng ký (ADR-0020);
-3. migration, chạy từ đúng image sắp triển khai;
-4. thay pod.
+2. topic, tạo lại nếu Kafka đã khởi động lại và mất dữ liệu;
+3. đăng ký hợp đồng sự kiện, vì service không tự đăng ký (ADR-0020);
+4. migration, chạy từ đúng image sắp triển khai;
+5. thay pod.
 
-Bước nào hỏng thì dừng ở đó: pod đang chạy giữ nguyên. Chạy lại bao nhiêu lần cũng được.
+Bước nào hỏng thì dừng ở đó; hỏng trước bước 5 thì pod đang chạy giữ nguyên. Chạy lại bao nhiêu lần cũng được.
 
 Chạy: `make k8s-deploy`, sau `make k8s-up` và `make k8s-images`.
 """
@@ -20,29 +21,15 @@ from pathlib import Path
 from urllib.parse import quote
 
 import cluster
-from cluster import NAMESPACE, NODE, ClusterError, kubectl
+from cluster import NAMESPACE, NODE, ROOT, ClusterError, kubectl
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "contracts"))
+import register  # noqa: E402
+
 SERVICES = ("policy-service", "payment-service", "api-gateway", "ai-intelligent-service")
 MIGRATIONS = "app.kubernetes.io/component=migration"
 MIGRATION_TIMEOUT_S = 180
 ROLLOUT_TIMEOUT_S = 300
-
-
-def read_env(text: str) -> dict[str, str]:
-    """Đọc file .env như Compose đọc: hai bên lệch nhau thì service báo sai mật khẩu mà không rõ vì sao."""
-    env = {}
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
-            continue
-        name, value = line.split("=", 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        else:
-            value = re.sub(r"(^|\s+)#.*$", "", value)
-        env[name.strip()] = value
-    return env
 
 
 def secrets(env: dict[str, str]) -> list[dict]:
@@ -85,8 +72,23 @@ def with_tags(manifest: str, tags: dict[str, str]) -> str:
         manifest = manifest.replace(f"insurbank/{service}:unset", f"insurbank/{service}:{tag}")
     left = re.search(r"\S+:unset\b", manifest)
     if left:
-        raise ClusterError(f"Không biết tag của image {left[0]}")
+        raise ClusterError(f"Chưa biết phiên bản của {left[0]}")
     return manifest
+
+
+def with_secret_versions(manifest: str, versions: dict[str, str]) -> str:
+    """Ghi phiên bản của Secret vào pod. Pod chỉ đọc Secret lúc khởi động, nên đổi mật khẩu mà Deployment không đổi gì
+    thì pod cũ chạy tiếp với mật khẩu cũ và triển khai vẫn báo xong."""
+    for service, version in versions.items():
+        manifest = manifest.replace(f"secret/{service}:unset", f"secret/{service}:{version}")
+    return manifest
+
+
+def missing_topics() -> list[str]:
+    listed = cluster.run(
+        "docker", "exec", cluster.container("kafka"), "kafka-topics", "--bootstrap-server", "kafka:29092", "--list"
+    )  # fmt: skip
+    return sorted({name for topic in register.TOPICS for name in (topic, f"{topic}.DLT")} - set(listed.split()))
 
 
 def job_state(job: dict) -> str:
@@ -145,9 +147,8 @@ def explain(selector: str) -> str:
 
 
 def migrate(tags: dict[str, str]) -> None:
-    kubectl(
-        "-n", NAMESPACE, "delete", "job", "-l", MIGRATIONS, "--ignore-not-found"
-    )  # Job không sửa được, phải tạo lại
+    # Job không sửa được, phải tạo lại. Chờ cả pod cũ tắt hẳn: hai pod cùng migrate một DB thì Alembic không có khóa
+    kubectl("-n", NAMESPACE, "delete", "job", "-l", MIGRATIONS, "--ignore-not-found", "--cascade=foreground")
     kubectl("apply", "-f", "-", stdin=with_tags(kubectl("kustomize", str(ROOT / "infra/k8s/jobs")), tags))
     deadline = time.monotonic() + MIGRATION_TIMEOUT_S
     while True:
@@ -162,7 +163,10 @@ def migrate(tags: dict[str, str]) -> None:
 
 
 def roll_out(overlay: str, tags: dict[str, str]) -> None:
-    kubectl("apply", "-f", "-", stdin=with_tags(kubectl("kustomize", str(ROOT / "infra/k8s/overlays" / overlay)), tags))
+    made = json.loads(kubectl("-n", NAMESPACE, "get", "secret", *SERVICES, "-o", "json"))["items"]
+    versions = {secret["metadata"]["name"]: secret["metadata"]["resourceVersion"] for secret in made}
+    manifest = with_secret_versions(kubectl("kustomize", str(ROOT / "infra/k8s/overlays" / overlay)), versions)
+    kubectl("apply", "-f", "-", stdin=with_tags(manifest, tags))
     deadline = time.monotonic() + ROLLOUT_TIMEOUT_S
     for service in SERVICES:
         left = max(1, int(deadline - time.monotonic()))
@@ -188,18 +192,26 @@ def main(argv: list[str]) -> int:
         return result
 
     def prepare() -> None:
-        made = secrets(read_env(args.env_file.read_text(encoding="utf-8-sig")))
+        made = secrets(cluster.read_env(args.env_file))
         kubectl("apply", "-k", str(ROOT / "infra/k8s/platform"))
         cluster.apply(*made)
         cluster.connect_infra()
 
-    def register() -> None:
+    def topics() -> None:
+        if not missing_topics():
+            return
+        cluster.compose(args.env_file, "run", "--rm", "--no-deps", "-T", "kafka-init")
+        if left := missing_topics():
+            raise ClusterError(f"Kafka vẫn thiếu topic: {', '.join(left)}")
+
+    def register_schemas() -> None:
         cluster.run(sys.executable, str(ROOT / "contracts/register.py"), "--registry", args.registry)
 
     try:
         tags = step("Nạp image", load_images)
         step("Hạ tầng và Secret", prepare)
-        step("Đăng ký schema", register)
+        step("Topic", topics)
+        step("Đăng ký schema", register_schemas)
         step("Migration", lambda: migrate(tags))
         step("Thay pod", lambda: roll_out(args.overlay, tags))
     except (ClusterError, OSError) as e:

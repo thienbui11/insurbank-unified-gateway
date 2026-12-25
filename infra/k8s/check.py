@@ -7,7 +7,6 @@ Chạy: `make k8s-check`, sau `make k8s-deploy`.
 
 import argparse
 import json
-import re
 import sys
 import time
 import urllib.error
@@ -19,9 +18,7 @@ from pathlib import Path
 import cluster
 import deploy
 from cluster import NAMESPACE, ClusterError, kubectl
-
-sys.path.insert(0, str(deploy.ROOT / "contracts"))
-import register  # noqa: E402
+from deploy import register
 
 # Gọi từ máy bằng `localhost`: không phải hệ điều hành nào cũng hiểu keycloak.localhost. Token vẫn ghi đúng nơi phát
 # hành vì Keycloak dùng KC_HOSTNAME.
@@ -71,19 +68,24 @@ def token_is_accepted_through_the_gateway(client_secret: str) -> str | None:
     return None if status == 404 and "ACCOUNT_NOT_FOUND" in body else f"mong 404 ACCOUNT_NOT_FOUND, nhận {status}"
 
 
-def ai_accepts_the_token_of_policy(client_secret: str) -> str | None:
-    """Cổng mở chưa đủ: AI còn phải tải được khóa công khai của Keycloak, nếu không mọi hồ sơ đều bị từ chối."""
-    pod = pods("policy-service")[0]["metadata"]["name"]
-    # Token đi qua stdin, không nằm trong dòng lệnh, và không kèm xuống dòng: Windows đổi nó thành \r\n, làm hỏng header
-    script = (
-        'token=$(cat); wget -S -T 10 -O /dev/null --header "Authorization: Bearer $token" '
-        + AI_JOB_URL
-        + " 2>&1 || true"
-    )
-    answer = kubectl("-n", NAMESPACE, "exec", "-i", pod, "--", "sh", "-c", script, stdin=service_token(client_secret))
-    status = re.search(r"HTTP/1\.1 (\d{3})", answer)
+# Chạy trong pod với biến môi trường của pod: secret trong pod sai thì phép thử phải hỏng. In mã HTTP khi gọi không có
+# token rồi khi có. `od` mã hóa mọi ký tự của secret, để ký tự như & hay + không làm hỏng form
+ASK_AI_AS_POLICY = r"""
+ask() { wget -S -T 10 -O /dev/null "$@" 2>&1 | sed -n 's/.*HTTP\/1.1 \([0-9]*\).*/\1/p' | head -n 1; }
+secret=$(printf %s "$POLICY_SERVICE_CLIENT_SECRET" | od -An -v -tx1 | tr -d '\n' | sed 's/ /%/g')
+form="grant_type=client_credentials&client_id=policy-service&client_secret=$secret"
+answer=$(wget -q -T 10 -O - --post-data "$form" "$SERVICE_TOKEN_URI" 2>/dev/null)
+token=$(printf %s "$answer" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+echo "$(ask "$1") $([ -n "$token" ] && ask --header "Authorization: Bearer $token" "$1" || echo khong-xin-duoc-token)"
+"""
+
+
+def ai_accepts_the_token_of_policy() -> str | None:
+    """Cổng mở chưa đủ: Policy phải xin được token bằng secret của chính nó, và AI phải tải được khóa của Keycloak để
+    kiểm token đó. Thiếu một trong hai thì mọi hồ sơ bồi thường đều bị từ chối."""
+    answer = exec_in(pods("policy-service")[0], "sh", "-c", ASK_AI_AS_POLICY, "sh", AI_JOB_URL)
     # 404 là câu trả lời của chính AI: token hợp lệ, đủ scope, chỉ là không có job này
-    return None if status and status[1] == "404" else f"mong 404, nhận {status[1] if status else 'không trả lời'}"
+    return None if answer == "401 404" else f"không token rồi có token: mong 401 404, nhận {answer}"
 
 
 def anonymous_is_rejected() -> str | None:
@@ -95,6 +97,11 @@ def pods_run_as_10001() -> str | None:
     users = {p["metadata"]["name"]: exec_in(p, "id", "-u") for service in deploy.SERVICES for p in pods(service)}
     wrong = {name: user for name, user in users.items() if user != "10001"}
     return f"chạy bằng người dùng khác: {wrong}" if wrong else None
+
+
+def topics_exist() -> str | None:
+    missing = deploy.missing_topics()
+    return f"thiếu {', '.join(missing)}" if missing else None
 
 
 def contracts_are_registered(registry: str) -> str | None:
@@ -139,7 +146,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--env-file", type=Path, default=deploy.ROOT / ".env.example")
     parser.add_argument("--registry", default="http://localhost:8085")
     args = parser.parse_args(argv)
-    env = deploy.read_env(args.env_file.read_text(encoding="utf-8-sig"))
+    env = cluster.read_env(args.env_file)
 
     def gateway_port(port: int, allowed: bool) -> str | None:
         # Gọi thẳng IP của pod: cổng 8084 không nằm trong Service
@@ -152,12 +159,14 @@ def main(argv: list[str]) -> int:
         ),
         ("Không có token thì bị từ chối", anonymous_is_rejected),
         ("Mọi pod chạy bằng 10001", pods_run_as_10001),
+        ("Đủ topic trên Kafka", topics_exist),
         ("Đủ hợp đồng sự kiện trên Registry", lambda: contracts_are_registered(args.registry)),
         ("AI có điều khoản bảo hiểm", policy_rules_are_loaded),
-        ("AI nhận token của Policy", lambda: ai_accepts_the_token_of_policy(env["POLICY_SERVICE_CLIENT_SECRET"])),
+        ("AI nhận token của Policy", ai_accepts_the_token_of_policy),
         ("Policy gọi được Payment", lambda: network("policy-service", "payment-service", 8082, True)),
+        # Hai cặp dưới đây: vế gọi được chứng tỏ vế bị chặn là do luật mạng, không phải do phép thử hỏng
+        ("AI gọi được database của nó", lambda: network("ai-intelligent-service", "ai-db", 5432, True)),
         ("AI không gọi được Payment", lambda: network("ai-intelligent-service", "payment-service", 8082, False)),
-        # Hai mục đi cặp: cổng 8080 gọi được thì 8084 đóng là do luật mạng, không phải do sai địa chỉ
         ("Cổng 8080 của Gateway mở", lambda: gateway_port(8080, True)),
         ("Cổng quản trị 8084 của Gateway bị chặn", lambda: gateway_port(8084, False)),
     ]
