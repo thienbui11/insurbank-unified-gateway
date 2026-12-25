@@ -10,12 +10,13 @@ RUN --mount=type=cache,target=/root/.m2 mvn -B -q -f services/api-gateway/pom.xm
  && java -Djarmode=tools -jar services/api-gateway/target/api-gateway-*.jar extract --layers --launcher --destination /extracted
 
 FROM eclipse-temurin:21-jre-alpine
-RUN addgroup -S app && adduser -S app -G app
+RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
 WORKDIR /app
 COPY --from=build /extracted/dependencies/ ./
 COPY --from=build /extracted/spring-boot-loader/ ./
 COPY --from=build /extracted/snapshot-dependencies/ ./
 COPY --from=build /extracted/application/ ./
-USER app
+# Ghi bằng số: Kubernetes không kiểm được một tên có phải root không, nên từ chối chạy (runAsNonRoot)
+USER 10001
 EXPOSE 8080 8084
 ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]
