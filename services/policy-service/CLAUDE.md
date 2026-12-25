@@ -108,6 +108,8 @@ Thiết kế: [`docs/plans/2026-12-22-duplicate-invoice-design.md`](../../docs/p
 
 V1-V7 trong `db/migration` là bất biến khi đã lên `main`. Migration tiếp theo: **V8**. Policy không có `db/migration-local`. Bảng `product_benefit_limit` là dữ liệu tham chiếu, nạp bằng `mock-data/seed/policy_seed.sql` (IT tự chèn qua `AbstractPolicyIT.insertHealthBenefitLimits`).
 
+`config/MigrateDatabase` chỉ chạy Flyway rồi thoát: Job trên Kubernetes chạy nó trước khi thay pod (ADR-0021). Trong cụm, pod tắt Flyway (`SPRING_FLYWAY_ENABLED=false`); chạy ở máy hay Compose thì service vẫn tự migrate khi khởi động.
+
 ## Kafka
 
 - Produce qua outbox: `insurbank.policy.premium-due.v1`, `insurbank.claim.approved.v1` (aggregate `Claim`), key `policyId`. Ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020).

@@ -148,6 +148,7 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 - `db/migration`: V1-V4, V6-V8 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập, V9 lệnh ghi có của ngân hàng giả lập, V10 ngày mở tài khoản (`opened_on`, cho đặc trưng hành vi).
 - V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V11** (V9, V10 đã dùng ở `db/migration-local`, Flyway gộp hai location nên version không được trùng).
+- `config/MigrateDatabase` chỉ chạy Flyway rồi thoát: Job trên Kubernetes chạy nó trước khi thay pod (ADR-0021). Trong cụm, pod tắt Flyway (`SPRING_FLYWAY_ENABLED=false`); chạy ở máy hay Compose thì service vẫn tự migrate khi khởi động.
 - Test Testcontainers cần profile `test` có `spring.flyway.locations: classpath:db/migration,classpath:db/migration-local` (tạo `application-test.yml` khi viết IT đầu tiên).
 
 ## Kafka

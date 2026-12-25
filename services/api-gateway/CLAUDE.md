@@ -19,6 +19,8 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 
 - Actuator (`health`, `info`, `prometheus`) chỉ có ở `management.server.port` 8084, không cần token. Cổng công khai 8080 trả 404 cho các đường dẫn này. Prometheus và probe Kubernetes gọi 8084; không mở 8084 ra ngoài.
 - `SecurityConfig` áp dụng cho cả hai cổng, nên endpoint actuator khác vẫn đòi đăng nhập ở 8084. Spring Cloud Gateway không khớp route nào trên cổng quản trị, kể cả với Bearer token hợp lệ (`GatewayBffIT` kiểm).
+- Route chỉ nhận `/api/<service>/v1/**`. Đừng nới lại thành `/api/<service>/**`: Gateway bỏ tiền tố rồi chuyển tiếp, nên `/api/payment/actuator/prometheus` từng cho mọi người đã đăng nhập đọc số liệu nội bộ (`GatewayBffIT.shouldNotRouteServiceActuatorToLoggedInUsers`).
+- Trên Kubernetes, NetworkPolicy không mở 8084 cho pod nào; probe của kubelet vẫn tới được vì đi từ node (ADR-0021, `infra/k8s/check.py` kiểm).
 - `GatewayBffIT` cần `@AutoConfigureObservability`: thiếu nó thì exporter bị tắt trong test và `/actuator/prometheus` luôn 404.
 
 ## Route (`application.yml`)

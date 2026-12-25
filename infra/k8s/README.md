@@ -73,4 +73,5 @@ Roll back with `kubectl --context k3d-insurbank -n insurbank rollout undo deploy
 | Outgoing traffic rules, TLS | Needed in production, together with an Ingress |
 | Secret manager | Plain Kubernetes Secrets are only base64 encoded in etcd |
 | More than one Gateway pod | Sessions are in memory; they must move to Redis first |
+| AI model | There is no Ollama in the cluster and no Gemini key, so a submitted claim is accepted and then waits for its invoice to be read. Premium collection works fully; for the claim flow use the [claim demo runbook](../../README.md#claim-demo-runbook) |
 | Real bank adapter | Payment runs with the `local` profile, which contains the simulated bank |
