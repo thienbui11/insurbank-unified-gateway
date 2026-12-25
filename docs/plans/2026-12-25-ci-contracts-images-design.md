@@ -1,7 +1,7 @@
 # CI tuần 11: kiểm hợp đồng sự kiện hai chiều và chạy thử image
 
 - **Ngày:** 25/12/2026
-- **Trạng thái:** Thien chọn phương án B ngày 25/12/2026; bản thiết kế này chờ duyệt.
+- **Trạng thái:** Thien chọn phương án B và duyệt thiết kế ngày 25/12/2026.
 - **Liên quan:** [ADR-0001](../adr/0001-monorepo-polyglot-microservices.md) (mỗi service một pipeline), [ADR-0004](../adr/0004-avro-schema-registry.md) (Avro, việc kèm theo của tuần 11). Thêm ADR-0019 thay mức tương thích của ADR-0004.
 
 ## 1. Vấn đề
