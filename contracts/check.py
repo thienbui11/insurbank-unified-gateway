@@ -3,13 +3,29 @@
 Chặt hơn mức FULL của Schema Registry: Registry chỉ so kiểu gốc nên cho qua việc đổi `scale` của số tiền, trong khi
 consumer cũ sẽ đọc 500.000 thành 5.000. CI và hook `.claude/hooks/post_edit.py` dùng chung các luật ở đây.
 
+Chạy: `make contracts-test`, hoặc `python contracts/check.py` ở trong repo. Mã thoát: 0 sạch, 1 có lỗi hợp đồng, 2 không
+đọc được `main` để so.
+
 Chỉ dùng thư viện chuẩn để hook và CI không phải cài gì. Không kiểm `default` sai kiểu: Avro Java từ chối khi sinh code.
 """
 
+import json
 import re
+import subprocess
+import sys
+from pathlib import Path
 
-NAMESPACE = "com.insurbank.events.v1"
+EVENTS_DIR = "contracts/events"
+NAMESPACE_RE = re.compile(r"com\.insurbank\.events\.v[1-9][0-9]*")
 MONEY_NAME_RE = re.compile(r"^(amount|balance|premium|limit)$|[a-z](Amount|Balance|Premium|Limit)$")
+
+# Topic đã ngừng hẳn, không còn ai gửi hay đọc: thêm tên file vào đây ở cùng PR xóa `.avsc`, tính từ EVENTS_DIR. VD
+# "PremiumDue.avsc"
+RETIRED: frozenset[str] = frozenset()
+
+
+class BaselineError(Exception):
+    """Không có bản trên `main` để so. Phải dừng: coi như hợp đồng mới thì mọi thay đổi đều được báo sạch."""
 
 
 def _is_money_decimal(t: object) -> bool:
@@ -21,16 +37,20 @@ def _is_money_decimal(t: object) -> bool:
 
 
 def _fields(schema: dict) -> dict[str, dict]:
-    return {f["name"]: f for f in schema.get("fields", [])}
+    # Field thiếu `name` là sai cú pháp Avro, bước đọc schema bằng fastavro và Avro Java bắt
+    return {f["name"]: f for f in schema.get("fields", []) if "name" in f}
 
 
 def schema_errors(path: str, schema: dict) -> list[str]:
     """Luật của riêng một hợp đồng, không cần so với `main`."""
+    not_a_record = f"{path}: schema sự kiện phải là record."
+    if not isinstance(schema, dict):
+        return [not_a_record]
     errors: list[str] = []
     if schema.get("type") != "record":
-        errors.append(f"{path}: schema sự kiện phải là record.")
-    if schema.get("namespace") != NAMESPACE:
-        errors.append(f"{path}: namespace phải là {NAMESPACE} (ADR-0004).")
+        errors.append(not_a_record)
+    if not NAMESPACE_RE.fullmatch(str(schema.get("namespace"))):
+        errors.append(f"{path}: namespace phải là com.insurbank.events.v1, hoặc .v2 cho bản phá vỡ (ADR-0004).")
     fields = _fields(schema)
     for required in ("eventId", "occurredAt"):
         if required not in fields:
@@ -78,3 +98,62 @@ def compatibility_errors(path: str, old: dict, new: dict) -> list[str]:
                 "Giữ field, hoặc tạo schema và topic .v2."
             )
     return errors
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True, encoding="utf-8", check=False)
+    if result.returncode != 0:
+        raise BaselineError(result.stderr.strip())
+    return result.stdout
+
+
+def _read_main(root: Path, ref: str) -> dict[str, dict]:
+    paths = [p for p in _git(root, "ls-tree", "-r", "--name-only", ref, EVENTS_DIR).splitlines() if p.endswith(".avsc")]
+    if not paths:
+        raise BaselineError(f"{ref} không có file .avsc nào trong {EVENTS_DIR}.")
+    return {path: json.loads(_git(root, "show", f"{ref}:{path}")) for path in paths}
+
+
+def check_repo(root: Path, ref: str = "origin/main") -> list[str]:
+    """So mọi hợp đồng trong thư mục làm việc (kể cả chưa commit) với bản ở `ref`."""
+    on_main = _read_main(root, ref)
+    errors: list[str] = []
+    current = {f.relative_to(root).as_posix(): f for f in sorted((root / EVENTS_DIR).rglob("*.avsc"))}
+    for path, file in current.items():
+        try:
+            schema = json.loads(file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            errors.append(f"{path}: JSON không hợp lệ: {e}")
+            continue
+        found = schema_errors(path, schema)
+        if path in on_main and isinstance(schema, dict):
+            found += compatibility_errors(path, on_main[path], schema)
+        errors += found
+    for path in on_main:
+        if path not in current and path.removeprefix(f"{EVENTS_DIR}/") not in RETIRED:
+            errors.append(
+                f"{path}: có trên {ref} nhưng không có ở đây. Nhánh cũ thì merge main rồi chạy lại. Ngừng hẳn topic thì "
+                "thêm tên file vào RETIRED trong contracts/check.py."
+            )
+    return errors
+
+
+def main() -> int:
+    # Console Windows mặc định cp1252, in tiếng Việt sẽ văng lỗi
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        errors = check_repo(root)
+    except BaselineError as e:
+        print(f"Không so được với origin/main, chạy `git fetch origin main` rồi thử lại: {e}")
+        return 2
+    for error in errors:
+        print(error)
+    if not errors:
+        count = sum(1 for _ in (root / EVENTS_DIR).rglob("*.avsc"))
+        print(f"{count} hợp đồng sự kiện tương thích hai chiều với origin/main.")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
