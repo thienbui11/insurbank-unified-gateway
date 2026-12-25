@@ -116,6 +116,22 @@ groups:
           summary: "The oldest open claim has waited {{ $value | humanizeDuration }}"
           runbook: docs/runbook-alerts.md#claimsubmissionwaiting
 
+      # Hồ sơ dừng hẳn dù người nộp không làm gì sai: mọi model chết mà AI Service còn sống (khoảng 3 phút, breaker không mở),
+      # hoặc AI Service chết hẳn (khoảng phút 43, đúng lúc ClaimSubmissionWaiting tắt). Ảnh không đọc được là
+      # FAILED_UNREADABLE, không báo. Hai vế như OutboxEventFailed, cùng lý do.
+      - alert: ClaimSubmissionFailed
+        expr: |
+          sum by (job) (increase(policy_claim_submission_processed_total{outcome="FAILED_SYSTEM"}[1h])) > 0
+          or
+          sum by (job) (
+            policy_claim_submission_processed_total{outcome="FAILED_SYSTEM"}
+            and on (job, instance) (time() - process_start_time_seconds < 3600)
+          ) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} gave up on a claim it could not process; the claim must be submitted again"
+          runbook: docs/runbook-alerts.md#claimsubmissionfailed
+
       # Theo lời gọi bị từ chối, không theo trạng thái breaker: Resilience4j chỉ rời "open" khi có lời gọi tiếp theo, nên
       # breaker đứng ở "open" dù hệ thống kia đã sống lại. increase() trên 5 phút không mất vì một lần scrape hỏng.
       - alert: CircuitBreakerRejecting

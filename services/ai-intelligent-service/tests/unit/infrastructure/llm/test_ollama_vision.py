@@ -7,7 +7,9 @@ from collections.abc import Callable
 import httpx
 import pytest
 
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import (
+    ExtractionResult,
     ExtractionUnparseable,
     ExtractorUnavailable,
     UnavailableReason,
@@ -337,3 +339,31 @@ async def test_unparseable_carries_extractor_model_digest_and_prompt(chat: Handl
     error = caught.value
     assert (error.extractor_id, error.model_version, error.prompt_version) == ("ollama", MODEL, "v1")
     assert error.model_digest == DIGEST
+
+
+async def _extract(content: str, done_reason: str, **counts: int) -> ExtractionResult:
+    body = {"message": {"content": content}, "done_reason": done_reason, **counts}
+    extractor = _extractor(_router(chat=lambda request: httpx.Response(200, json=body)))
+    await extractor.check_ready()
+    return await extractor.extract(b"img", InvoiceType.HOSPITAL)
+
+
+async def test_reports_token_usage() -> None:
+    result = await _extract(INVOICE_JSON, "stop", prompt_eval_count=26, eval_count=298)
+
+    assert result.usage == TokenUsage(26, 298)
+
+
+@pytest.mark.parametrize(("content", "done_reason"), [('{"invoice_', "length"), ("xin chào", "stop")])
+async def test_reports_token_usage_of_unparseable_output(content: str, done_reason: str) -> None:
+    with pytest.raises(ExtractionUnparseable) as caught:
+        await _extract(content, done_reason, prompt_eval_count=26, eval_count=2048)
+
+    assert caught.value.usage == TokenUsage(26, 2048)
+
+
+async def test_works_without_token_usage() -> None:
+    result = await _extract(INVOICE_JSON, "stop")
+
+    assert result.raw_output == INVOICE_JSON
+    assert result.usage is None

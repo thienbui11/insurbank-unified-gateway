@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, InvoiceType
 
 
@@ -29,6 +30,8 @@ class ExtractionResult:
     """Digest của model chạy local (Ollama), để tái lập kết quả."""
     fallback_reason: str | None = None
     """Lý do chuyển sang extractor dự phòng (`UnavailableReason`), None nếu dùng extractor chính."""
+    usage: TokenUsage | None = None
+    """Số token model báo, chỉ để đo; không ghi vào kết quả job."""
 
 
 class VisionExtractorPort(Protocol):
@@ -83,6 +86,8 @@ class ExtractionUnparseable(Exception):  # noqa: N818 - tên theo thiết kế m
         self.prompt_version = prompt_version
         self.model_digest = model_digest
         self.fallback_reason = fallback_reason
+        self.usage: TokenUsage | None = None
+        """Đầu ra hỏng vẫn tốn token (bị cắt vì chạm trần là lần tốn nhiều nhất); adapter gán nếu biết."""
 
     def attach_extractor(
         self,

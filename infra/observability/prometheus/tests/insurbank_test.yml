@@ -22,6 +22,21 @@ tests:
               summary: payment-service cannot be scraped
               runbook: docs/runbook-alerts.md#servicedown
 
+  - name: AI Service chết, cùng thời điểm
+    interval: 15s
+    input_series:
+      - series: 'up{job="ai-service", instance="host.docker.internal:8083"}'
+        values: '1x8 0x12'
+    alert_rule_test:
+      - { eval_time: 3m, alertname: ServiceDown, exp_alerts: [] }
+      - eval_time: 3m30s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: ai-service, instance: "host.docker.internal:8083" }
+            exp_annotations:
+              summary: ai-service cannot be scraped
+              runbook: docs/runbook-alerts.md#servicedown
+
   - name: Kafka chết, exporter lỡ trả lời một lần (gặp thật ngày 24/12) thì cảnh báo không được nhấp nháy
     interval: 15s
     input_series:
@@ -480,6 +495,88 @@ tests:
               summary: policy-service is up but its business metrics cannot be read
               runbook: docs/runbook-alerts.md#businessmetricunreadable
 
+  # ---------------------------------------------------------------- ClaimSubmissionFailed
+  - name: mọi model chết mà AI Service còn sống, hồ sơ thành FAILED ở phút 3 nên ClaimSubmissionWaiting không kịp bật
+    interval: 1m
+    input_series:
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="host.docker.internal:8081", outcome="FAILED_SYSTEM"}'
+        values: '0x2 1x120'
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="host.docker.internal:8081", outcome="FAILED_UNREADABLE"}'
+        values: '0x122'
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0+60x2 0x120'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x122'
+    alert_rule_test:
+      - { eval_time: 2m, alertname: ClaimSubmissionFailed, exp_alerts: [] }
+      - eval_time: 3m
+        alertname: ClaimSubmissionFailed
+        exp_alerts: &claim_failed
+          - exp_labels: { severity: warning, job: policy-service }
+            exp_annotations:
+              summary: policy-service gave up on a claim it could not process; the claim must be submitted again
+              runbook: docs/runbook-alerts.md#claimsubmissionfailed
+      - { eval_time: 3m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      # Chưa có Alertmanager: người mở dashboard muộn vẫn phải thấy
+      - { eval_time: 50m, alertname: ClaimSubmissionFailed, exp_alerts: *claim_failed }
+      - { eval_time: 1h10m, alertname: ClaimSubmissionFailed, exp_alerts: [] }
+
+  - name: khách nộp ảnh hỏng thì không phải sự cố, kể cả khi Policy vừa khởi động
+    interval: 1m
+    input_series:
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="host.docker.internal:8081", outcome="FAILED_UNREADABLE"}'
+        values: '0x2 1+1x20'
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="host.docker.internal:8081", outcome="FAILED_SYSTEM"}'
+        values: '0x23'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0x23'
+    alert_rule_test:
+      - { eval_time: 3m, alertname: ClaimSubmissionFailed, exp_alerts: [] }
+      - { eval_time: 20m, alertname: ClaimSubmissionFailed, exp_alerts: [] }
+
+  - name: AI Service chết hẳn, ClaimSubmissionWaiting tắt lúc hồ sơ thành FAILED thì cảnh báo này nối tiếp
+    interval: 15s
+    input_series:
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0+15x171 0x40'
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="host.docker.internal:8081", outcome="FAILED_SYSTEM"}'
+        values: '0x171 1x40'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x212'
+    alert_rule_test:
+      - { eval_time: 42m45s, alertname: ClaimSubmissionFailed, exp_alerts: [] }
+      - eval_time: 42m45s
+        alertname: ClaimSubmissionWaiting
+        exp_alerts:
+          - exp_labels: { severity: warning, job: policy-service }
+            exp_annotations:
+              summary: The oldest open claim has waited 42m 45s
+              runbook: docs/runbook-alerts.md#claimsubmissionwaiting
+      - { eval_time: 43m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      - { eval_time: 43m, alertname: ClaimSubmissionFailed, exp_alerts: *claim_failed }
+
+  - name: Policy khởi động lại rồi lại có hồ sơ hỏng, counter từ 1 về đúng 1 nên increase() không thấy gì
+    interval: 1m
+    input_series:
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="host.docker.internal:8081", outcome="FAILED_SYSTEM"}'
+        values: '0x5 1x120'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x34 2100x90'
+    alert_rule_test:
+      - { eval_time: 1h20m, alertname: ClaimSubmissionFailed, exp_alerts: *claim_failed }
+      - { eval_time: 1h40m, alertname: ClaimSubmissionFailed, exp_alerts: [] }
+
+  - name: pod mới làm hỏng một hồ sơ trước lần scrape đầu tiên
+    interval: 1m
+    input_series:
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="pod-moi", outcome="FAILED_SYSTEM"}'
+        values: '_x8 1x90'
+      - series: 'process_start_time_seconds{job="policy-service", instance="pod-moi"}'
+        values: '_x8 480x90'
+    alert_rule_test:
+      - { eval_time: 9m, alertname: ClaimSubmissionFailed, exp_alerts: *claim_failed }
+      - { eval_time: 1h20m, alertname: ClaimSubmissionFailed, exp_alerts: [] }
+
   # ---------------------------------------------------------------- PaymentNeedsAttention
   - name: khách bị trừ hai lần thì báo ngay, sự kiện bình thường thì không
     interval: 1m
@@ -581,6 +678,10 @@ tests:
         values: '_x120 0x60'
       - series: 'process_start_time_seconds{job="policy-service", instance="pod-moi"}'
         values: '_x120 7200x60'
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="pod-cu", outcome="FAILED_SYSTEM"}'
+        values: '1x180'
+      - series: 'policy_claim_submission_processed_total{job="policy-service", instance="pod-moi", outcome="FAILED_SYSTEM"}'
+        values: '_x120 0x60'
       - series: 'outbox_relay_events_total{job="payment-service", instance="pod-cu", result="failed"}'
         values: '1x180'
       - series: 'process_start_time_seconds{job="payment-service", instance="pod-cu"}'
@@ -590,3 +691,4 @@ tests:
     alert_rule_test:
       - { eval_time: 2h10m, alertname: PaymentNeedsAttention, exp_alerts: [] }
       - { eval_time: 2h10m, alertname: OutboxEventFailed, exp_alerts: [] }
+      - { eval_time: 2h10m, alertname: ClaimSubmissionFailed, exp_alerts: [] }

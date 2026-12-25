@@ -51,6 +51,7 @@ Every alert has a rule test and a section in the [runbook](../../docs/runbook-al
 | --- | --- | --- |
 | `policy.payment.results{event, outcome, attention}` | `PaymentNeedsAttention` when `attention="true"` grows | Money was collected without a matching premium: charged twice, cancelled installment, inactive policy. Every combination starts at 0, because Prometheus `increase()` ignores the first increment of a series that appears late |
 | `policy.claim_submission.oldest.open.age` (seconds) | `ClaimSubmissionWaiting` above 30 minutes | Counted from submission, not from the last retry, which would reset the age every few minutes. Claims waiting for a reviewer are not counted |
+| `policy.claim_submission.processed{outcome}` | `ClaimSubmissionFailed` when `outcome="FAILED_SYSTEM"` grows | Catches what the other two claim alerts miss: when every AI model is down but the AI Service still answers, a claim fails after about 3 minutes, long before the 30-minute mark and without opening a breaker. A photo that cannot be read is counted apart as `FAILED_UNREADABLE`, because that is not an incident. Failure codes this service does not know count as `FAILED_SYSTEM` |
 | `resilience4j.circuitbreaker.*{name}` | `CircuitBreakerRejecting` when calls are rejected | Not based on the breaker state: a breaker leaves `open` only when somebody calls again, so it can stay open long after the other service has recovered |
 
 ## Where things are

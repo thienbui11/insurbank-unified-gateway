@@ -14,6 +14,7 @@ from insurbank_ai.application.ports.chat import (
     ChatRequest,
     ChatUnavailableError,
 )
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import UnavailableReason
 from insurbank_ai.infrastructure.llm.gemini_chat import GeminiChatLLM, NotSyntheticDataError
 
@@ -147,3 +148,30 @@ async def test_unusable_output_is_output_error_without_content(handler: Handler)
 
     assert "Người dùng" not in str(caught.value)
     assert '{"line"' not in str(caught.value)
+
+
+_USAGE = {"promptTokenCount": 264, "candidatesTokenCount": 80, "thoughtsTokenCount": 20}
+
+
+async def test_reports_token_usage() -> None:
+    body = {**_ok_body(), "usageMetadata": _USAGE}
+
+    completion = await _llm(lambda request: httpx.Response(200, json=body)).complete_json(REQUEST)
+
+    assert completion.usage == TokenUsage(264, 100)
+
+
+async def test_reports_token_usage_of_truncated_output() -> None:
+    body = {**_ok_body('{"line": {"ind', finish="MAX_TOKENS"), "usageMetadata": _USAGE}
+
+    with pytest.raises(ChatOutputError) as caught:
+        await _llm(lambda request: httpx.Response(200, json=body)).complete_json(REQUEST)
+
+    assert caught.value.usage == TokenUsage(264, 100)
+
+
+async def test_works_without_token_usage() -> None:
+    completion = await _llm(lambda request: httpx.Response(200, json=_ok_body())).complete_json(REQUEST)
+
+    assert completion.text == '{"line": {"index": 0}}'
+    assert completion.usage is None

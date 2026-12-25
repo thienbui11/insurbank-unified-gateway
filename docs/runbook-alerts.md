@@ -10,8 +10,8 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## ServiceDown
 
 - **Nghĩa là gì:** Prometheus không lấy được số liệu của một service trong 1 phút. Service đã chết, hoặc còn sống nhưng trả lời quá 14 giây. DB hỏng thường **không** gây ra cảnh báo này mà gây `BusinessMetricUnreadable`.
-- **Xem ở đâu:** ô *Services*; `/actuator/health` của service (Gateway: cổng 8084, không phải 8080); log của service.
-- **Làm gì:** tiến trình còn chạy thì xem DB và thread dump trước khi khởi động lại. Service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
+- **Xem ở đâu:** ô *Services*; `/actuator/health` của service (Gateway: cổng 8084, không phải 8080; AI Service: `/health` ở cổng 8083); log của service.
+- **Làm gì:** tiến trình còn chạy thì xem DB và thread dump trước khi khởi động lại. Service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="ai-service"`: người nộp hồ sơ nhận lỗi 503, hồ sơ đã nhận thì bị hẹn lại và thành `FAILED` sau 8 lần thử (`ClaimSubmissionWaiting`, rồi `ClaimSubmissionFailed`); thu phí và chi trả không bị ảnh hưởng. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
 - **Không được làm gì:** không xóa payment `PROCESSING` để "dọn" trước khi chạy lại.
 
 ## OutboxStuck
@@ -107,7 +107,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## ClaimSubmissionWaiting
 
 - **Nghĩa là gì:** có hồ sơ bồi thường nộp đã hơn 30 phút mà hệ thống chưa đọc xong hóa đơn hoặc chưa thẩm định xong. Hồ sơ đang chờ người duyệt không được tính.
-- **Xem ở đâu:** ô *Oldest open claim* ở dashboard Claims; và:
+- **Xem ở đâu:** ô *Oldest open claim* và *Model calls by result* ở dashboard Claims & AI; và:
 
   ```sql
   SELECT claim_id, status, attempts, next_attempt_at, lease_until, created_at
@@ -117,16 +117,38 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
 - **Làm gì:**
   - `attempts` tăng dần: Policy không gọi được AI Service, **hoặc không lấy được token từ Keycloak**. Log WARN "không sẵn sàng" ghi loại lỗi trong ngoặc: có chữ `Authorization` là Keycloak (chết, hoặc sai secret của `policy-service`), còn lại là AI. Khôi phục đúng hệ thống đó; job tự thử lại lúc `next_attempt_at`. Payment chết không làm `attempts` tăng: hồ sơ vẫn được thẩm định, chỉ thiếu dữ liệu giao dịch.
-  - `attempts` đứng yên mà vẫn `OCR_PENDING`: AI đang đọc hóa đơn hoặc hàng đợi OCR dài. Xem log và tải máy của AI Service.
+  - `attempts` đứng yên mà vẫn `OCR_PENDING`: AI đang đọc hóa đơn hoặc hàng đợi OCR dài. Ô *Model calls by result* chỉ đếm lời gọi đã xong, nên một ảnh đang đọc 10 phút chưa hiện ở đó. Xem log và tải máy của AI Service.
   - `next_attempt_at` đã qua lâu mà không có gì đổi: job không chạy. Xem log `ClaimSubmissionJob`, rồi thread dump như ở `OutboxStuck`.
-- **Cảnh báo tắt không có nghĩa là hồ sơ đã xong.** Sau 8 lần thử (khoảng 43 phút) hồ sơ thành `FAILED` với `failure_code = 'AI_UNAVAILABLE'` và người nộp phải nộp lại. Đếm số hồ sơ như vậy trước khi đóng sự cố:
+- **Cảnh báo tắt không có nghĩa là hồ sơ đã xong.** Sau 8 lần thử (khoảng 43 phút) hồ sơ thành `FAILED` với `failure_code = 'AI_UNAVAILABLE'`. Lúc đó cảnh báo này tắt và `ClaimSubmissionFailed` bật: chuyển sang mục đó.
+- **Không được làm gì:** không sửa `status` hay `lease_token` bằng tay. Hai pod có thể cùng xử lý một hồ sơ, hoặc hồ sơ có trạng thái mà không có quyết định đi kèm.
+
+## ClaimSubmissionFailed
+
+- **Nghĩa là gì:** trong 1 giờ qua có hồ sơ dừng hẳn ở `FAILED` vì hệ thống không đọc được hóa đơn hoặc không thẩm định được. Người nộp không làm gì sai, nhưng hồ sơ **không tự chạy lại**: phải nộp lại. Chưa có tiền nào được chi cho hồ sơ đó. Ảnh không đọc được (`OCR_EXTRACTION_UNPARSEABLE`) là việc của người nộp và không làm bật cảnh báo này.
+- **Xem ở đâu:** ô *Claim processing results*, đường `FAILED_SYSTEM`; và:
 
   ```sql
   SELECT claim_id, failure_code, updated_at FROM policy.claim_submission
-  WHERE status = 'FAILED' AND updated_at > now() - interval '1 day' ORDER BY updated_at;
+  WHERE status = 'FAILED' AND failure_code <> 'OCR_EXTRACTION_UNPARSEABLE'
+    AND updated_at > now() - interval '1 day' ORDER BY updated_at;
   ```
 
-- **Không được làm gì:** không sửa `status` hay `lease_token` bằng tay. Hai pod có thể cùng xử lý một hồ sơ, hoặc hồ sơ có trạng thái mà không có quyết định đi kèm.
+  | `failure_code` | Đã xảy ra gì | Tìm nguyên nhân ở đâu |
+  | --- | --- | --- |
+  | `OCR_EXTRACTORS_UNAVAILABLE` | Không model nào trả lời sau 3 lần thử, cách nhau 30 giây và 2 phút | Ollama chưa chạy, hoặc máy chậm hơn `OLLAMA_TIMEOUT_SECONDS`. Ô *Switched to the local model* cho biết vì sao không dùng được Gemini |
+  | `AI_UNAVAILABLE` | Policy thử 8 lần trong khoảng 43 phút mà không gọi được AI Service, hoặc không lấy được token từ Keycloak | `ServiceDown`; log WARN "không sẵn sàng" của Policy, loại lỗi trong ngoặc có chữ `Authorization` là Keycloak |
+  | `OCR_ATTEMPTS_EXHAUSTED`, `OCR_PROCESSING_ERROR` | AI Service chết giữa chừng, hoặc gặp lỗi không lường trước, ở lần đọc cuối | Log ERROR của AI Service |
+  | `OCR_JOB_NOT_FOUND`, `CLAIM_OCR_JOB_NOT_FOUND`, `CLAIM_OCR_RESULT_PURGED` | AI Service không còn kết quả đọc hóa đơn của hồ sơ | `ai_db` bị xóa, hồ sơ chờ quá hạn lưu, hoặc `sub` của `policy-service` ở Keycloak đã đổi nên AI Service coi Policy là chủ khác |
+  | `PRODUCT_RULES_UNKNOWN`, `CLAIM_UNKNOWN_PRODUCT_VERSION` | Sản phẩm của hợp đồng chưa có quy tắc ở Policy, hoặc có mà AI Service không biết phiên bản đó | `product.rules_version` và bảng quyền lợi của AI Service |
+  | Mã khác | AI Service từ chối yêu cầu của Policy | `contracts/openapi/ai-service.yaml` |
+
+- **Làm gì:** sửa nguyên nhân trước, rồi báo người nộp gửi lại các hồ sơ trong câu SQL trên. Gửi lại đúng ảnh cũ vẫn được. Cảnh báo tự tắt sau 1 giờ **kể cả khi chưa sửa**, nên câu SQL mới là căn cứ để đóng sự cố.
+- **Không được làm gì:** không đổi `status` về `OCR_PENDING` bằng tay để "chạy lại". Job đọc hóa đơn bên AI đã đóng nên hồ sơ hỏng lại ngay, còn lịch sử hồ sơ thì thiếu mất bước đó.
+- **Model hỏng mà không làm bật cảnh báo này.** Xem ô *Model calls by result* và *Switched to the local model*:
+  - `unavailable` tăng và `ok` cũng tăng: chỉ Gemini hỏng, Ollama vẫn làm thay. Hồ sơ vẫn chạy, chỉ chậm hơn.
+  - `vision unparseable` tăng ở nhiều hồ sơ mà `vision ok` đứng yên: model trả lời nhưng toàn thứ không dùng được. Từng hồ sơ trông như ảnh hỏng nên **không có cảnh báo**. Kiểm model đang chạy và log ERROR "từ chối request" của AI Service trước khi bảo người nộp chụp lại.
+  - `chat unavailable` tăng mà `chat ok` đứng yên, hoặc `chat cancelled` tăng: bước thẩm định không có LLM (chết, hoặc chậm hơn `CLAIM_AUDIT_TIMEOUT_SECONDS`). Hồ sơ không mất, chỉ sang người duyệt, nên **không có cảnh báo**. Dấu hiệu là số hồ sơ `AWAITING_REVIEW` nhiều bất thường.
+- **Giới hạn:** Policy chết sau khi ghi `FAILED` mà chưa kịp đếm, hoặc đã đếm mà chưa tới lần đo kế tiếp, hoặc Prometheus ngừng hơn 1 giờ, thì cảnh báo không bật. Câu SQL vẫn thấy.
 
 ## CircuitBreakerRejecting
 
@@ -138,11 +160,12 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   | `ai-service-assess` | Hồ sơ đã đọc xong hóa đơn bị hẹn lại, hết 8 lần thử là `FAILED` |
   | `payment-service` | Hồ sơ vẫn được thẩm định nhưng thiếu dữ liệu hành vi giao dịch |
 
-- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ, lần thử, và loại lỗi trong ngoặc).
+- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims & AI; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ, lần thử, và loại lỗi trong ngoặc).
 - **Kiểm Keycloak trước.** Policy cần token của Keycloak cho cả ba breaker. Keycloak chết hoặc sai secret của `policy-service` thì breaker mở dù AI và Payment vẫn khỏe. Dấu hiệu: loại lỗi có chữ `Authorization`. `CallNotPermittedException` chỉ nói breaker đã mở; xem các dòng ngay trước đó để thấy lỗi gốc.
+- **Với AI, tìm lỗi ở AI Service, không phải ở model.** `ServiceDown` cũng bật thì AI Service chết. Còn sống thì xem lỗi 5xx và lỗi DB trong log của nó. Model chậm hay chết không làm mở breaker: OCR chạy nền, còn bước thẩm định thiếu LLM vẫn trả kết quả và chuyển hồ sơ cho người duyệt. Khi nghi model, xem `ClaimSubmissionFailed`.
 - **Làm gì:** khôi phục hệ thống gây lỗi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
 - **Không được làm gì:** không khởi động lại Policy để "đóng" breaker khi hệ thống kia chưa sống: hồ sơ lại lần lượt chờ hết timeout. Không sửa trạng thái hồ sơ bằng tay.
-- **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật. Cảnh báo cũng **tự tắt dù hệ thống kia vẫn chết** khi 5 phút liền không có ai gọi: từ lần thử thứ tư, hồ sơ chờ 10 phút mới thử lại. Cả hai trường hợp thì `ClaimSubmissionWaiting` là dấu hiệu.
+- **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật. Cảnh báo cũng **tự tắt dù hệ thống kia vẫn chết** khi 5 phút liền không có ai gọi: từ lần thử thứ tư, hồ sơ chờ 10 phút mới thử lại. Cả hai trường hợp thì `ClaimSubmissionWaiting` là dấu hiệu, rồi tới `ClaimSubmissionFailed` khi hồ sơ hết lượt thử.
 
 ## BusinessMetricUnreadable
 
@@ -150,5 +173,5 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck`, `PaymentReconciliationLate` và `ClaimSubmissionWaiting` của service đó không thể bật.
   - `job="kafka"`: kafka-exporter trả lời nhưng không có số liệu lag của group nào. `KafkaPartitionStalled` không thể bật. Kafka vừa tạo mới mà chưa service nào chạy thì cũng báo.
 - **Xem ở đâu:** nhãn `job`; `/actuator/health`; log có lỗi lấy kết nối từ pool.
-- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
+- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims & AI, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
 - **Không được làm gì:** không coi đây là lỗi của phần giám sát rồi bỏ qua.

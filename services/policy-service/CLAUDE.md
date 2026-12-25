@@ -95,6 +95,7 @@ Thiết kế: [`docs/plans/2026-12-22-duplicate-invoice-design.md`](../../docs/p
 ## Giám sát (ADR-0018)
 
 - `ClaimSubmissionMetrics`: gauge `policy.claim_submission.oldest.open.age` (giây), tính từ `created_at`; không có hồ sơ đang xử lý là 0, DB lỗi là `NaN` (cảnh báo `BusinessMetricUnreadable`). Mỗi gauge đọc DB có thể chờ tới 3 giây khi DB treo: thêm gauge thì `MonitoringContractIT` kiểm tổng thời gian so với `scrape_timeout`.
+- `policy.claim_submission.processed{outcome}`: hồ sơ `FAILED` được đếm thành `FAILED_UNREADABLE` (chỉ `OCR_EXTRACTION_UNPARSEABLE`, ảnh hỏng) hoặc `FAILED_SYSTEM` (mọi mã khác, kể cả mã chưa biết), và `FAILED_SYSTEM` làm bật cảnh báo `ClaimSubmissionFailed`. Thêm chỗ dừng hẳn hồ sơ thì đi qua `ProcessClaimSubmissionsService.fail`.
 - Counter dùng trong cảnh báo hay dashboard phải **tạo sẵn mọi tổ hợp nhãn bằng 0** khi khởi động (`PaymentResultConsumer`, `ClaimSubmissionJob`): chuỗi xuất hiện muộn thì `increase()` bỏ sót lần tăng đầu tiên.
 
 ## Không làm

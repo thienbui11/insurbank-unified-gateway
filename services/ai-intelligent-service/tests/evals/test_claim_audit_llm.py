@@ -16,10 +16,12 @@ from typing import Any
 
 import httpx
 import pytest
+from prometheus_client import CollectorRegistry
 
 from insurbank_ai.application.claim.assess_claim import AssessClaim, AssessClaimResult, AuditStatus
 from insurbank_ai.core.config import ChatProvider, get_settings
 from insurbank_ai.infrastructure.llm.factory import build_claim_auditor
+from insurbank_ai.infrastructure.llm.metrics import LlmMetrics
 from tests.support.assessment import CATALOG, RulesOnlyRetriever, assessment_command, money
 from tests.support.golden import CASES
 
@@ -49,7 +51,7 @@ async def test_llm_always_returns_a_usable_proposal_on_golden_cases() -> None:
     rows: list[str] = []
     unusable: list[tuple[str, str, str | None]] = []
     async with httpx.AsyncClient(base_url=settings.ollama_base_url) as client:
-        auditor = build_claim_auditor(settings, client)
+        auditor = build_claim_auditor(settings, client, LlmMetrics(CollectorRegistry()))
         await auditor.check_ready()
         use_case = AssessClaim(
             RulesOnlyRetriever(), auditor, CATALOG, audit_timeout=settings.claim_audit_timeout_seconds

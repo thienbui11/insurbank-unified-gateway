@@ -20,6 +20,14 @@ from typing import Final
 import httpx
 import structlog
 from fastapi import FastAPI, Request, Response
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    CollectorRegistry,
+    GCCollector,
+    PlatformCollector,
+    ProcessCollector,
+    generate_latest,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from insurbank_ai import __version__
@@ -41,6 +49,7 @@ from insurbank_ai.infrastructure.einvoice.json_registry import JsonEInvoiceRegis
 from insurbank_ai.infrastructure.fakes.fake_vision_extractor import FakeVisionExtractor
 from insurbank_ai.infrastructure.fakes.unavailable_claim_auditor import UnavailableClaimAuditor
 from insurbank_ai.infrastructure.llm.factory import build_claim_auditor, build_vision_extractor
+from insurbank_ai.infrastructure.llm.metrics import LlmMetrics
 from insurbank_ai.infrastructure.ocr_worker import OcrWorker
 from insurbank_ai.infrastructure.persistence.claim_assessment_repository import (
     PostgresClaimAssessmentRepository,
@@ -68,23 +77,27 @@ def ocr_lease(settings: Settings) -> timedelta:
     return timedelta(seconds=settings.gemini_timeout_seconds + settings.ollama_timeout_seconds) + LEASE_MARGIN
 
 
-async def _build_extractor(settings: Settings, client: httpx.AsyncClient) -> VisionExtractorPort:
+async def _build_extractor(
+    settings: Settings, client: httpx.AsyncClient, metrics: LlmMetrics
+) -> VisionExtractorPort:
     if settings.vision_provider is VisionProvider.FAKE:
         # Chỉ cho test/dev: không có bảng đáp án nên mọi job sẽ hết lượt và FAILED. Không gọi model nào.
         logger.warning("VISION_PROVIDER=fake: extractor giả không có đáp án, job OCR sẽ không thành công")
         return FakeVisionExtractor({})
-    extractor = build_vision_extractor(settings, client)
+    extractor = build_vision_extractor(settings, client, metrics)
     # OllamaModelRejected (model có thinking, lệch digest ghim) làm khởi động thất bại: có chủ ý.
     await extractor.check_ready()
     return extractor
 
 
-async def _build_auditor(settings: Settings, client: httpx.AsyncClient) -> ClaimAuditPort:
+async def _build_auditor(
+    settings: Settings, client: httpx.AsyncClient, metrics: LlmMetrics
+) -> ClaimAuditPort:
     if settings.chat_provider is ChatProvider.FAKE:
         # Không gọi LLM: mọi hồ sơ cần phân loại dòng sang người duyệt, không có số tiền đề xuất.
         logger.warning("CHAT_PROVIDER=fake: không gọi LLM, mọi hồ sơ có số tiền sẽ sang người duyệt")
         return UnavailableClaimAuditor()
-    auditor = build_claim_auditor(settings, client)
+    auditor = build_claim_auditor(settings, client, metrics)
     # Như vision: model Ollama bị từ chối (thinking, lệch digest ghim) thì service không khởi động.
     await auditor.check_ready()
     return auditor
@@ -117,6 +130,7 @@ def _load_catalog(settings: Settings) -> PriceCatalog:
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging()
     settings: Settings = app.state.settings
+    metrics: LlmMetrics = app.state.llm_metrics
     engine = create_db_engine(settings.database_url)
     vision_http = httpx.AsyncClient(base_url=settings.ollama_base_url)
     auth_http = httpx.AsyncClient(timeout=_JWKS_TIMEOUT_SECONDS)
@@ -127,7 +141,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         repo = PostgresOcrJobRepository(engine, clock, ids)
         process = ProcessOcrJob(
             repo,
-            await _build_extractor(settings, vision_http),
+            await _build_extractor(settings, vision_http, metrics),
             JsonEInvoiceRegistry(settings.einvoice_registry_path),
             load_tables(settings.confidence_dir or CONFIDENCE_RESOURCE_DIR),
             lease=ocr_lease(settings),
@@ -138,7 +152,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         assessments = PostgresClaimAssessmentRepository(engine, clock, ids)
         assess = AssessClaim(
             await build_retriever(settings, engine, vision_http),
-            await _build_auditor(settings, vision_http),
+            await _build_auditor(settings, vision_http, metrics),
             catalog,
             audit_timeout=settings.claim_audit_timeout_seconds,
         )
@@ -185,10 +199,25 @@ async def _correlation_and_errors(
     return response
 
 
+def _create_registry() -> CollectorRegistry:
+    """Mỗi ứng dụng một registry: registry toàn cục báo trùng tên khi test tạo ứng dụng thứ hai.
+
+    `ProcessCollector` đọc `/proc` nên trên Windows không cho số liệu nào, kể cả
+    `process_start_time_seconds`.
+    """
+    registry = CollectorRegistry()
+    ProcessCollector(registry=registry)
+    PlatformCollector(registry=registry)
+    GCCollector(registry=registry)
+    return registry
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="InsurBank AI Intelligent Service", version=__version__, lifespan=_lifespan)
     app.state.settings = settings
+    registry = _create_registry()
+    app.state.llm_metrics = LlmMetrics(registry)
     install_problem_handlers(app)
     app.middleware("http")(_correlation_and_errors)
     app.include_router(ocr.router)
@@ -197,6 +226,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, str]:
         return {"status": "UP", "service": settings.app_name, "version": __version__}
+
+    @app.get("/metrics", tags=["ops"])
+    async def metrics() -> Response:
+        """Cho Prometheus, không cần token như `/health`: chỉ có số đếm, không có dữ liệu hồ sơ. Khi triển
+        khai thật phải chặn cổng này với bên ngoài bằng NetworkPolicy."""
+        return Response(generate_latest(registry), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
     return app
 

@@ -19,6 +19,7 @@ from insurbank_ai.application.ports.chat import (
     ChatRequest,
     ChatUnavailableError,
 )
+from insurbank_ai.application.ports.usage import TokenUsage
 from insurbank_ai.application.ports.vision import (
     ExtractionUnparseable,
     ExtractorUnavailable,
@@ -29,6 +30,7 @@ from insurbank_ai.infrastructure.llm.gemini_vision import (
     checked_payload,
     inline_schema_refs,
 )
+from insurbank_ai.infrastructure.llm.usage import gemini_usage
 
 _ENDPOINT: Final = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _DYNAMIC_THINKING: Final = -1
@@ -82,11 +84,14 @@ class GeminiChatLLM:
             raise ChatUnavailableError(UnavailableReason.TIMEOUT, type(exc).__name__) from None
         except httpx.TransportError as exc:
             raise ChatUnavailableError(UnavailableReason.CONNECTION, type(exc).__name__) from None
+        usage: TokenUsage | None = None
         try:
-            text = candidate_text(checked_payload(response))
+            payload = checked_payload(response)
+            usage = gemini_usage(payload)
+            text = candidate_text(payload)
         except ExtractorUnavailable as unavailable:
             raise ChatUnavailableError(unavailable.reason, unavailable.detail) from None
         except ExtractionUnparseable as unparseable:
             # `detail` chỉ mô tả lỗi (HTTP, bị cắt); nguyên văn đầu ra nằm ở `raw_output`, không mang theo.
-            raise ChatOutputError(unparseable.detail) from None
-        return ChatCompletion(text=text, provider="gemini", model=self._model)
+            raise ChatOutputError(unparseable.detail, usage) from None
+        return ChatCompletion(text=text, provider="gemini", model=self._model, usage=usage)
