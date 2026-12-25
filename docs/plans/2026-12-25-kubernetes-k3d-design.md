@@ -1,7 +1,7 @@
 # Kubernetes tuần 11: bốn service trên k3d, hạ tầng ở Docker Compose
 
 - **Ngày:** 25/12/2026
-- **Trạng thái:** Thien chọn phương án A ngày 25/12/2026. Bản thiết kế chờ duyệt.
+- **Trạng thái:** Thien chọn phương án A và duyệt thiết kế ngày 25/12/2026.
 - **Liên quan:** [ADR-0005](../adr/0005-transactional-outbox-inbox.md) (outbox), [ADR-0006](../adr/0006-idempotency-and-locking.md) (chống trừ trùng), [ADR-0012](../adr/0012-payment-reconciliation.md) (đối soát), [ADR-0020](../adr/0020-producers-write-with-their-own-schema.md) (đăng ký schema trước khi chạy pod mới). Thêm ADR-0021.
 
 ## 1. Vấn đề
