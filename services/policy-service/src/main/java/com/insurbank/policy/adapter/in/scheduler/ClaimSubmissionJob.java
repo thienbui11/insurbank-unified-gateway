@@ -2,7 +2,10 @@ package com.insurbank.policy.adapter.in.scheduler;
 
 import com.insurbank.policy.application.port.in.ProcessClaimSubmissionsUseCase;
 import com.insurbank.policy.application.port.in.ProcessClaimSubmissionsUseCase.Outcome;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +30,7 @@ class ClaimSubmissionJob {
     private static final Logger log = LoggerFactory.getLogger(ClaimSubmissionJob.class);
 
     private final ProcessClaimSubmissionsUseCase useCase;
-    private final MeterRegistry meters;
+    private final Map<Outcome, Counter> processed = new EnumMap<>(Outcome.class);
     private final int maxPerRun;
 
     ClaimSubmissionJob(
@@ -35,8 +38,11 @@ class ClaimSubmissionJob {
             MeterRegistry meters,
             @Value("${insurbank.claim-submission.max-per-run:20}") int maxPerRun) {
         this.useCase = useCase;
-        this.meters = meters;
         this.maxPerRun = maxPerRun;
+        // Tạo sẵn mọi kết quả: chuỗi xuất hiện muộn thì increase() bỏ sót lần tăng đầu tiên của nó
+        for (Outcome outcome : Outcome.values()) {
+            processed.put(outcome, meters.counter("policy.claim_submission.processed", "outcome", outcome.name()));
+        }
     }
 
     @Scheduled(
@@ -50,7 +56,7 @@ class ClaimSubmissionJob {
                     return;
                 }
                 // Metric theo kết quả: LEASE_LOST hay FAILED tăng là tín hiệu cảnh báo vận hành
-                meters.counter("policy.claim_submission.processed", "outcome", outcome.get().name()).increment();
+                processed.get(outcome.get()).increment();
             }
         } catch (RuntimeException e) {
             // Hồ sơ đang xử lý giữ nguyên (transaction đã rollback); hết hạn giữ thì lượt sau nhận lại

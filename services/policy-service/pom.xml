@@ -68,6 +68,12 @@
             <artifactId>resilience4j-circuitbreaker</artifactId>
             <version>${resilience4j.version}</version>
         </dependency>
+        <!-- Trạng thái breaker và số lời gọi bị từ chối cho Prometheus (cảnh báo CircuitBreakerRejecting) -->
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-micrometer</artifactId>
+            <version>${resilience4j.version}</version>
+        </dependency>
 
         <!-- Persistence: PostgreSQL + Flyway (ddl-auto=validate) -->
         <dependency>

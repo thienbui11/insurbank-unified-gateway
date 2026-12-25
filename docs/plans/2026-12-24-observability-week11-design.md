@@ -110,7 +110,7 @@ Cùng exporter này cho luôn số message trong các topic `.DLT`, nên không 
 | `OutboxStuck` | Bản ghi `NEW` cũ nhất > 60 s, kéo dài 1 phút | critical | ADR-0005. Sự cố 177,6 s sẽ bật ở khoảng giây 120 |
 | `OutboxEventFailed` | Có sự kiện chuyển `FAILED` trong 1 giờ *(chỉnh khi lập kế hoạch: 10 phút quá ngắn khi chưa có thông báo)* | critical | Sự kiện sẽ không tự gửi lại |
 | `PaymentReconciliationLate` | Payment hoặc lệnh chi chờ đối soát > 30 phút | critical | ADR-0012 |
-| `PaymentNeedsAttention` | `attention="true"` tăng trong 10 phút | critical | ADR-0014: khách có thể đã bị trừ hai lần, cần hoàn tiền |
+| `PaymentNeedsAttention` | `attention="true"` tăng trong 1 giờ *(chỉnh khi lập kế hoạch PR 2, cùng lý do với `OutboxEventFailed`)* | critical | ADR-0014: khách có thể đã bị trừ hai lần, cần hoàn tiền |
 | `KafkaPartitionStalled` | Còn lag nhưng offset đã commit đứng yên, kéo dài 5 phút | critical | ADR-0011: một message lỗi chặn cả partition |
 | `DeadLetterReceived` | Topic `.DLT` có message mới trong 1 giờ | critical | ADR-0011: phải đọc và phát lại bằng tay |
 | `BusinessMetricUnreadable` | Một gauge nghiệp vụ là `NaN` trong 2 phút | warning | Không có nó, ba cảnh báo dùng gauge sẽ im khi DB lỗi |

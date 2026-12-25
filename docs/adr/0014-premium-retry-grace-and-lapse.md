@@ -66,7 +66,7 @@ Payment trả về `PaymentSucceeded` / `PaymentFailed` (có cờ `retryable`). 
   - Hoàn tiền vẫn làm tay (câu hỏi mở Q3).
   - Lịch thu lại cố định, không theo lịch lương của khách.
 - Việc kèm theo:
-  - Cảnh báo khi các outcome `needsAttention` tăng.
+  - Cảnh báo khi các outcome `needsAttention` tăng: đã có từ tuần 11, `PaymentNeedsAttention` ([runbook](../runbook-alerts.md#paymentneedsattention)).
   - CI đăng ký subject `insurbank.payment.{succeeded,failed}.v1.DLT-value`.
   - Hiệu chỉnh `retry-interval` / `max-collect-attempts` theo dữ liệu thật.
 

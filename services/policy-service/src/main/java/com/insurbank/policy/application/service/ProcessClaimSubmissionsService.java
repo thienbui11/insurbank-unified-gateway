@@ -300,8 +300,8 @@ public class ProcessClaimSubmissionsService implements ProcessClaimSubmissionsUs
                 return features;
             } catch (ExternalServiceUnavailableException e) {
                 if (attempt == attempts) {
-                    log.warn("Hồ sơ {}: Payment không trả đặc trưng hành vi sau {} lần, thẩm định không có dữ liệu"
-                            + " ngân hàng", submission.claimId(), attempts);
+                    log.warn("Hồ sơ {}: {} sau {} lần hỏi đặc trưng hành vi, thẩm định không có dữ liệu ngân hàng",
+                            submission.claimId(), e.getMessage(), attempts);
                     return Optional.empty();
                 }
                 try {

@@ -86,6 +86,10 @@ spring:
             # AI Service không có route: chỉ Policy gọi AI (token dịch vụ), trình duyệt không bao giờ gọi thẳng.
 
 management:
+  server:
+    # Gateway là cửa ra Internet, còn /actuator/prometheus không cần token: để ở cổng riêng, không mở ra ngoài.
+    # Không gắn vào 127.0.0.1 vì Prometheus chạy trong container. SecurityConfig vẫn áp dụng cho cổng này.
+    port: 8084
   endpoints:
     web:
       exposure:

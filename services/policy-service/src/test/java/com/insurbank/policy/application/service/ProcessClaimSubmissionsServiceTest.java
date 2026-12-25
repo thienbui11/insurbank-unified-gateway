@@ -6,10 +6,14 @@ import static com.insurbank.policy.application.service.FakeClaimServices.invoice
 import static com.insurbank.policy.application.service.FakeClaimServices.vnd;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.insurbank.policy.application.port.in.ProcessClaimSubmissionsUseCase.Outcome;
 import com.insurbank.policy.application.port.out.BehaviorFeaturesPort.BehaviorFeatures;
 import com.insurbank.policy.application.port.out.ClaimAssessmentPort.AssessOutcome;
 import com.insurbank.policy.application.port.out.ClaimAssessmentPort.AssessRequest;
+import com.insurbank.policy.application.port.out.ExternalServiceUnavailableException;
 import com.insurbank.policy.application.port.out.InvoiceOcrPort.OcrJobState;
 import com.insurbank.policy.domain.model.AssessmentDecision;
 import com.insurbank.policy.domain.model.BehaviorStatus;
@@ -33,6 +37,8 @@ import com.insurbank.policy.domain.model.PolicyStatus;
 import com.insurbank.policy.domain.model.RequestKey;
 import com.insurbank.policy.domain.model.SubmissionRejection;
 import com.insurbank.policy.domain.model.SubmissionRetryPolicy;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -48,6 +54,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 class ProcessClaimSubmissionsServiceTest {
 
@@ -258,6 +265,33 @@ class ProcessClaimSubmissionsServiceTest {
         assertThat(ocr.stateCalls).isEqualTo(1);
         assertThat(assessor.requests).hasSize(2);
         assertThat(store.claims).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Log ghi loại lỗi gốc (Keycloak hay AI) nhưng không ghi nội dung phản hồi")
+    void shouldLogKindOfFailureWithoutItsMessage() {
+        submittedHealthClaim(PolicyStatus.ACTIVE);
+        behavior.answer = () -> {
+            throw new ExternalServiceUnavailableException("payment", null, new ConnectException("du-lieu-khach"));
+        };
+        assessor.script.add(() -> {
+            throw new ExternalServiceUnavailableException("ai", null, new SocketTimeoutException("du-lieu-khach"));
+        });
+        Logger logger = (Logger) LoggerFactory.getLogger(ProcessClaimSubmissionsService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+
+        try {
+            service.processNext();
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                .anyMatch(line -> line.contains("payment không sẵn sàng (ConnectException)"))
+                .anyMatch(line -> line.contains("ai không sẵn sàng (SocketTimeoutException)"))
+                .noneMatch(line -> line.contains("du-lieu-khach"));
     }
 
     @Test

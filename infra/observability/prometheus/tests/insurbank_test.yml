@@ -87,6 +87,8 @@ tests:
         values: '0x4 1x20'
       - series: 'outbox_relay_events_total{job="policy-service", instance="host.docker.internal:8081", result="retry"}'
         values: '0+1x24'
+      - series: 'process_start_time_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '-7200x24'
     alert_rule_test:
       - { eval_time: 30s, alertname: OutboxEventFailed, exp_alerts: [] }
       - eval_time: 2m
@@ -317,6 +319,10 @@ tests:
         values: '0x8'
       - series: 'outbox_relay_events_total{job="payment-service", instance="pod-moi", result="failed"}'
         values: '_x8 1x20'
+      - series: 'process_start_time_seconds{job="payment-service", instance="pod-cu"}'
+        values: '-7200x8'
+      - series: 'process_start_time_seconds{job="payment-service", instance="pod-moi"}'
+        values: '_x8 100x20'
     alert_rule_test:
       - { eval_time: 1m30s, alertname: OutboxEventFailed, exp_alerts: [] }
       - eval_time: 3m
@@ -332,6 +338,8 @@ tests:
     input_series:
       - series: 'outbox_relay_events_total{job="payment-service", instance="host.docker.internal:8082", result="failed"}'
         values: '0x5 1x180'
+      - series: 'process_start_time_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '-7200x185'
     alert_rule_test:
       - { eval_time: 2h, alertname: OutboxEventFailed, exp_alerts: [] }
 
@@ -391,3 +399,194 @@ tests:
               summary: kafka is up but its business metrics cannot be read
               runbook: docs/runbook-alerts.md#businessmetricunreadable
       - { eval_time: 6m, alertname: BusinessMetricUnreadable, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- CircuitBreakerRejecting
+  - name: AI không trả lời nên breaker OCR từ chối ba lời gọi, breaker khác vẫn bình thường
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", kind="not_permitted"}'
+        values: '0x8 3x40'
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="payment-service", kind="not_permitted"}'
+        values: '0x50'
+    alert_rule_test:
+      - { eval_time: 2m45s, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+      - eval_time: 3m30s
+        alertname: CircuitBreakerRejecting
+        exp_alerts: &ocr_rejected
+          - exp_labels: { severity: warning, job: policy-service, name: ai-service-ocr }
+            exp_annotations:
+              summary: policy-service stopped calling ai-service-ocr after repeated failures
+              runbook: docs/runbook-alerts.md#circuitbreakerrejecting
+      - { eval_time: 9m, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+
+  - name: breaker đang từ chối thì một lần scrape hỏng không làm tắt cảnh báo
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", kind="not_permitted"}'
+        values: '0x8 3x6 stale 3x30'
+    alert_rule_test:
+      - { eval_time: 4m, alertname: CircuitBreakerRejecting, exp_alerts: *ocr_rejected }
+      - { eval_time: 5m, alertname: CircuitBreakerRejecting, exp_alerts: *ocr_rejected }
+
+  - name: AI đã sống lại nhưng chưa ai gọi, breaker vẫn ghi open thì không báo
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", state="open"}'
+        values: '1x80'
+      - series: 'resilience4j_circuitbreaker_not_permitted_calls_total{job="policy-service", instance="host.docker.internal:8081", name="ai-service-ocr", kind="not_permitted"}'
+        values: '3x80'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+      - { eval_time: 20m, alertname: CircuitBreakerRejecting, exp_alerts: [] }
+
+  # ---------------------------------------------------------------- ClaimSubmissionWaiting
+  - name: lượt OCR chậm nhất từng đo (569 giây) không phải là sự cố
+    interval: 15s
+    input_series:
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0+15x38 0x20'
+    alert_rule_test:
+      - { eval_time: 9m30s, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      - { eval_time: 13m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+
+  - name: AI chết hẳn, một hồ sơ thử đủ 8 lần rồi thành FAILED ở phút 43
+    interval: 15s
+    input_series:
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0+15x171 0x20'
+    alert_rule_test:
+      - { eval_time: 30m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      - eval_time: 32m
+        alertname: ClaimSubmissionWaiting
+        exp_alerts:
+          - exp_labels: { severity: warning, job: policy-service }
+            exp_annotations:
+              summary: The oldest open claim has waited 32m 0s
+              runbook: docs/runbook-alerts.md#claimsubmissionwaiting
+      - { eval_time: 45m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+
+  - name: DB của Policy treo nên không đọc được tuổi hồ sơ
+    interval: 15s
+    input_series:
+      - series: 'policy_claim_submission_oldest_open_age_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '0 0 0 0 NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - { eval_time: 4m, alertname: ClaimSubmissionWaiting, exp_alerts: [] }
+      - eval_time: 4m
+        alertname: BusinessMetricUnreadable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: policy-service }
+            exp_annotations:
+              summary: policy-service is up but its business metrics cannot be read
+              runbook: docs/runbook-alerts.md#businessmetricunreadable
+
+  # ---------------------------------------------------------------- PaymentNeedsAttention
+  - name: khách bị trừ hai lần thì báo ngay, sự kiện bình thường thì không
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '0x5 1x180'
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="APPLIED", attention="false"}'
+        values: '0+1x185'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x185'
+    alert_rule_test:
+      - { eval_time: 5m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+      - eval_time: 6m
+        alertname: PaymentNeedsAttention
+        exp_alerts: &double_payment
+          - exp_labels: { severity: critical, job: policy-service, outcome: DOUBLE_PAYMENT_DETECTED }
+            exp_annotations:
+              summary: "Customer money needs a manual decision: DOUBLE_PAYMENT_DETECTED"
+              runbook: docs/runbook-alerts.md#paymentneedsattention
+      - { eval_time: 2h, alertname: PaymentNeedsAttention, exp_alerts: [] }
+
+  - name: pod mới đếm lần trừ thứ hai trước lần scrape đầu tiên
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="pod-moi", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '_x8 1x90'
+      - series: 'process_start_time_seconds{job="policy-service", instance="pod-moi"}'
+        values: '_x8 480x90'
+    alert_rule_test:
+      - { eval_time: 9m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
+      - { eval_time: 1h20m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+    promql_expr_test:
+      # Ô "Payments that need a person" ở dashboard Money flow: không được ghi 0 khi cảnh báo đang bật.
+      - expr: &money_needs_person |
+          sum by (outcome) (
+            increase(policy_payment_results_total{attention="true"}[1h]) > 0
+            or
+            (policy_payment_results_total{attention="true"} > 0 and on (job, instance) (time() - process_start_time_seconds < 3600))
+            or
+            policy_payment_results_total{attention="true"} * 0
+          )
+        eval_time: 9m
+        exp_samples:
+          - { labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 1 }
+      - { eval_time: 1h20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 0 }] }
+
+  - name: service khởi động lại rồi trừ hai lần nữa, counter từ 1 về đúng 1 nên increase() không thấy gì
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '0x5 1x120'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x34 2100x90'
+    alert_rule_test:
+      - { eval_time: 1h20m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
+      - { eval_time: 1h40m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+    promql_expr_test:
+      - { eval_time: 1h20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 1 }] }
+      - { eval_time: 1h40m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 0 }] }
+
+  - name: khách bị trừ hai lần rồi Policy khởi động lại, counter về 0 thì vẫn phải thấy việc cũ
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="host.docker.internal:8081", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '0x5 1x4 0x80'
+      - series: 'process_start_time_seconds{job="policy-service", instance="host.docker.internal:8081"}'
+        values: '-7200x10 600x80'
+    alert_rule_test:
+      - { eval_time: 20m, alertname: PaymentNeedsAttention, exp_alerts: *double_payment }
+    promql_expr_test:
+      - { eval_time: 20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 1 }] }
+      - { eval_time: 1h20m, expr: *money_needs_person, exp_samples: [{ labels: '{outcome="DOUBLE_PAYMENT_DETECTED"}', value: 0 }] }
+
+  - name: service khởi động lại rồi lại có sự kiện FAILED, counter từ 1 về đúng 1
+    interval: 1m
+    input_series:
+      - series: 'outbox_relay_events_total{job="payment-service", instance="host.docker.internal:8082", result="failed"}'
+        values: '0x5 1x120'
+      - series: 'process_start_time_seconds{job="payment-service", instance="host.docker.internal:8082"}'
+        values: '-7200x34 2100x90'
+    alert_rule_test:
+      - eval_time: 1h20m
+        alertname: OutboxEventFailed
+        exp_alerts:
+          - exp_labels: { severity: critical, job: payment-service }
+            exp_annotations:
+              summary: payment-service has an event that will never be sent without a fix
+              runbook: docs/runbook-alerts.md#outboxeventfailed
+      - { eval_time: 1h40m, alertname: OutboxEventFailed, exp_alerts: [] }
+
+  - name: thêm pod mới thì việc cũ của pod đang chạy không báo lại
+    interval: 1m
+    input_series:
+      - series: 'policy_payment_results_total{job="policy-service", instance="pod-cu", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '1x180'
+      - series: 'process_start_time_seconds{job="policy-service", instance="pod-cu"}'
+        values: '-7200x180'
+      - series: 'policy_payment_results_total{job="policy-service", instance="pod-moi", event="PaymentSucceeded", outcome="DOUBLE_PAYMENT_DETECTED", attention="true"}'
+        values: '_x120 0x60'
+      - series: 'process_start_time_seconds{job="policy-service", instance="pod-moi"}'
+        values: '_x120 7200x60'
+      - series: 'outbox_relay_events_total{job="payment-service", instance="pod-cu", result="failed"}'
+        values: '1x180'
+      - series: 'process_start_time_seconds{job="payment-service", instance="pod-cu"}'
+        values: '-7200x180'
+      - series: 'process_start_time_seconds{job="payment-service", instance="pod-moi"}'
+        values: '_x120 7200x60'
+    alert_rule_test:
+      - { eval_time: 2h10m, alertname: PaymentNeedsAttention, exp_alerts: [] }
+      - { eval_time: 2h10m, alertname: OutboxEventFailed, exp_alerts: [] }

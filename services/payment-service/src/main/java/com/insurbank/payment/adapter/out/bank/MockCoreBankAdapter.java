@@ -12,10 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -44,13 +41,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       ADR-0012).
  * </ul>
  *
- * <p>Production thay bằng adapter gọi API ngân hàng (timeout + circuit breaker, không retry lệnh trừ tiền). Profile
+ * <p>Tạo và bọc {@link MeteredCoreBank} ở {@code PaymentConfig.coreBank}. Production thay bằng adapter gọi API ngân hàng (timeout + circuit breaker, không retry lệnh trừ tiền). Profile
  * mặc định cố ý KHÔNG có {@link CoreBankPort}: thiếu adapter thật thì ứng dụng không khởi động, thay vì âm thầm
  * dùng ngân hàng giả.
  */
-@Component
-@Profile({"local", "test"})
-class MockCoreBankAdapter implements CoreBankPort {
+public class MockCoreBankAdapter implements CoreBankPort {
 
     private static final Logger log = LoggerFactory.getLogger(MockCoreBankAdapter.class);
 
@@ -104,12 +99,12 @@ class MockCoreBankAdapter implements CoreBankPort {
     private final Clock clock;
     private final Set<String> lostResponseAccountRefs;
 
-    MockCoreBankAdapter(
+    public MockCoreBankAdapter(
             JdbcTemplate jdbc,
             PlatformTransactionManager txManager,
             IdGenerator ids,
             Clock clock,
-            @Value("${insurbank.mock-bank.lost-response-account-refs:}") Set<String> lostResponseAccountRefs) {
+            Set<String> lostResponseAccountRefs) {
         this.jdbc = jdbc;
         this.lostResponseAccountRefs = Set.copyOf(lostResponseAccountRefs);
         this.ids = ids;

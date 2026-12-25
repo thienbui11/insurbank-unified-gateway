@@ -21,8 +21,10 @@ import com.insurbank.policy.application.service.ProcessClaimSubmissionsService;
 import com.insurbank.policy.application.service.ReviewClaimService;
 import com.insurbank.policy.application.service.SubmitClaimService;
 import com.insurbank.policy.domain.model.SubmissionRetryPolicy;
-import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
@@ -162,13 +164,38 @@ class ClaimSubmissionConfig {
         return manager;
     }
 
+    /**
+     * Cấu hình chung cho mọi breaker. Mở mạch khi ít nhất 5 trong 10 lời gọi gần nhất lỗi tạm thời: hồ sơ hẹn lại ngay
+     * thay vì mỗi hồ sơ chờ hết timeout. Chỉ {@link ExternalServiceUnavailableException} được đếm; 409/422 là câu trả lời
+     * nghiệp vụ.
+     */
+    @Bean
+    CircuitBreakerRegistry circuitBreakers(Clock clock) {
+        return CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+                .slidingWindowSize(10)
+                .minimumNumberOfCalls(5)
+                .failureRateThreshold(50)
+                .waitDurationInOpenState(Duration.ofSeconds(30))
+                .permittedNumberOfCallsInHalfOpenState(2)
+                .recordExceptions(ExternalServiceUnavailableException.class)
+                .clock(clock)
+                .build());
+    }
+
+    /** Số liệu {@code resilience4j.circuitbreaker.*{name}} cho mọi breaker trong registry, kể cả breaker tạo sau. */
+    @Bean
+    MeterBinder circuitBreakerMetrics(CircuitBreakerRegistry breakers) {
+        return TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(breakers);
+    }
+
     @Bean
     AiServiceClient aiServiceClient(
             OAuth2AuthorizedClientManager serviceTokenManager,
             OAuth2AuthorizedClientService authorizedClients,
             ClaimAssessmentJson assessments,
             ObjectMapper json,
-            Clock clock,
+            CircuitBreakerRegistry breakers,
             @Value("${insurbank.ai.base-url:http://localhost:8083}") String baseUrl,
             @Value("${insurbank.ai.connect-timeout:2s}") Duration connectTimeout,
             @Value("${insurbank.ai.read-timeout:10s}") Duration readTimeout,
@@ -179,8 +206,8 @@ class ClaimSubmissionConfig {
                 jdkFactory(connectTimeout, readTimeout)), token);
         RestClient slow = client(baseUrl, new BufferingClientHttpRequestFactory(
                 jdkFactory(connectTimeout, assessTimeout)), token);
-        return new AiServiceClient(fast, slow, breaker("ai-service-ocr", clock), breaker("ai-service-assess", clock),
-                assessments, json);
+        return new AiServiceClient(fast, slow, breakers.circuitBreaker("ai-service-ocr"),
+                breakers.circuitBreaker("ai-service-assess"), assessments, json);
     }
 
     @Bean
@@ -188,13 +215,13 @@ class ClaimSubmissionConfig {
             OAuth2AuthorizedClientManager serviceTokenManager,
             OAuth2AuthorizedClientService authorizedClients,
             ObjectMapper json,
-            Clock clock,
+            CircuitBreakerRegistry breakers,
             @Value("${insurbank.payment.base-url:http://localhost:8082}") String baseUrl,
             @Value("${insurbank.payment.connect-timeout:2s}") Duration connectTimeout,
             @Value("${insurbank.payment.read-timeout:5s}") Duration readTimeout) {
         RestClient http = client(baseUrl, jdkFactory(connectTimeout, readTimeout),
                 tokenInterceptor(serviceTokenManager, authorizedClients));
-        return new PaymentBehaviorClient(http, breaker("payment-service", clock), json);
+        return new PaymentBehaviorClient(http, breakers.circuitBreaker("payment-service"), json);
     }
 
     /**
@@ -238,23 +265,6 @@ class ClaimSubmissionConfig {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(readTimeout);
         return factory;
-    }
-
-    /**
-     * Mở mạch khi ít nhất 5 trong 10 lời gọi gần nhất lỗi tạm thời: hồ sơ hẹn lại ngay thay vì mỗi hồ sơ chờ hết
-     * timeout. Chỉ {@link ExternalServiceUnavailableException} được đếm; 409/422 là câu trả lời nghiệp vụ.
-     */
-    private static CircuitBreaker breaker(String name, Clock clock) {
-        return CircuitBreaker.of(name, CircuitBreakerConfig.custom()
-                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
-                .slidingWindowSize(10)
-                .minimumNumberOfCalls(5)
-                .failureRateThreshold(50)
-                .waitDurationInOpenState(Duration.ofSeconds(30))
-                .permittedNumberOfCallsInHalfOpenState(2)
-                .recordExceptions(ExternalServiceUnavailableException.class)
-                .clock(clock)
-                .build());
     }
 
     private static TransactionTemplate writeTx(PlatformTransactionManager txManager) {

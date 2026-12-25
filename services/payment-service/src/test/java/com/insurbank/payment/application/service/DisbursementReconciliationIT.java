@@ -49,7 +49,7 @@ class DisbursementReconciliationIT extends AbstractPaymentIT {
 
     private static final String PAYOUT = "8000000";
 
-    /** Spy trên MockCoreBankAdapter thật: chỉ chen lỗi khi test cần, còn lại chạy như ngân hàng giả lập. */
+    /** Spy trên bean thật (MockCoreBankAdapter đã được đo): chỉ chen lỗi khi test cần, còn lại như ngân hàng giả lập. */
     @MockitoSpyBean
     private CoreBankPort coreBank;
 

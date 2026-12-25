@@ -19,11 +19,14 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.TestSocketUtils;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -34,6 +37,7 @@ import org.testcontainers.utility.DockerImageName;
  * đăng nhập Authorization Code + PKCE, cookie phiên, CSRF, TokenRelay xuống service; và luồng Bearer của client ngoài.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureObservability(tracing = false) // mặc định @SpringBootTest tắt exporter: /actuator/prometheus luôn 404
 @Testcontainers
 class GatewayBffIT {
 
@@ -44,12 +48,19 @@ class GatewayBffIT {
     static final GenericContainer<?> REDIS =
             new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379);
 
+    /**
+     * Cổng cố định như production, không phải 0: Spring Cloud Gateway bỏ qua request tới cổng quản trị bằng cách so cổng
+     * của request với giá trị cấu hình.
+     */
+    static final int MANAGEMENT_PORT = TestSocketUtils.findAvailableTcpPort();
+
     static final FakeKeycloak KEYCLOAK = FakeKeycloak.start();
     static final DownstreamStub POLICY = DownstreamStub.start();
     static final DownstreamStub PAYMENT = DownstreamStub.start();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        registry.add("management.server.port", () -> MANAGEMENT_PORT);
         registry.add("JWT_ISSUER_URI", KEYCLOAK::issuer);
         registry.add("GATEWAY_CLIENT_SECRET", () -> FakeKeycloak.CLIENT_SECRET);
         registry.add("POLICY_SERVICE_URL", POLICY::baseUrl);
@@ -60,6 +71,9 @@ class GatewayBffIT {
 
     @LocalServerPort
     int port;
+
+    @LocalManagementPort
+    int managementPort;
 
     @BeforeEach
     void resetStubs() {
@@ -91,14 +105,55 @@ class GatewayBffIT {
         assertThat(POLICY.received()).isEmpty();
     }
 
-    @Test
-    @DisplayName("Health mở cho Kubernetes, không cần đăng nhập")
-    void shouldExposeHealthWithoutLogin() {
-        Browser browser = new Browser(gateway());
+    // ---------- Cổng quản trị ----------
 
-        HttpResponse<String> health = browser.send(json("/actuator/health", browser));
+    @Test
+    @DisplayName("Số liệu chỉ có ở cổng quản trị: cổng công khai không trả số liệu cho người chưa đăng nhập")
+    void shouldServeMetricsOnlyOnManagementPort() {
+        Browser internet = new Browser(gateway());
+        Browser prometheus = new Browser(management());
+
+        assertThat(List.of("/actuator/prometheus", "/actuator/health", "/actuator/info"))
+                .allSatisfy(path -> assertThat(internet.send(scrape(path, internet)).statusCode()).as(path).isEqualTo(404));
+        HttpResponse<String> metrics = prometheus.send(scrape("/actuator/prometheus", prometheus));
+        assertThat(metrics.statusCode()).isEqualTo(200);
+        assertThat(metrics.body()).contains("jvm_memory_used_bytes");
+    }
+
+    @Test
+    @DisplayName("Health mở cho Kubernetes ở cổng quản trị, không cần đăng nhập")
+    void shouldExposeHealthWithoutLogin() {
+        Browser kubelet = new Browser(management());
+
+        HttpResponse<String> health = kubelet.send(json("/actuator/health", kubelet));
 
         assertThat(health.statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("Endpoint actuator khác vẫn đóng ở cổng quản trị")
+    void shouldKeepOtherActuatorEndpointsClosed() {
+        Browser prometheus = new Browser(management());
+
+        assertThat(List.of("/actuator/env", "/actuator/gateway/routes", "/actuator/heapdump"))
+                .allSatisfy(path -> assertThat(prometheus.send(scrape(path, prometheus)).statusCode())
+                        .as(path)
+                        .isNotEqualTo(200));
+    }
+
+    @Test
+    @DisplayName("Token hợp lệ cũng không đi vòng được qua cổng quản trị để tới service")
+    void shouldNotRouteApiThroughManagementPort() {
+        String token = KEYCLOAK.serviceToken("claims-batch", "claims:submit");
+        Browser client = new Browser(gateway());
+        Browser detour = new Browser(management());
+
+        HttpResponse<String> routed = client.send(bearerSubmit(client, token));
+        HttpResponse<String> blocked = detour.send(bearerSubmit(detour, token));
+
+        assertThat(routed.statusCode()).isEqualTo(202);
+        assertThat(blocked.statusCode()).isEqualTo(404);
+        assertThat(POLICY.received()).hasSize(1);
     }
 
     // ---------- Đăng nhập (BFF) ----------
@@ -290,6 +345,10 @@ class GatewayBffIT {
         return URI.create("http://localhost:" + port + "/");
     }
 
+    private URI management() {
+        return URI.create("http://localhost:" + managementPort + "/");
+    }
+
     private record Login(Browser browser, String sessionBefore, String sessionAfter, List<String> setCookies,
             HttpResponse<String> home) {}
 
@@ -317,6 +376,11 @@ class GatewayBffIT {
 
     private static HttpRequest.Builder json(String path, Browser browser) {
         return HttpRequest.newBuilder(browser.resolve(path)).header("Accept", "application/json").GET();
+    }
+
+    /** Nhận mọi kiểu nội dung như Prometheus: {@code Browser.get} chỉ nhận HTML, endpoint số liệu sẽ trả 406. */
+    private static HttpRequest.Builder scrape(String path, Browser client) {
+        return HttpRequest.newBuilder(client.resolve(path)).header("Accept", "*/*").GET();
     }
 
     private static HttpRequest.Builder multipartSubmit(Browser browser, String csrf) {

@@ -10,7 +10,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## ServiceDown
 
 - **Nghĩa là gì:** Prometheus không lấy được số liệu của một service trong 1 phút. Service đã chết, hoặc còn sống nhưng trả lời quá 14 giây. DB hỏng thường **không** gây ra cảnh báo này mà gây `BusinessMetricUnreadable`.
-- **Xem ở đâu:** ô *Services*; `/actuator/health` của service; log của service.
+- **Xem ở đâu:** ô *Services*; `/actuator/health` của service (Gateway: cổng 8084, không phải 8080); log của service.
 - **Làm gì:** tiến trình còn chạy thì xem DB và thread dump trước khi khởi động lại. Service chết thì chạy lại, an toàn ở mọi thời điểm: lệnh dở dang nằm ở trạng thái `PROCESSING` và job đối soát sẽ chốt, sự kiện chưa gửi nằm trong outbox. `job="kafka"` nghĩa là kafka-exporter hoặc Kafka chết; khi đó `KafkaPartitionStalled` và `DeadLetterReceived` không hoạt động.
 - **Không được làm gì:** không xóa payment `PROCESSING` để "dọn" trước khi chạy lại.
 
@@ -39,8 +39,32 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   FROM payment.outbox_event WHERE status = 'FAILED' ORDER BY created_at;  -- Policy: policy.outbox_event
   ```
 
-- **Làm gì:** gần như chắc chắn là lỗi code hoặc hợp đồng Avro. Sửa nguyên nhân trước, rồi đưa dòng đó về `NEW` để relay gửi. Cảnh báo tự tắt sau 1 giờ **kể cả khi chưa sửa**, nên câu SQL trên mới là căn cứ để đóng sự cố.
+- **Làm gì:** gần như chắc chắn là lỗi code hoặc hợp đồng Avro. Sửa nguyên nhân trước, rồi đưa dòng đó về `NEW` để relay gửi. Cảnh báo tự tắt sau 1 giờ **kể cả khi chưa sửa**, nên câu SQL trên mới là căn cứ để đóng sự cố. Prometheus vừa ngừng hơn 1 giờ thì cũng chạy câu SQL đó: sự kiện hỏng trong lúc ấy không được báo.
 - **Không được làm gì:** không xóa dòng `FAILED`. Với `PaymentSucceeded`, đó là bằng chứng duy nhất cho Policy biết khách đã trả tiền; mất nó thì hợp đồng có thể bị cho mất hiệu lực.
+
+## PaymentNeedsAttention
+
+- **Nghĩa là gì:** trong 1 giờ qua đã thu tiền của khách mà không khớp nghĩa vụ phí. Hệ thống ghi nhận nhưng **không tự hoàn tiền** (ADR-0014, câu hỏi mở Q3): phải có người quyết định. Nhãn `outcome`:
+
+  | `outcome` | Đã xảy ra gì | Việc phải làm |
+  | --- | --- | --- |
+  | `DOUBLE_PAYMENT_DETECTED` | Kỳ phí đã được một payment khác trả | Hoàn payment đứng sau chữ "nay thêm payment" trong log; payment kia là khoản đã ghi cho kỳ phí. Tìm nguyên nhân: ba lớp chống trừ trùng (ADR-0006) đã bị vượt qua |
+  | `PAID_ON_CANCELLED_INSTALLMENT` | Thu tiền cho kỳ đã hủy | Hoàn tiền |
+  | `PAID_ON_INACTIVE_POLICY` | Thu tiền của hợp đồng đã hết hiệu lực | Khôi phục hợp đồng, hoặc hoàn tiền |
+
+- **Xem ở đâu:** log của Policy, dòng "cần vận hành xử lý" có `eventId`; dòng ngay trước đó có mã payment và mã kỳ phí. Từ `eventId` tìm ra payment và mọi lần thu của cùng kỳ:
+
+  ```sql
+  SELECT p.id, p.status, p.channel, p.amount, p.bank_reference, p.completed_at
+  FROM payment.outbox_event e
+  JOIN payment.payment p ON p.premium_schedule_id = (e.payload ->> 'premiumScheduleId')::uuid
+  WHERE e.id = '<eventId>' ORDER BY p.created_at;
+  ```
+
+  Với `DOUBLE_PAYMENT_DETECTED` phải thấy hai dòng `SUCCEEDED`. Chỉ có một nghĩa là Payment không có khoản thu thứ hai: tìm mã payment ghi trong log ở sổ cái ngân hàng trước khi hoàn bất cứ đồng nào. Với hai `outcome` còn lại, một dòng là bình thường và vẫn phải xử lý. Payment dọn sự kiện đã gửi sau 7 ngày; quá hạn đó thì tìm thẳng bằng mã payment trong log.
+- **Làm gì:** đối chiếu `bank_reference` với sổ cái ngân hàng để chắc tiền đã đi thật, rồi mới hoàn tiền hoặc khôi phục hợp đồng. Ghi lại quyết định: cảnh báo tự tắt sau 1 giờ **kể cả khi chưa ai xử lý**.
+- **Không được làm gì:** không hoàn tiền khi chưa đối chiếu sổ cái. Không sửa kỳ phí về trạng thái chưa trả: job thu phí sẽ trừ tiền khách thêm lần nữa.
+- **Giới hạn:** Policy chết sau khi ghi DB mà chưa kịp đếm, hoặc đã đếm mà chưa tới lần đo kế tiếp (tối đa 15 giây), hoặc Prometheus ngừng hơn 1 giờ, thì cảnh báo không bật. Dòng log vẫn có.
 
 ## PaymentReconciliationLate
 
@@ -80,11 +104,51 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   - Không sinh `eventId` mới khi phát lại: inbox sẽ không nhận ra sự kiện cũ.
   - Không xóa topic `.DLT` khi chưa đối chiếu hết message.
 
+## ClaimSubmissionWaiting
+
+- **Nghĩa là gì:** có hồ sơ bồi thường nộp đã hơn 30 phút mà hệ thống chưa đọc xong hóa đơn hoặc chưa thẩm định xong. Hồ sơ đang chờ người duyệt không được tính.
+- **Xem ở đâu:** ô *Oldest open claim* ở dashboard Claims; và:
+
+  ```sql
+  SELECT claim_id, status, attempts, next_attempt_at, lease_until, created_at
+  FROM policy.claim_submission
+  WHERE status IN ('OCR_PENDING', 'ASSESSING') ORDER BY created_at LIMIT 10;
+  ```
+
+- **Làm gì:**
+  - `attempts` tăng dần: Policy không gọi được AI Service, **hoặc không lấy được token từ Keycloak**. Log WARN "không sẵn sàng" ghi loại lỗi trong ngoặc: có chữ `Authorization` là Keycloak (chết, hoặc sai secret của `policy-service`), còn lại là AI. Khôi phục đúng hệ thống đó; job tự thử lại lúc `next_attempt_at`. Payment chết không làm `attempts` tăng: hồ sơ vẫn được thẩm định, chỉ thiếu dữ liệu giao dịch.
+  - `attempts` đứng yên mà vẫn `OCR_PENDING`: AI đang đọc hóa đơn hoặc hàng đợi OCR dài. Xem log và tải máy của AI Service.
+  - `next_attempt_at` đã qua lâu mà không có gì đổi: job không chạy. Xem log `ClaimSubmissionJob`, rồi thread dump như ở `OutboxStuck`.
+- **Cảnh báo tắt không có nghĩa là hồ sơ đã xong.** Sau 8 lần thử (khoảng 43 phút) hồ sơ thành `FAILED` với `failure_code = 'AI_UNAVAILABLE'` và người nộp phải nộp lại. Đếm số hồ sơ như vậy trước khi đóng sự cố:
+
+  ```sql
+  SELECT claim_id, failure_code, updated_at FROM policy.claim_submission
+  WHERE status = 'FAILED' AND updated_at > now() - interval '1 day' ORDER BY updated_at;
+  ```
+
+- **Không được làm gì:** không sửa `status` hay `lease_token` bằng tay. Hai pod có thể cùng xử lý một hồ sơ, hoặc hồ sơ có trạng thái mà không có quyết định đi kèm.
+
+## CircuitBreakerRejecting
+
+- **Nghĩa là gì:** trong 5 phút qua Policy đã từ chối gọi một hệ thống khác, vì ít nhất 5 trong 10 lời gọi gần nhất tới đó lỗi tạm thời. Nhãn `name` cho biết hệ thống nào và ai bị ảnh hưởng:
+
+  | `name` | Ảnh hưởng |
+  | --- | --- |
+  | `ai-service-ocr` | Người đang nộp nhận lỗi 503, hồ sơ chưa được tạo. Hồ sơ đã nhận mà chưa đọc xong hóa đơn thì bị hẹn lại, hết 8 lần thử là `FAILED` |
+  | `ai-service-assess` | Hồ sơ đã đọc xong hóa đơn bị hẹn lại, hết 8 lần thử là `FAILED` |
+  | `payment-service` | Hồ sơ vẫn được thẩm định nhưng thiếu dữ liệu hành vi giao dịch |
+
+- **Xem ở đâu:** ô *Calls rejected by a circuit breaker* và *Circuit breaker state* ở dashboard Claims; log của AI Service hoặc Payment; log WARN "không sẵn sàng" của Policy (có mã hồ sơ, lần thử, và loại lỗi trong ngoặc).
+- **Kiểm Keycloak trước.** Policy cần token của Keycloak cho cả ba breaker. Keycloak chết hoặc sai secret của `policy-service` thì breaker mở dù AI và Payment vẫn khỏe. Dấu hiệu: loại lỗi có chữ `Authorization`. `CallNotPermittedException` chỉ nói breaker đã mở; xem các dòng ngay trước đó để thấy lỗi gốc.
+- **Làm gì:** khôi phục hệ thống gây lỗi. Không cần thao tác gì ở Policy: sau 30 giây breaker cho đi thử 2 lời gọi, thành công thì tự đóng. Hồ sơ đang chờ được job xử lý tiếp.
+- **Không được làm gì:** không khởi động lại Policy để "đóng" breaker khi hệ thống kia chưa sống: hồ sơ lại lần lượt chờ hết timeout. Không sửa trạng thái hồ sơ bằng tay.
+- **Giới hạn:** breaker cần 5 lời gọi mới mở. Ít hồ sơ thì hệ thống kia chết mà cảnh báo này không bật. Cảnh báo cũng **tự tắt dù hệ thống kia vẫn chết** khi 5 phút liền không có ai gọi: từ lần thử thứ tư, hồ sơ chờ 10 phút mới thử lại. Cả hai trường hợp thì `ClaimSubmissionWaiting` là dấu hiệu.
+
 ## BusinessMetricUnreadable
 
 - **Nghĩa là gì:** nơi cung cấp số liệu còn sống nhưng không đọc được số liệu nghiệp vụ trong 2 phút. Không có cảnh báo nào khác lúc này **không có nghĩa là mọi thứ ổn**:
-  - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck` và `PaymentReconciliationLate` của service đó không thể bật.
+  - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck`, `PaymentReconciliationLate` và `ClaimSubmissionWaiting` của service đó không thể bật.
   - `job="kafka"`: kafka-exporter trả lời nhưng không có số liệu lag của group nào. `KafkaPartitionStalled` không thể bật. Kafka vừa tạo mới mà chưa service nào chạy thì cũng báo.
 - **Xem ở đâu:** nhãn `job`; `/actuator/health`; log có lỗi lấy kết nối từ pool.
-- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại hai ô *Oldest...* trên dashboard, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
+- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
 - **Không được làm gì:** không coi đây là lỗi của phần giám sát rồi bỏ qua.

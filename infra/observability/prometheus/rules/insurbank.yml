@@ -27,21 +27,35 @@ groups:
 
       # Relay chuyển FAILED thì không bao giờ tự gửi lại (ADR-0011). Cửa sổ 1 giờ vì chưa có ai được báo: người mở
       # dashboard muộn vẫn phải thấy.
-      # Vế thứ hai cho pod mới: increase() lấy mẫu đầu tiên làm gốc, nên bỏ sót sự kiện bị đánh FAILED giữa lúc pod khởi
-      # động và lần scrape đầu. Chuỗi chưa có mặt cách đây 1 giờ thì toàn bộ giá trị của nó là mới.
+      # Vế thứ hai cho tiến trình khởi động chưa tới 1 giờ: toàn bộ giá trị counter của nó là mới. increase() lấy mẫu đầu
+      # tiên làm gốc nên bỏ sót lần tăng trước lần scrape đầu, và không thấy gì khi khởi động lại làm counter từ 1 về đúng 1.
       - alert: OutboxEventFailed
         expr: |
           sum by (job) (increase(outbox_relay_events_total{result="failed"}[1h])) > 0
           or
           sum by (job) (
             outbox_relay_events_total{result="failed"}
-            unless
-            last_over_time(outbox_relay_events_total{result="failed"}[1h] offset 1h)
+            and on (job, instance) (time() - process_start_time_seconds < 3600)
           ) > 0
         labels: { severity: critical }
         annotations:
           summary: "{{ $labels.job }} has an event that will never be sent without a fix"
           runbook: docs/runbook-alerts.md#outboxeventfailed
+
+      # ADR-0014: tiền của khách đã bị thu mà không khớp nghĩa vụ phí (trừ hai lần, kỳ đã hủy, hợp đồng hết hiệu lực). Mỗi
+      # sự kiện chỉ được đếm một lần (inbox), không có trạng thái nào để đo lại, nên dùng cửa sổ 1 giờ như trên.
+      - alert: PaymentNeedsAttention
+        expr: |
+          sum by (job, outcome) (increase(policy_payment_results_total{attention="true"}[1h])) > 0
+          or
+          sum by (job, outcome) (
+            policy_payment_results_total{attention="true"}
+            and on (job, instance) (time() - process_start_time_seconds < 3600)
+          ) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Customer money needs a manual decision: {{ $labels.outcome }}"
+          runbook: docs/runbook-alerts.md#paymentneedsattention
 
       # ADR-0012. Hai rule cùng tên, khác nhãn kind: hai loại tiền không che nhau.
       - alert: PaymentReconciliationLate
@@ -76,7 +90,7 @@ groups:
           summary: "{{ $labels.consumergroup }} makes no progress on {{ $labels.topic }}-{{ $labels.partition }}"
           runbook: docs/runbook-alerts.md#kafkapartitionstalled
 
-      # Vế thứ hai cho topic .DLT tạo muộn, đã chứa message ngay ở lần đo đầu (như OutboxEventFailed). increase() hiểu topic
+      # Vế thứ hai cho topic .DLT tạo muộn, đã chứa message ngay ở lần đo đầu. increase() hiểu topic
       # bị xóa rồi tạo lại (offset về 0). max by (topic, partition): kafka-exporter đổi instance không làm message cũ báo lại.
       - alert: DeadLetterReceived
         expr: |
@@ -92,6 +106,26 @@ groups:
           summary: "{{ $labels.topic }} received a message"
           runbook: docs/runbook-alerts.md#deadletterreceived
 
+      # Hồ sơ bồi thường nộp qua web. 30 phút: lượt OCR chậm nhất từng đo là 569 giây, còn hồ sơ gặp AI chết thì thử lại tới
+      # khoảng phút 43 rồi thành FAILED, nên cảnh báo tới trước khi hệ thống bỏ cuộc.
+      - alert: ClaimSubmissionWaiting
+        expr: max by (job) (policy_claim_submission_oldest_open_age_seconds) > 1800
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "The oldest open claim has waited {{ $value | humanizeDuration }}"
+          runbook: docs/runbook-alerts.md#claimsubmissionwaiting
+
+      # Theo lời gọi bị từ chối, không theo trạng thái breaker: Resilience4j chỉ rời "open" khi có lời gọi tiếp theo, nên
+      # breaker đứng ở "open" dù hệ thống kia đã sống lại. increase() trên 5 phút không mất vì một lần scrape hỏng.
+      - alert: CircuitBreakerRejecting
+        expr: sum by (job, name) (increase(resilience4j_circuitbreaker_not_permitted_calls_total[5m])) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} stopped calling {{ $labels.name }} after repeated failures"
+          runbook: docs/runbook-alerts.md#circuitbreakerrejecting
+
       # Gauge trả NaN khi DB lỗi, và "NaN > 60" là sai: không có rule này thì các rule trên im lặng đúng lúc DB chết.
       # x != x chỉ đúng khi x là NaN. Vế cuối: kafka-exporter không tới được broker vẫn trả 200, chỉ thiếu số liệu lag.
       - alert: BusinessMetricUnreadable
@@ -100,6 +134,7 @@ groups:
             outbox_oldest_new_age_seconds != outbox_oldest_new_age_seconds
             or payment_awaiting_reconciliation_oldest_age_seconds != payment_awaiting_reconciliation_oldest_age_seconds
             or payment_disbursement_awaiting_reconciliation_oldest_age_seconds != payment_disbursement_awaiting_reconciliation_oldest_age_seconds
+            or policy_claim_submission_oldest_open_age_seconds != policy_claim_submission_oldest_open_age_seconds
             or (up{job="kafka"} == 1 unless on () kafka_consumergroup_lag)
           )
         for: 2m

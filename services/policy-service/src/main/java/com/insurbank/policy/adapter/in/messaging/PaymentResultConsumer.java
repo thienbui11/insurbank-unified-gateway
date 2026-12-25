@@ -8,8 +8,11 @@ import com.insurbank.policy.application.port.in.PaymentResultOutcome;
 import com.insurbank.policy.application.port.in.RecordPaymentResultUseCase;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.infrastructure.messaging.InvalidMessageException;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -28,22 +31,25 @@ import org.springframework.stereotype.Component;
  * chừng thì Kafka giao lại và inbox trả {@code DUPLICATE_EVENT}. Lỗi được xử lý theo {@code KafkaConsumerConfig}: lỗi
  * tạm thời giao lại, message sai hoặc không khớp kỳ phí vào {@code <topic>.DLT}.
  *
- * <p>Metric {@code policy.payment.results{event, outcome}}; các outcome {@code needsAttention} (trừ hai lần, thu cho kỳ
- * đã hủy, hợp đồng không còn hiệu lực) là tín hiệu cảnh báo cho vận hành.
+ * <p>Metric {@code policy.payment.results{event, outcome, attention}}. {@code attention="true"} (trừ hai lần, thu cho kỳ đã
+ * hủy, hợp đồng không còn hiệu lực) làm bật cảnh báo {@code PaymentNeedsAttention}.
  */
 @Component
 class PaymentResultConsumer {
 
     static final String CORRELATION_ID = "correlation_id";
 
+    private static final String SUCCEEDED = "PaymentSucceeded";
+    private static final String FAILED = "PaymentFailed";
+
     private static final Logger log = LoggerFactory.getLogger(PaymentResultConsumer.class);
 
     private final RecordPaymentResultUseCase useCase;
-    private final MeterRegistry meters;
+    private final Map<String, Map<PaymentResultOutcome, Counter>> results;
 
     PaymentResultConsumer(RecordPaymentResultUseCase useCase, MeterRegistry meters) {
         this.useCase = useCase;
-        this.meters = meters;
+        this.results = Map.of(SUCCEEDED, counters(SUCCEEDED, meters), FAILED, counters(FAILED, meters));
     }
 
     /** {@code idIsGroup = false}: group lấy từ {@code spring.kafka.consumer.group-id}, trùng consumer_group của inbox. */
@@ -54,7 +60,7 @@ class PaymentResultConsumer {
             autoStartup = "${insurbank.kafka.listeners.auto-startup:true}")
     public void onPaymentSucceeded(ConsumerRecord<String, PaymentSucceeded> record) {
         PaymentSucceeded event = requireValue(record);
-        handle(record, "PaymentSucceeded", event.getEventId(), () -> useCase.recordSucceeded(toCommand(event)));
+        handle(record, SUCCEEDED, event.getEventId(), () -> useCase.recordSucceeded(toCommand(event)));
     }
 
     @KafkaListener(
@@ -64,7 +70,7 @@ class PaymentResultConsumer {
             autoStartup = "${insurbank.kafka.listeners.auto-startup:true}")
     public void onPaymentFailed(ConsumerRecord<String, PaymentFailed> record) {
         PaymentFailed event = requireValue(record);
-        handle(record, "PaymentFailed", event.getEventId(), () -> useCase.recordFailed(toCommand(event)));
+        handle(record, FAILED, event.getEventId(), () -> useCase.recordFailed(toCommand(event)));
     }
 
     private void handle(
@@ -74,13 +80,26 @@ class PaymentResultConsumer {
         String mdcValue = correlationId != null ? correlationId : String.valueOf(eventId);
         try (MDC.MDCCloseable ignored = MDC.putCloseable(CORRELATION_ID, mdcValue)) {
             PaymentResultOutcome outcome = action.get();
-            meters.counter("policy.payment.results", "event", eventType, "outcome", outcome.name()).increment();
+            results.get(eventType).get(outcome).increment();
             if (outcome.needsAttention()) {
                 log.warn("{} {} → {}: cần vận hành xử lý", eventType, eventId, outcome);
             } else {
                 log.info("{} {} → {}", eventType, eventId, outcome);
             }
         }
+    }
+
+    /** Tạo sẵn mọi tổ hợp bằng 0: chuỗi xuất hiện muộn thì increase() bỏ sót đúng lần trừ hai lần đầu tiên. */
+    private static Map<PaymentResultOutcome, Counter> counters(String eventType, MeterRegistry meters) {
+        Map<PaymentResultOutcome, Counter> counters = new EnumMap<>(PaymentResultOutcome.class);
+        for (PaymentResultOutcome outcome : PaymentResultOutcome.values()) {
+            counters.put(outcome, meters.counter(
+                    "policy.payment.results",
+                    "event", eventType,
+                    "outcome", outcome.name(),
+                    "attention", String.valueOf(outcome.needsAttention())));
+        }
+        return counters;
     }
 
     static RecordPaymentSucceededCommand toCommand(PaymentSucceeded e) {
