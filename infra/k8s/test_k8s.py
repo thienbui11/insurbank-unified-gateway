@@ -166,6 +166,26 @@ class SecretVersionTest(unittest.TestCase):
                 self.assertNotIn(f"secret/{service}:unset", new)
 
 
+class ClusterDnsTest(unittest.TestCase):
+    """Cụm vừa tạo xong thì DNS chưa chạy: Job migration của AI hỏng vì không tìm ra tên của database."""
+
+    def test_waits_until_a_dns_pod_is_ready(self) -> None:
+        # chưa có Service, có pod nhưng chưa sẵn sàng, rồi sẵn sàng
+        answers = mock.Mock(side_effect=["", "false", "false true"])
+        with mock.patch.object(deploy, "kubectl", answers), mock.patch.object(deploy.time, "sleep"):
+            deploy.wait_for_dns()
+
+        self.assertEqual(answers.call_count, 3)
+
+    def test_says_what_is_missing_when_dns_never_starts(self) -> None:
+        with (
+            mock.patch.object(deploy, "kubectl", return_value=""),
+            mock.patch.object(deploy, "DNS_TIMEOUT_S", 0),
+            self.assertRaisesRegex(cluster.ClusterError, "DNS của cụm"),
+        ):
+            deploy.wait_for_dns()
+
+
 class TopicTest(unittest.TestCase):
     def test_names_what_kafka_does_not_have(self) -> None:
         """Kafka giữ dữ liệu trong bộ nhớ: container khởi động lại là mất topic, mà Registry vẫn còn schema."""

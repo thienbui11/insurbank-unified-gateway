@@ -28,6 +28,7 @@ import register  # noqa: E402
 
 SERVICES = ("policy-service", "payment-service", "api-gateway", "ai-intelligent-service")
 MIGRATIONS = "app.kubernetes.io/component=migration"
+DNS_TIMEOUT_S = 120
 MIGRATION_TIMEOUT_S = 180
 ROLLOUT_TIMEOUT_S = 300
 
@@ -146,7 +147,23 @@ def explain(selector: str) -> str:
     return "\n".join(lines)
 
 
+def wait_for_dns() -> None:
+    """`k3d cluster create` xong thì DNS của cụm còn đang tải image. Pod chạy lúc đó không tìm ra tên của database."""
+    deadline = time.monotonic() + DNS_TIMEOUT_S
+    while True:
+        ready = kubectl(
+            "-n", "kube-system", "get", "endpointslices", "-l", "kubernetes.io/service-name=kube-dns",
+            "-o", "jsonpath={.items[*].endpoints[*].conditions.ready}",
+        )  # fmt: skip
+        if "true" in ready.split():
+            return
+        if time.monotonic() > deadline:
+            raise ClusterError(f"DNS của cụm chưa chạy sau {DNS_TIMEOUT_S} giây. Xem pod coredns ở kube-system")
+        time.sleep(1)
+
+
 def migrate(tags: dict[str, str]) -> None:
+    wait_for_dns()  # các Job dưới đây là pod đầu tiên của lần triển khai
     # Job không sửa được, phải tạo lại. Chờ cả pod cũ tắt hẳn: hai pod cùng migrate một DB thì Alembic không có khóa
     kubectl("-n", NAMESPACE, "delete", "job", "-l", MIGRATIONS, "--ignore-not-found", "--cascade=foreground")
     kubectl("apply", "-f", "-", stdin=with_tags(kubectl("kustomize", str(ROOT / "infra/k8s/jobs")), tags))
