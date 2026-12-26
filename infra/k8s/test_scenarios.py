@@ -106,6 +106,15 @@ class ProofTest(unittest.TestCase):
         with self.assertRaisesRegex(ClusterError, "mất DB"), scenarios.Repeat(broken):
             pass
 
+    def test_counts_the_premium_partitions_a_pod_reads(self) -> None:
+        metrics = """# TYPE kafka_consumer_fetch_manager_records_lag gauge
+kafka_consumer_fetch_manager_records_lag{client_id="c-1",partition="0",topic="insurbank_policy_premium-due_v1"} 0.0
+kafka_consumer_fetch_manager_records_lag{client_id="c-2",partition="2",topic="insurbank_policy_premium-due_v1"} 0.0
+kafka_consumer_fetch_manager_records_lag{client_id="c-4",partition="0",topic="insurbank_claim_approved_v1"} 0.0
+kafka_consumer_fetch_manager_records_lag_avg{client_id="c-1",partition="0",topic="insurbank_policy_premium-due_v1"} 0.0
+"""
+        self.assertEqual(scenarios.premium_partitions(metrics), 2)
+
     def test_waiting_gives_up_and_says_for_what(self) -> None:
         with self.assertRaisesRegex(ClusterError, "lệnh trừ tiền đầu tiên"):
             scenarios.wait_for("lệnh trừ tiền đầu tiên", lambda: [], timeout_s=0, every_s=0)

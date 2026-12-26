@@ -1,5 +1,5 @@
-"""Kịch bản về tiền trên cụm k3d: thay pod hay triển khai một bản lỗi giữa lúc đang thu phí, rồi chứng minh mỗi kỳ bị
-trừ tiền đúng một lần và không sự kiện nào bị mất (ADR-0021).
+"""Ba kịch bản về tiền trên cụm k3d: thay toàn bộ pod, triển khai một bản lỗi rồi quay lui, và giết pod giữa lúc trừ
+tiền. Sau mỗi kịch bản, mỗi kỳ phí phải bị trừ tiền đúng một lần và không sự kiện nào bị mất (ADR-0021).
 
 Mỗi lần chạy có một tiền tố `run` riêng trong mã tài khoản và số hợp đồng, nên chỉ đếm dữ liệu của chính nó. Outbox và
 DLT thì đếm toàn hệ thống: một sự kiện kẹt lại là lỗi, dù của lần chạy nào.
@@ -8,7 +8,9 @@ Chạy: `make k8s-scenarios`, sau `make k8s-check`. Cụm trở lại như trư�
 """
 
 import argparse
+import contextlib
 import json
+import re
 import sys
 import threading
 import time
@@ -19,7 +21,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 import cluster
-from cluster import NAMESPACE, ClusterError, kubectl
+from cluster import NAMESPACE, NODE, ClusterError, kubectl
 from deploy import register
 
 PREMIUM = 500_000
@@ -28,6 +30,8 @@ PRODUCT = "HEALTH_K8S"
 CUSTOMER = "CIF-K8S-0001"
 MONEY_SERVICES = ("policy-service", "payment-service")
 PAYMENT = "deployment/payment-service"
+# Micrometer đổi dấu chấm trong tên topic thành gạch dưới
+PREMIUM_LAG = r'^kafka_consumer_fetch_manager_records_lag\{.*topic="insurbank_policy_premium-due_v1"'
 OUTBOXES = {"policy-db": "policy.outbox_event", "payment-db": "payment.outbox_event"}
 
 
@@ -372,7 +376,121 @@ def bad_release() -> list[str]:
     return found
 
 
-SCENARIOS = {"rolling-update": rolling_update, "bad-release": bad_release}
+class AccountsLocked:
+    """Giữ khóa mọi tài khoản của một lần chạy, để lệnh trừ tiền treo ở ngân hàng giả."""
+
+    NAME = "k8s-lock"
+
+    def __init__(self, run: str) -> None:
+        # pg_sleep là lưới an toàn: script chết giữa chừng thì khóa tự nhả sau 2 phút
+        sql = f"""SET application_name = '{self.NAME}';
+        BEGIN;
+        SELECT 1 FROM mock_core_bank.account WHERE account_ref LIKE '{run}-%' FOR UPDATE;
+        SELECT pg_sleep(120);"""
+        self._thread = threading.Thread(target=self._hold, args=(sql,), daemon=True)
+
+    @staticmethod
+    def _hold(sql: str) -> None:
+        with contextlib.suppress(ClusterError):  # __exit__ ngắt phiên này nên psql luôn thoát với lỗi
+            cluster.psql("payment-db", sql)
+
+    def _on_session(self, action: str) -> list[list[str]]:
+        return cluster.psql(
+            "payment-db",
+            f"SELECT {action} FROM pg_stat_activity WHERE application_name = '{self.NAME}' AND wait_event = 'PgSleep';",
+        )
+
+    def __enter__(self) -> None:
+        self._thread.start()
+        wait_for("khóa các tài khoản", lambda: self._on_session("pid"), 15, every_s=0.2)
+
+    def __exit__(self, *_: object) -> None:
+        self._on_session("pg_terminate_backend(pid)")
+        self._thread.join(timeout=10)
+
+
+def premium_partitions(metrics: str) -> int:
+    """Số partition PremiumDue mà một pod đang đọc, theo số liệu Prometheus của nó."""
+    return len(re.findall(PREMIUM_LAG, metrics, re.MULTILINE))
+
+
+def on_node(*command: str) -> str:
+    return cluster.run("docker", "exec", NODE, *command).strip()
+
+
+def java_pid(pod: str) -> str:
+    """PID trên node của tiến trình trong pod."""
+    container = on_node("crictl", "ps", "-q", "--name", "^app$", "--label", f"io.kubernetes.pod.name={pod}")
+    return str(json.loads(on_node("crictl", "inspect", container))["info"]["pid"])
+
+
+def busiest_payment_pod() -> str:
+    """Pod đọc nhiều partition nhất. Giết pod không đọc partition nào thì không có lệnh trừ tiền nào bị bỏ dở."""
+    held = {
+        pod: premium_partitions(
+            kubectl("-n", NAMESPACE, "exec", pod, "--", "wget", "-qO-", "http://localhost:8082/actuator/prometheus")
+        )
+        for pod in restarts("payment-service")
+    }
+    return max(held, key=lambda pod: held[pod])
+
+
+def abandoned_debits(run: str) -> int:
+    """Payment bị bỏ dở ở PROCESSING, được đối soát chốt là ngân hàng chưa nhận, rồi kỳ đó thu lại được. Payment ở pod
+    còn sống thì đi qua UNKNOWN nên không tính."""
+    return int(
+        cluster.psql(
+            "payment-db",
+            f"""SELECT count(*) FROM payment.payment p
+            WHERE p.debit_account_ref LIKE '{run}-%' AND p.status = 'FAILED' AND p.failure_code = 'BANK_NOT_RECEIVED'
+              AND NOT EXISTS (SELECT 1 FROM payment.payment_status_history h
+                              WHERE h.payment_id = p.id AND h.to_status = 'UNKNOWN')
+              AND EXISTS (SELECT 1 FROM payment.payment later
+                          WHERE later.premium_schedule_id = p.premium_schedule_id AND later.status = 'SUCCEEDED');""",
+        )[0][0]
+    )
+
+
+def processing(run: str) -> int:
+    return int(
+        cluster.psql(
+            "payment-db",
+            f"SELECT count(*) FROM payment.payment WHERE debit_account_ref LIKE '{run}-%' AND status = 'PROCESSING';",
+        )[0][0]
+    )
+
+
+def crash_mid_debit() -> list[str]:
+    """Giết tiến trình Payment bằng SIGKILL trong lúc lệnh trừ tiền đang chờ ngân hàng trả lời."""
+    run = new_run()
+    before = restarts("payment-service")
+    if len(before) < 2:
+        raise ClusterError("Cần hai pod Payment để một pod sống tiếp: triển khai bằng K8S_OVERLAY=ci")
+    victim = busiest_payment_pod()
+    pid = java_pid(victim)
+    refs = open_accounts(run, 30)
+    with AccountsLocked(run):
+        make_due(refs)
+        # Mỗi partition một lệnh đang treo. Ngân hàng giả bỏ cuộc sau 5 giây chờ khóa, nên phải giết ngay
+        wait_for("3 lệnh trừ tiền đang chờ ngân hàng", lambda: processing(run) >= 3, 60, every_s=0.2)
+        on_node("kill", "-9", pid)
+        killed = bank_clock()
+    wait_for("Kubernetes khởi động lại container", lambda: restarts("payment-service")[victim] > before[victim], 60)
+    found = settle(run, len(refs), 360)
+    abandoned = abandoned_debits(run)
+    print(
+        f"      {abandoned} lệnh trừ tiền bị bỏ dở; thu xong mọi kỳ {bank_clock() - killed:.0f} giây sau khi pod chết"
+    )
+    if not abandoned:
+        found.append("không có lệnh trừ tiền nào bị bỏ dở, nên chưa chứng minh được gì")
+    return found
+
+
+SCENARIOS = {
+    "rolling-update": rolling_update,
+    "bad-release": bad_release,
+    "crash-mid-debit": crash_mid_debit,
+}
 
 
 def main(argv: list[str]) -> int:
