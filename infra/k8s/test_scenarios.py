@@ -1,0 +1,91 @@
+"""Test phần không cần cụm của scenarios.py: từ số liệu của hai DB và Kafka suy ra vi phạm nào."""
+
+import dataclasses
+import unittest
+from decimal import Decimal
+
+import scenarios
+from scenarios import Account, Books, Installment
+
+HEALTHY = Books(
+    installments=[
+        Installment("s-1", "PAID", "pay-1", succeeded=["pay-1"]),
+        Installment("s-2", "PAID", "pay-2", succeeded=["pay-2"]),
+    ],
+    accounts=[
+        Account("K8S-a-1", Decimal("4500000.00"), debits=1, entries=1),
+        Account("K8S-a-2", Decimal("4500000.00"), debits=1, entries=1),
+    ],
+    unsent={"policy-db": {}, "payment-db": {}},
+    dead_letters={"insurbank.policy.premium-due.v1.DLT": 0},
+)
+
+
+class ProblemsTest(unittest.TestCase):
+    def problems(self, **changes: object) -> list[str]:
+        return scenarios.problems(dataclasses.replace(HEALTHY, **changes), expected=2)
+
+    def test_accepts_each_premium_collected_once(self) -> None:
+        self.assertEqual(self.problems(), [])
+
+    def test_names_the_account_debited_twice(self) -> None:
+        twice = Account("K8S-a-2", Decimal("4500000.00"), debits=1, entries=2)
+
+        self.assertEqual(
+            self.problems(accounts=[HEALTHY.accounts[0], twice]),
+            ["tài khoản K8S-a-2: 1 lệnh trừ thành công, 2 bút toán nợ, số dư 4500000.00; mong 1, 1, 4500000"],
+        )
+
+    def test_names_the_account_with_a_wrong_balance(self) -> None:
+        wrong = Account("K8S-a-1", Decimal("4000000.00"), debits=1, entries=1)
+
+        [problem] = self.problems(accounts=[wrong, HEALTHY.accounts[1]])
+
+        self.assertIn("tài khoản K8S-a-1", problem)
+        self.assertIn("số dư 4000000.00", problem)
+
+    def test_counts_installments_that_are_not_paid(self) -> None:
+        stuck = Installment("s-2", "COLLECTING", None, succeeded=[])
+
+        self.assertIn(
+            "mong 2 kỳ PAID, có COLLECTING: 1, PAID: 1", self.problems(installments=[HEALTHY.installments[0], stuck])
+        )
+
+    def test_reports_a_run_that_seeded_nothing(self) -> None:
+        self.assertEqual(self.problems(installments=[], accounts=[]), ["mong 2 kỳ PAID, có không kỳ nào"])
+
+    def test_names_the_installment_with_two_successful_payments(self) -> None:
+        twice = Installment("s-2", "PAID", "pay-2", succeeded=["pay-2", "pay-3"])
+
+        [problem] = self.problems(installments=[HEALTHY.installments[0], twice])
+
+        self.assertIn("kỳ s-2: payment SUCCEEDED là pay-2, pay-3", problem)
+
+    def test_policy_must_point_at_the_successful_payment(self) -> None:
+        other = Installment("s-2", "PAID", "pay-9", succeeded=["pay-2"])
+
+        [problem] = self.problems(installments=[HEALTHY.installments[0], other])
+
+        self.assertIn("Policy ghi pay-9", problem)
+
+    def test_reports_events_that_never_left_the_outbox(self) -> None:
+        self.assertEqual(
+            self.problems(unsent={"policy-db": {"FAILED": 1}, "payment-db": {}}), ["outbox của policy-db: FAILED: 1"]
+        )
+
+    def test_reports_dead_letters(self) -> None:
+        self.assertEqual(
+            self.problems(dead_letters={"insurbank.claim.approved.v1.DLT": 3}),
+            ["insurbank.claim.approved.v1.DLT có 3 message"],
+        )
+
+
+class DeadLettersTest(unittest.TestCase):
+    def test_adds_up_the_partitions_of_a_topic(self) -> None:
+        self.assertEqual(
+            scenarios.message_counts("a.DLT:0:2\na.DLT:1:0\na.DLT:2:1\nb.DLT:0:0\n"), {"a.DLT": 3, "b.DLT": 0}
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
