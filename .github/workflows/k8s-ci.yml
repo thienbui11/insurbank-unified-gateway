@@ -34,7 +34,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     env:
       K8S_OVERLAY: ci
       K3D_VERSION: v5.8.3
@@ -64,6 +64,10 @@ jobs:
       - name: Check the deployment
         timeout-minutes: 5
         run: make k8s-check
+      # Hỏng ở đây nghĩa là có kỳ phí bị trừ sai số lần hoặc mất sự kiện khi cụm thay đổi, không phải lỗi triển khai
+      - name: Prove no premium is charged twice
+        timeout-minutes: 20
+        run: make k8s-scenarios
       - name: Memory and disk
         if: always()
         run: |

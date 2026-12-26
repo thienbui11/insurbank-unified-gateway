@@ -478,9 +478,7 @@ def crash_mid_debit() -> list[str]:
     wait_for("Kubernetes khởi động lại container", lambda: restarts("payment-service")[victim] > before[victim], 60)
     found = settle(run, len(refs), 360)
     abandoned = abandoned_debits(run)
-    print(
-        f"      {abandoned} lệnh trừ tiền bị bỏ dở; thu xong mọi kỳ {bank_clock() - killed:.0f} giây sau khi pod chết"
-    )
+    print(f"      {abandoned} lệnh trừ tiền bị bỏ dở; đối chiếu sổ {bank_clock() - killed:.0f} giây sau khi pod chết")
     if not abandoned:
         found.append("không có lệnh trừ tiền nào bị bỏ dở, nên chưa chứng minh được gì")
     return found
