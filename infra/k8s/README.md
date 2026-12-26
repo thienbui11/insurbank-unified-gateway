@@ -50,19 +50,23 @@ Roll back with `kubectl --context k3d-insurbank -n insurbank rollout undo deploy
 
 ## Proof that no premium is charged twice
 
-`make k8s-scenarios` keeps adding premiums that are due today and changes the cluster while they are being collected. It needs two Payment pods, so deploy with `K8S_OVERLAY=ci`. CI runs it after every deployment.
+`make k8s-scenarios` keeps adding premiums that are due today and changes the cluster while they are being collected. It needs two Payment pods, so deploy with `K8S_OVERLAY=ci`. CI runs it whenever it deploys, which is when the cluster files, the infrastructure, an event contract, a migration or a service's configuration changes.
 
 | Scenario | What happens | What must hold, besides the checks below |
 | --- | --- | --- |
-| `rolling-update` | Every Payment and Policy pod is replaced | Money moved before, during and after the replacement |
-| `bad-release` | A version that cannot start is deployed, then rolled back | Both old pods stay ready and keep collecting |
-| `crash-mid-debit` | A Payment process gets `SIGKILL` while its debits wait for the bank | At least one debit was abandoned, reconciliation closed it, and the premium was collected by a second payment |
+| `rolling-update` | Every Payment and Policy pod is replaced | Money moved before, during and after the old pods stopped, and collection never paused for more than 30 seconds |
+| `bad-release` | A version that cannot start is deployed, then rolled back | Both old pods stay ready, and collection never pauses for more than 30 seconds |
+| `crash-mid-debit` | A Payment process gets `SIGKILL` while its debits wait for the bank, so **no money has moved yet** | At least one debit was abandoned, reconciliation closed it, and the premium was collected by a second payment |
+| `crash-after-debit` | Every Payment process gets `SIGKILL` when **the bank has taken the money** but Payment has not recorded it | At least one premium was in that state, and reconciliation recorded the debit instead of repeating it |
 
 After each one, every premium is `PAID` by exactly one payment, every account has exactly one debit and the right balance, no event is left in an outbox and every dead-letter topic is empty. A scenario in which no money moved at the critical moment fails, even if the books are right.
 
-Five runs in a row on one laptop cluster passed, 15 of 15. In each update 61 to 68 debits ran while the pods were being replaced. After a kill, everything was settled in 135 to 149 seconds; about two minutes of that is deliberate, because an unanswered debit stays valid that long and may not be collected again before it expires ([ADR-0012](../../docs/adr/0012-payment-reconciliation.md)).
+Five runs in a row on one laptop cluster passed, 20 of 20. In each update 30 to 45 debits ran while the old pods were stopping, with pauses of at most 7 seconds. Recovery from a kill depends on what the bank knows:
 
-The scenarios were also broken on purpose: a second ledger entry, a rollout that may stop old pods early, and disabled reconciliation each turned them red.
+- **The bank had taken the money:** settled in 48 to 57 seconds, mostly the restart and the 30-second lease of the dead pod's lock.
+- **The bank had not:** settled in 134 to 139 seconds. About two minutes of that is deliberate, because an unanswered debit stays valid that long and may not be collected again before it expires ([ADR-0012](../../docs/adr/0012-payment-reconciliation.md)).
+
+The checks were also broken on purpose. Each of these turned them red: a second ledger entry, a rollout that may stop old pods early, disabled reconciliation, and a bank that forgets debits it made. The last one charged three accounts twice, and the scenario named all three.
 
 ## Layout
 

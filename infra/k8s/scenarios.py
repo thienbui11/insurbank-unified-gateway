@@ -37,7 +37,7 @@ PREMIUM_LAG = r'^kafka_consumer_fetch_manager_records_lag\{.*topic="insurbank_po
 # Lệnh kết thúc ở UNKNOWN mà ngân hàng không nhận chỉ thu lại được khi hết hạn: 2 phút, cộng đối soát và lượt thu sau
 SETTLE_S = 200
 # Consumer tắt mà không rời nhóm thì Kafka chờ 45 giây (session.timeout.ms) mới giao partition cho pod khác. Lúc khỏe,
-# khoảng lặng dài nhất đo được là 5 giây
+# khoảng lặng dài nhất đo được là 7 giây
 STALL_S = 30
 OUTBOXES = {"policy-db": "policy.outbox_event", "payment-db": "payment.outbox_event"}
 
