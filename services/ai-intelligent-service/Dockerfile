@@ -21,6 +21,7 @@ RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
-USER app
+# Ghi bằng số: Kubernetes không kiểm được một tên có phải root không, nên từ chối chạy (runAsNonRoot)
+USER 10001
 EXPOSE 8083
 CMD ["uvicorn", "insurbank_ai.main:app", "--host", "0.0.0.0", "--port", "8083"]

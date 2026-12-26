@@ -1,0 +1,93 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: policy-migrate
+spec:
+  backoffLimit: 0    # migration hỏng thì dừng để người xem, không tự chạy lại
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: app
+          image: insurbank/policy-service:unset
+          command: ["java", "-cp", "BOOT-INF/classes:BOOT-INF/lib/*", "com.insurbank.policy.config.MigrateDatabase"]
+          env:
+            - name: DB_HOST
+              value: policy-db
+            - name: DB_PORT
+              value: "5432"
+            # Chỉ thử lại việc kết nối, trước khi migration bắt đầu. Hikari bỏ kết nối nếu DB trả lời chậm hơn 1 giây lúc mới
+            # mở (validation-timeout), dễ gặp khi nhiều JVM khởi động cùng lúc
+            - name: SPRING_FLYWAY_CONNECT_RETRIES
+              value: "5"
+          envFrom:
+            - secretRef:
+                name: policy-service
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: payment-migrate
+spec:
+  backoffLimit: 0    # migration hỏng thì dừng để người xem, không tự chạy lại
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: app
+          image: insurbank/payment-service:unset
+          command: ["java", "-cp", "BOOT-INF/classes:BOOT-INF/lib/*", "com.insurbank.payment.config.MigrateDatabase"]
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: local    # thêm sổ cái ngân hàng giả lập
+            - name: DB_HOST
+              value: payment-db
+            - name: DB_PORT
+              value: "5432"
+            - name: SPRING_FLYWAY_CONNECT_RETRIES
+              value: "5"
+          envFrom:
+            - secretRef:
+                name: payment-service
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ai-migrate
+spec:
+  backoffLimit: 0    # migration hỏng thì dừng để người xem, không tự chạy lại
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: app
+          image: insurbank/ai-intelligent-service:unset
+          command: ["sh", "-c", "alembic upgrade head && exec python -m insurbank_ai.ingest_clauses /rules"]
+          envFrom:
+            - secretRef:
+                name: ai-intelligent-service
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+          volumeMounts:
+            - name: policy-rules
+              mountPath: /rules
+      volumes:
+        - name: policy-rules
+          configMap:
+            name: policy-rules

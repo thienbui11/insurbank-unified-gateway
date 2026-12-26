@@ -34,6 +34,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | `tests/e2e` | Test end-to-end (Maven riêng): chạy jar thật của Policy + Payment (2 tiến trình mỗi service) trên Testcontainers; AI là stub HTTP (`E2eAiStub`), Keycloak là `E2eIssuer`. Không import code service, chỉ đọc DB/Kafka |
 | `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Keycloak (host **9000**), Ollama |
 | `infra/observability/` | Prometheus (9090), Grafana (3000), kafka-exporter, bật bằng profile `observability`. `prometheus/rules` là cảnh báo, `prometheus/tests` là test của chúng, `grafana/dashboards` là dashboard; mỗi cảnh báo có một mục trong `docs/runbook-alerts.md` (ADR-0018) |
+| `infra/k8s/` | Cụm k3d chạy bốn service, hạ tầng ở `docker-compose.k8s.yml`. `deploy.py`: schema → migration → thay pod; `check.py` kiểm sau triển khai (ADR-0021) |
 | `infra/keycloak/insurbank-realm.json` | Realm `insurbank`: client `insurbank-web` (Gateway), `policy-service` (service account), người dùng demo `officer`, `reviewer`; vai trò `claims-submitter`, `claims-approver`, `payments-collector` (thu tay, không gán cho người dùng demo). Secret là placeholder `${...}` lấy từ `.env` |
 
 ## Lệnh
@@ -44,6 +45,8 @@ make infra-up-obs                               # thêm Prometheus, Grafana, kaf
 make observability-test                         # test rule cảnh báo, kiểm dashboard và runbook (cần Docker)
 make contracts-test                             # so hợp đồng sự kiện với origin/main (không cần Docker)
 make image-smoke SERVICE=payment-service        # build image một service rồi khởi động với hạ tầng thật (cần Docker, project riêng)
+make k8s-up k8s-images k8s-deploy k8s-check     # bốn service trên k3d (cần k3d, kubectl; không chạy cùng make infra-up; ~4 GB RAM)
+make k8s-test                                   # test các script Kubernetes, không cần cụm
 mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
 mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)
 mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
@@ -71,6 +74,7 @@ Chạy demo đủ luồng (Keycloak, 3 service, Gateway, trang web): mục "Clai
 - **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
 - Payment: `V5`, `V9`, `V10` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`: tài khoản và sổ cái, lệnh ghi có, ngày mở tài khoản). Migration production tiếp theo của Payment là **`V11`** (V6, V7 là index tạo bằng `CONCURRENTLY`, V8 là bảng `disbursement`); không dùng lại V5, V9, V10 vì Flyway gộp hai location nên version không được trùng.
 - Policy: chỉ có `db/migration`; V6 là hồ sơ nộp qua web (`claim_submission`), V7 là dấu vân tay hóa đơn (một hóa đơn một lần chi, ADR-0017). Migration tiếp theo: **`V8`**.
+- Migration mới phải chạy được với **bản code liền trước** (lúc thay pod, và sau khi quay lui): bỏ hay đổi tên cột cần hai lần phát hành (ADR-0021).
 - Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
 - Tiền: `NUMERIC(19,2)` + `currency CHAR(3)`; Java `BigDecimal` (so sánh bằng `compareTo`, không `equals`); Avro `decimal(19,2)`. Không bao giờ `double/float`.
 - Thời điểm `TIMESTAMPTZ` / `Instant` (UTC), ngày nghiệp vụ `DATE` / `LocalDate`. Lấy giờ qua `java.time.Clock` được inject, không gọi `Instant.now()` trực tiếp trong domain/application.
@@ -104,8 +108,8 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`. Listener chạy luồng thường, không luồng ảo (`KafkaConsumerConfig`): trên Java 21 luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod.
 - `KafkaConsumerConfig` chỉ được có **một** bean `ContainerCustomizer`: Spring Boot lấy bằng `getIfUnique()`, thêm bean thứ hai thì nó bỏ qua cả hai và listener quay lại luồng ảo. Muốn thêm tùy chỉnh thì sửa bean `listenerContainerCustomizer`.
 - Đổi tên hoặc bỏ một số liệu, hay một giá trị nhãn mà rule lọc theo, thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm; AI Service: `test_monitoring_contract.py`). Dùng số liệu có tiền tố mới thì thêm vào `OWNERS` trong `infra/observability/check.py` và `OWNED_PREFIXES` của test tương ứng. Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
-- Topic mới phải có trong `kafka-init` của Compose; vòng lặp ở đó tự tạo kèm `.DLT`.
-- Thêm biến bắt buộc để một service khởi động thì thêm vào `infra/docker/docker-compose.smoke.yml` cùng PR; job `image` trong CI của service đó kiểm.
+- Topic mới phải có trong `kafka-init` của Compose; vòng lặp ở đó tự tạo kèm `.DLT`. Thêm cả vào `TOPICS` của `contracts/register.py` (`make contracts-test` kiểm).
+- Thêm biến bắt buộc để một service khởi động thì thêm vào `infra/docker/docker-compose.smoke.yml` và `infra/k8s/base/` cùng PR (bí mật thì thêm ở `secrets()` trong `infra/k8s/deploy.py`); job `image` trong CI của service đó và `k8s-ci.yml` kiểm.
 - Job `@Scheduled`: mỗi job một luồng thường, bean `taskScheduler` + `spring.task.scheduling.pool.size`. Thêm job thì tăng pool (`SchedulerPoolSizeTest` kiểm). Không bỏ bean này: scheduler mặc định khi bật luồng ảo chạy mọi job `fixedDelay` trên một luồng, một job chờ AI/ngân hàng là outbox đứng.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
 - Cập nhật `contracts/openapi/<service>.yaml` cùng PR khi thêm/sửa endpoint.

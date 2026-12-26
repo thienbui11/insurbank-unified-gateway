@@ -1,0 +1,7 @@
+# Phần giống nhau của mọi pod, kể cả Job migration: viết một lần để không pod nào thiếu.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: pod.yaml
+    target:
+      kind: Deployment|Job

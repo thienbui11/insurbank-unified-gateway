@@ -1,0 +1,6 @@
+# Quy tắc bảo hiểm cho Job nạp điều khoản (infra/k8s/jobs). Thêm file quy tắc mới thì thêm vào danh sách này.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: policy-rules
+    files: [SK-2026.1.md, XE-2026.1.md]

@@ -1,0 +1,39 @@
+# CI: Payment và Policy hai pod để thử cập nhật và mất pod. Chu kỳ job rút ngắn bằng tham số như tests/e2e, không sửa
+# code service.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+replicas:
+  - name: policy-service
+    count: 2
+  - name: payment-service
+    count: 2
+patches:
+  - target:
+      kind: Deployment
+      name: policy-service
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args
+        value:
+          - --insurbank.due-premium-job.initial-delay-ms=1000
+          - --insurbank.due-premium-job.interval-ms=1000
+          - --insurbank.premium-collection.retry-interval=5s
+          - --insurbank.lapse-job.enabled=false
+  - target:
+      kind: Deployment
+      name: payment-service
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --insurbank.reconciliation.initial-delay-ms=1000
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --insurbank.reconciliation.interval-ms=1000
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --insurbank.reconciliation.min-age=3s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --insurbank.reconciliation.not-found-grace=5s

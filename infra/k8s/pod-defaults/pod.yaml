@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment    # tên và kind bị bỏ qua: patch áp cho mọi đối tượng khớp `target` trong kustomization.yaml
+metadata:
+  name: any
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: false    # không service nào gọi API của Kubernetes
+      enableServiceLinks: false              # không nhét địa chỉ của mọi Service vào biến môi trường của pod
+      securityContext:
+        runAsNonRoot: true                   # không đặt runAsUser: để Kubernetes kiểm đúng USER ghi trong image
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          imagePullPolicy: Never             # deploy.py nạp thẳng image vào node, không có registry nào để kéo
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

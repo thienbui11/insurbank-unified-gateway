@@ -1,0 +1,8 @@
+# Những thứ phải có trước khi chạy migration và trước khi có Deployment.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: insurbank
+resources:
+  - namespace.yaml
+  - infra.yaml
+  - network-policies.yaml

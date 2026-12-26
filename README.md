@@ -39,7 +39,7 @@ flowchart LR
 | `services/payment-service` | Java 21, Spring Boot 3, Maven | Auto-debit with idempotency, Redis lock, outbox + Kafka, reconciliation, 3-month transaction history |
 | `services/ai-intelligent-service` | Python 3.12, FastAPI, httpx Vision adapters (Gemini primary, Qwen3-VL 8b-instruct on Ollama as fallback), SQLAlchemy + Alembic, pgvector | Async invoice OCR jobs (Vision LLM), Claim RAG (hybrid full-text + bge-m3 vector retrieval) + Fraud Score, cross-sell pitch |
 | `contracts/` | Avro, OpenAPI 3.1 | Single source of truth for inter-service communication |
-| `infra/` | Docker Compose, Kubernetes (Kustomize), Prometheus, Grafana | Local infrastructure and deployment |
+| `infra/` | Docker Compose, Kubernetes (k3d, Kustomize), Prometheus, Grafana | Local infrastructure and deployment |
 
 Details: [docs/architecture.md](docs/architecture.md).
 
@@ -76,7 +76,7 @@ insurbank-unified-gateway/
 │   └── openapi/                   # payment.yaml, policy.yaml, ai-service.yaml
 ├── infra/
 │   ├── docker/                    # docker-compose.yml for local infrastructure
-│   ├── k8s/                       # Kustomize base + overlays (weeks 9-10)
+│   ├── k8s/                       # k3d cluster, Kustomize manifests, ordered deploy script
 │   └── observability/             # Prometheus alert rules + tests, Grafana dashboards
 ├── tests/
 │   └── e2e/                       # end-to-end tests: real service jars + Testcontainers
@@ -118,6 +118,8 @@ make infra-down
 | Grafana | 3000 (localhost only) | `observability` profile; dashboards *Money flow* and *Claims & AI*, user `admin` with `GRAFANA_ADMIN_PASSWORD` |
 
 Docker Compose stops with "required variable ... is missing" until every variable it needs is set in `.env`, including the Keycloak secrets and demo passwords added in week 10 and `GRAFANA_ADMIN_PASSWORD` added in week 11 (needed even without the `observability` profile).
+
+To run the services on Kubernetes instead, see [infra/k8s](infra/k8s/README.md): `make k8s-up k8s-images k8s-deploy k8s-check`.
 
 Build each service:
 
@@ -228,6 +230,7 @@ Two decisions worth a question ([ADR-0018](docs/adr/0018-tested-alert-rules-and-
 | Repository | Monorepo; each service is built and deployed independently | [0001](docs/adr/0001-monorepo-polyglot-microservices.md) |
 | Java build | Maven, one `pom.xml` per service | [0002](docs/adr/0002-maven-build.md) |
 | Container images | Every service pipeline builds its image and starts it with the real database, Redis or Keycloak it needs, because a green build proves little: the AI image once built fine but had no migrations in it. Kafka is covered by the end-to-end tests | [compose](infra/docker/docker-compose.smoke.yml) |
+| Kubernetes | Only the four stateless services run in the cluster. A deployment registers schemas, migrates, then replaces pods, and stops at the first failure; migrations must work with the previous version of the code, so a rollback never touches the database. CI deploys to a real cluster | [0021](docs/adr/0021-stateless-services-on-kubernetes.md) |
 | Service boundaries | Payment and Policy are separate services, each with its own database | [0003](docs/adr/0003-split-payment-policy-database-per-service.md) |
 | Events | Avro + Confluent Schema Registry | [0004](docs/adr/0004-avro-schema-registry.md) |
 | Changing events | Old and new versions must read each other; CI also blocks changes the registry accepts, such as the scale of a money field or the order of fields | [0019](docs/adr/0019-two-way-event-compatibility.md) |

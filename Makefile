@@ -6,11 +6,12 @@ PROMTOOL = $(COMPOSE) run --rm --no-deps -T --entrypoint promtool prometheus
 PYTHON ?= python
 
 .PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
-        contracts-test image-smoke image-smoke-logs image-smoke-down \
+        contracts-test image-smoke image-smoke-logs image-smoke-down k8s-test k8s-up k8s-images \
+        k8s-deploy k8s-check k8s-logs k8s-down \
         build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
 
 help: ## Liệt kê các lệnh
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
 
 infra-up: ## Khởi động Postgres x3, Redis, Kafka, Schema Registry, Kafka UI, Keycloak (9000)
 	$(COMPOSE) up -d
@@ -60,6 +61,47 @@ image-smoke-logs: ## Trạng thái và log của lần chạy thử vừa thất
 
 image-smoke-down: ## Dọn lần chạy thử vừa thất bại
 	$(SMOKE) down
+
+# Dữ liệu của cụm nằm trong bộ nhớ nên giá trị mẫu trong .env.example là đủ. Muốn dùng file khác: K8S_ENV_FILE=...
+K8S_ENV_FILE ?= .env.example
+K8S_INFRA = docker compose -p insurbank-k8s -f infra/docker/docker-compose.yml \
+            -f infra/docker/docker-compose.k8s.yml --env-file $(K8S_ENV_FILE)
+
+k8s-test: ## Test các script Kubernetes (không cần cụm)
+	$(PYTHON) -m unittest discover -s infra/k8s
+
+k8s-up: ## Dựng hạ tầng và cụm k3d (cần Docker, k3d, kubectl; không chạy cùng lúc với make infra-up)
+	$(K8S_INFRA) up -d --wait policy-db payment-db ai-db redis kafka schema-registry keycloak
+	$(K8S_INFRA) run --rm --no-deps -T kafka-init
+	k3d cluster start insurbank || k3d cluster create --config infra/k8s/k3d.yaml
+
+K8S_SERVICES = policy-service payment-service api-gateway ai-intelligent-service
+K8S_OVERLAY ?= dev
+
+k8s-images: $(K8S_SERVICES:%=k8s-image-%) ## Build bốn image để triển khai lên k3d
+
+# Service Java build từ gốc repo vì cần contracts/. Bỏ provenance: nó ghi giờ build vào image nên ID đổi sau mỗi lần
+# build dù code không đổi, và pod bị thay vô ích
+k8s-image-%:
+	docker build --provenance=false -t insurbank/$*:build -f services/$*/Dockerfile \
+	  $(if $(filter ai-%,$*),services/$*,.)
+
+k8s-deploy: ## Triển khai: schema, migration, rồi thay pod (K8S_OVERLAY=ci để chạy như CI)
+	$(PYTHON) infra/k8s/deploy.py --overlay $(K8S_OVERLAY) --env-file $(K8S_ENV_FILE)
+
+k8s-check: ## Kiểm đăng nhập, quyền chạy, schema và đường mạng sau khi triển khai
+	$(PYTHON) infra/k8s/check.py --env-file $(K8S_ENV_FILE)
+
+k8s-logs: ## Trạng thái và log của cụm, để tìm lỗi
+	-$(K8S_INFRA) ps -a
+	-$(K8S_INFRA) logs --tail=60
+	-kubectl --context k3d-insurbank -n insurbank get pods,jobs -o wide
+	-kubectl --context k3d-insurbank -n insurbank get events --sort-by=.lastTimestamp
+	-kubectl --context k3d-insurbank -n insurbank logs -l app.kubernetes.io/part-of=insurbank --prefix --tail=200 --ignore-errors
+
+k8s-down: ## Xóa cụm k3d và hạ tầng của nó
+	k3d cluster delete insurbank
+	$(K8S_INFRA) down
 
 build-payment: ## Build + test Payment Service
 	mvn -B -f services/payment-service/pom.xml verify

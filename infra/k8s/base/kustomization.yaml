@@ -1,0 +1,20 @@
+# Bốn service. Image mang tag `unset` cho tới khi deploy.py thay bằng ID thật, nên áp tay thư mục này sẽ không chạy.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: insurbank
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: insurbank
+    includeTemplates: true
+resources:
+  - policy-service.yaml
+  - payment-service.yaml
+  - api-gateway.yaml
+  - ai-intelligent-service.yaml
+  - ../../../mock-data    # ConfigMap bảng giá cho AI
+components:
+  - ../pod-defaults
+patches:
+  - path: rollout.yaml
+    target:
+      kind: Deployment

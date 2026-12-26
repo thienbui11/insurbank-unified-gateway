@@ -1,0 +1,21 @@
+# Cụm k3d một node cho máy local và CI. Tạo bằng `make k8s-up`, sau khi hạ tầng Compose đã có mạng Docker.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: insurbank
+servers: 1
+# Mặc định của k3d 5.8.3 là k3s 1.31 đã cũ. kubectl lệch với cụm tối đa một bản nhỏ
+image: rancher/k3s:v1.35.2-k3s1
+network: insurbank-k8s_default    # cùng mạng với hạ tầng để pod gọi được container
+ports:
+  - port: 127.0.0.1:8080:30080    # NodePort của Gateway, cửa vào duy nhất của cụm
+    nodeFilters: [server:0:direct]    # direct: nối thẳng vào node, vì không chạy load balancer của k3d
+options:
+  k3d:
+    disableLoadbalancer: true
+  kubeconfig:
+    switchCurrentContext: false   # không đổi cụm mà `kubectl` trên máy đang trỏ tới
+  k3s:
+    extraArgs:                    # không dùng tới, tắt để bớt RAM
+      - arg: --disable=traefik,servicelb,metrics-server,local-storage
+        nodeFilters: [server:0]

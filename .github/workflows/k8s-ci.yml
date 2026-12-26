@@ -1,0 +1,75 @@
+name: Kubernetes
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "infra/k8s/**"
+      - "infra/docker/**"
+      - "infra/keycloak/**"
+      - "contracts/events/**"
+      - "contracts/register.py"
+      - "services/*/Dockerfile"
+      - "services/*/src/main/resources/**"          # cấu hình và migration
+      - "services/*/src/main/java/**/config/MigrateDatabase.java"
+      - "services/ai-intelligent-service/src/insurbank_ai/core/config.py"
+      - "services/ai-intelligent-service/src/insurbank_ai/ingest_clauses.py"
+      - "services/ai-intelligent-service/alembic/**"
+      - "mock-data/policy-rules/**"
+      - "mock-data/price_reference.csv"
+      - "mock-data/kustomization.yaml"
+      - ".env.example"
+      - "Makefile"
+      - ".github/workflows/k8s-ci.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      K8S_OVERLAY: ci
+      K3D_VERSION: v5.8.3
+      K3D_SHA256: dbaa79a76ace7f4ca230a1ff41dc7d8a5036a8ad0309e9c54f9bf3836dbe853e
+      KUBECTL_VERSION: v1.35.2    # cùng bản với cụm (infra/k8s/k3d.yaml)
+      KUBECTL_SHA256: 924eb50779153f20cb668117d141440b95df2f325a64452d78dff9469145e277
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the deployment scripts
+        run: make k8s-test
+      - name: Install k3d and kubectl
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/k3d" "https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-amd64"
+          curl -fsSL -o "$RUNNER_TEMP/bin/kubectl" "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          echo "$K3D_SHA256  $RUNNER_TEMP/bin/k3d" | sha256sum --check
+          echo "$KUBECTL_SHA256  $RUNNER_TEMP/bin/kubectl" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/k3d" "$RUNNER_TEMP/bin/kubectl"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Hai việc không phụ thuộc nhau: Maven dùng CPU, hạ tầng chủ yếu chờ mạng
+      - name: Build the images and start the cluster
+        timeout-minutes: 15    # ngắn hơn job: bước quá giờ là lỗi nên log vẫn in, còn job quá giờ thì bị hủy luôn
+        run: make -j5 --output-sync=target k8s-images k8s-up
+      - name: Deploy
+        timeout-minutes: 10
+        run: make k8s-deploy
+      - name: Check the deployment
+        timeout-minutes: 5
+        run: make k8s-check
+      - name: Memory and disk
+        if: always()
+        run: |
+          free -m
+          df -h /
+          docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}'
+      - name: Cluster state and logs
+        if: failure()
+        run: make k8s-logs

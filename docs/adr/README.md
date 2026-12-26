@@ -24,3 +24,4 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0018](0018-tested-alert-rules-and-committed-lag.md) | Alert rules are tested files in the repo; consumer lag comes from committed offsets | Accepted | 2026-12-24 |
 | [0019](0019-two-way-event-compatibility.md) | Event contracts must be compatible in both directions, more strictly than the registry's FULL level | Supersedes ADR-0004 (compatibility level only) | 2026-12-25 |
 | [0020](0020-producers-write-with-their-own-schema.md) | Producers write events with the schema they were built with, not the latest registered one | Accepted; amends ADR-0004, closes the open point of ADR-0019 | 2026-12-25 |
+| [0021](0021-stateless-services-on-kubernetes.md) | Only the four stateless services run on Kubernetes; every deployment registers schemas, migrates, then replaces pods | Accepted | 2026-12-25 |
