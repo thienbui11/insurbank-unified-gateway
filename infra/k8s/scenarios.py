@@ -18,6 +18,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from itertools import pairwise
 
@@ -324,10 +325,13 @@ def restarts(service: str) -> dict[str, int]:
     }
 
 
-def staying(service: str) -> set[str]:
-    """Các pod chưa bị yêu cầu tắt."""
-    listed = kubectl("-n", NAMESPACE, "get", "pods", "-l", f"app.kubernetes.io/name={service}", "-o", "json")
-    return {p["metadata"]["name"] for p in json.loads(listed)["items"] if "deletionTimestamp" not in p["metadata"]}
+def first_stop(events: str, pods: set[str]) -> float:
+    """Lúc pod đầu tiên trong `pods` bắt đầu tắt, theo các sự kiện Killing của cụm. Đọc lại sau khi thay xong chứ không
+    hỏi cụm liên tục trong lúc thay: khi đó node đang hết CPU vì các JVM khởi động."""
+    stops = [e["firstTimestamp"] for e in json.loads(events)["items"] if e["involvedObject"]["name"] in pods]
+    if not stops:
+        raise ClusterError("Trong sự kiện của cụm không thấy pod cũ nào tắt")
+    return min(datetime.fromisoformat(at).timestamp() for at in stops)
 
 
 def replicas(service: str) -> int:
@@ -344,26 +348,26 @@ def wait_steady() -> None:
 def rolling_update() -> list[str]:
     """Thay toàn bộ pod Payment và Policy trong lúc kỳ phí vẫn đến hạn đều đặn."""
     run = new_run()
-    old = {service: set(restarts(service)) for service in MONEY_SERVICES}
+    old = {pod for service in MONEY_SERVICES for pod in restarts(service)}
     with Repeat(lambda: seed(run, 1)) as load:
         wait_for("lệnh trừ tiền đầu tiên", lambda: debit_times(run), 120)
         kubectl("-n", NAMESPACE, "rollout", "restart", *(f"deployment/{service}" for service in MONEY_SERVICES))
-        # Chưa pod cũ nào tắt thì việc thu phí chưa bị đụng tới, lệnh trừ tiền lúc đó chưa chứng minh được gì
-        wait_for("pod cũ đầu tiên bắt đầu tắt", lambda: any(old[s] - staying(s) for s in MONEY_SERVICES), 300)
-        start = bank_clock()
         wait_steady()
         end = bank_clock()  # từ đây mọi lệnh trừ tiền là của pod mới
         time.sleep(5)
     found = settle(run, load.times, SETTLE_S)
+    # Chưa pod cũ nào tắt thì việc thu phí chưa bị đụng tới, lệnh trừ tiền lúc đó chưa chứng minh được gì
+    start = first_stop(
+        kubectl("-n", NAMESPACE, "get", "events", "--field-selector", "reason=Killing", "-o", "json"), old
+    )
     times = debit_times(run)
     counts = split(times, start, end)
     print(
         f"      các pod cũ tắt trong {end - start:.0f} giây; lệnh trừ tiền trước/trong/sau: {counts}; "
         f"lặng lâu nhất {longest_pause(times, start, end):.0f} giây"
     )
-    for service in MONEY_SERVICES:
-        if kept := old[service] & set(restarts(service)):
-            found.append(f"pod chưa được thay: {', '.join(sorted(kept))}")
+    if kept := old & {pod for service in MONEY_SERVICES for pod in restarts(service)}:
+        found.append(f"pod chưa được thay: {', '.join(sorted(kept))}")
     return found + quiet_phases(counts) + stalls(times, start, end)
 
 

@@ -1,6 +1,7 @@
 """Test phần không cần cụm của scenarios.py: từ số liệu của hai DB và Kafka suy ra vi phạm nào."""
 
 import dataclasses
+import json
 import unittest
 from decimal import Decimal
 
@@ -114,6 +115,24 @@ class ProofTest(unittest.TestCase):
 
         with self.assertRaisesRegex(OSError, "paging file"), scenarios.Repeat(out_of_memory):
             pass
+
+    def test_an_update_starts_when_the_first_old_pod_stops(self) -> None:
+        def killing(pod: str, at: str) -> dict:
+            return {"involvedObject": {"name": pod}, "firstTimestamp": at}
+
+        events = json.dumps(
+            {
+                "items": [
+                    killing("payment-from-an-earlier-run", "2026-12-26T11:00:00Z"),
+                    killing("payment-old-2", "2026-12-26T11:49:53Z"),
+                    killing("payment-old-1", "2026-12-26T11:49:19Z"),
+                ]
+            }
+        )
+
+        self.assertEqual(scenarios.first_stop(events, {"payment-old-1", "payment-old-2"}), 1798285759.0)
+        with self.assertRaisesRegex(ClusterError, "không thấy pod cũ nào tắt"):
+            scenarios.first_stop(events, {"payment-never-stopped"})
 
     def test_measures_the_longest_pause_including_both_ends(self) -> None:
         self.assertEqual(scenarios.longest_pause([5.0, 12.0, 14.0, 40.0], start=10.0, end=20.0), 6.0)
