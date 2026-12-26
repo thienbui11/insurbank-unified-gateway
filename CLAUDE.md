@@ -34,7 +34,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | `tests/e2e` | Test end-to-end (Maven riêng): chạy jar thật của Policy + Payment (2 tiến trình mỗi service) trên Testcontainers; AI là stub HTTP (`E2eAiStub`), Keycloak là `E2eIssuer`. Không import code service, chỉ đọc DB/Kafka |
 | `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Keycloak (host **9000**), Ollama |
 | `infra/observability/` | Prometheus (9090), Grafana (3000), kafka-exporter, bật bằng profile `observability`. `prometheus/rules` là cảnh báo, `prometheus/tests` là test của chúng, `grafana/dashboards` là dashboard; mỗi cảnh báo có một mục trong `docs/runbook-alerts.md` (ADR-0018) |
-| `infra/k8s/` | Cụm k3d chạy bốn service, hạ tầng ở `docker-compose.k8s.yml`. `deploy.py`: schema → migration → thay pod; `check.py` kiểm sau triển khai (ADR-0021) |
+| `infra/k8s/` | Cụm k3d chạy bốn service, hạ tầng ở `docker-compose.k8s.yml`. `deploy.py`: schema → migration → thay pod; `check.py` kiểm sau triển khai; `scenarios.py` chứng minh không trừ tiền hai lần khi thay pod, quay lui, mất pod (ADR-0021) |
 | `infra/keycloak/insurbank-realm.json` | Realm `insurbank`: client `insurbank-web` (Gateway), `policy-service` (service account), người dùng demo `officer`, `reviewer`; vai trò `claims-submitter`, `claims-approver`, `payments-collector` (thu tay, không gán cho người dùng demo). Secret là placeholder `${...}` lấy từ `.env` |
 
 ## Lệnh
@@ -46,6 +46,7 @@ make observability-test                         # test rule cảnh báo, kiểm 
 make contracts-test                             # so hợp đồng sự kiện với origin/main (không cần Docker)
 make image-smoke SERVICE=payment-service        # build image một service rồi khởi động với hạ tầng thật (cần Docker, project riêng)
 make k8s-up k8s-images k8s-deploy k8s-check     # bốn service trên k3d (cần k3d, kubectl; không chạy cùng make infra-up; ~4 GB RAM)
+make k8s-scenarios                              # ba kịch bản về tiền, cần deploy với K8S_OVERLAY=ci (~5,5 GB RAM, ~7 phút)
 make k8s-test                                   # test các script Kubernetes, không cần cụm
 mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
 mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)

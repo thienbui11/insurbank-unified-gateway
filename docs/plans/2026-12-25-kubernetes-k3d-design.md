@@ -162,6 +162,31 @@ Sau mỗi kịch bản, kiểm trên cả hai DB và Kafka:
 
 **Bài kiểm phải đỏ được.** Khi làm, thử phá từng thứ một lần và ghi kết quả vào PR: bỏ bước đăng ký schema; bỏ NetworkPolicy; trả Dockerfile về `USER app`; thêm tay một bút toán nợ thứ hai.
 
+### 7.1. Kết quả đo
+
+Máy của Thien, overlay `ci`, Gateway và AI tắt trong lúc chạy kịch bản. Năm lượt liên tiếp trên cùng một cụm, ngày 26/12/2026:
+
+| | Lượt 1 | Lượt 2 | Lượt 3 | Lượt 4 | Lượt 5 |
+| --- | --- | --- | --- | --- | --- |
+| Cập nhật: thời gian thay pod (giây) | 189 | 184 | 125 | 160 | 168 |
+| Cập nhật: lệnh trừ tiền trước / trong / sau | 2 / 68 / 4 | 1 / 68 / 4 | 1 / 61 / 4 | 1 / 62 / 4 | 1 / 66 / 4 |
+| Bản lỗi: thời gian tồn tại (giây) | 50 | 24 | 23 | 30 | 31 |
+| Bản lỗi: lệnh trừ tiền trong lúc đó | 19 | 14 | 14 | 15 | 14 |
+| Pod chết: lệnh bị bỏ dở | 2 | 2 | 2 | 2 | 2 |
+| Pod chết: thu xong mọi kỳ sau (giây) | 136 | 135 | 149 | 137 | 136 |
+
+Cả 15 lần đều đạt; ở kịch bản bản lỗi, hai pod Payment luôn sẵn sàng. Docker dùng khoảng 5,3 GB trong 7,8 GB.
+
+Phá thử, mỗi thứ một lần:
+
+| Làm hỏng | Kịch bản báo |
+| --- | --- |
+| Thêm tay một bút toán nợ thứ hai | Nêu đúng tài khoản, 2 bút toán thay vì 1 |
+| `maxUnavailable: 1` ở Payment | 0/1 pod sẵn sàng, pod đang phục vụ bị thay, không thu được kỳ nào (thử ở overlay `dev`) |
+| Tắt job đối soát | Một kỳ kẹt ở `COLLECTING` sau 360 giây |
+
+Trên GitHub, trước khi có kịch bản: build image và dựng cụm 2 phút 42 giây, triển khai 84 giây, kiểm nhanh 7 giây. Sau khi triển khai đủ sáu pod, máy dùng 5,2 trong 16 GB RAM và còn trống 74 GB ổ đĩa, nên không cần xóa image trong Docker.
+
 ## 8. Chạy ở đâu
 
 **GitHub** là nơi chạy chính. Máy miễn phí cho repo công khai có 4 CPU, 16 GB RAM, 14 GB ổ đĩa. Workflow `k8s-ci.yml` chạy khi sửa `infra/k8s`, `infra/docker`, `infra/keycloak`, `contracts/events`, Dockerfile, migration hoặc `application*.yml`. Sửa code nghiệp vụ thường thì không chạy, vì `tests/e2e` đã phủ. Ước tính 15 đến 20 phút, sẽ đo ở PR đầu tiên.
