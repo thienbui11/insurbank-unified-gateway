@@ -6,6 +6,7 @@ Chỉ dùng thư viện chuẩn để CI và máy local không phải cài gì.
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,6 +15,9 @@ CONTEXT = "k3d-insurbank"
 NODE = "k3d-insurbank-server-0"
 PROJECT = "insurbank-k8s"  # project Compose của hạ tầng, tách khỏi `make infra-up`
 NETWORK = f"{PROJECT}_default"
+# Lỗi của kubectl khi kết nối còn chưa bắt tay xong, tức lệnh chắc chắn chưa tới cụm
+NOT_REACHED = "TLS handshake timeout"
+CONNECT_ATTEMPTS = 5
 
 
 class ClusterError(RuntimeError):
@@ -29,7 +33,18 @@ def run(*command: str, stdin: str | None = None) -> str:
 
 
 def kubectl(*args: str, stdin: str | None = None) -> str:
-    """Luôn gọi đích danh cụm k3d: máy có thể đang trỏ `kubectl` sang một cụm khác."""
+    """Luôn gọi đích danh cụm k3d: máy có thể đang trỏ `kubectl` sang một cụm khác.
+
+    Vài JVM cùng khởi động là chiếm hết CPU của node, kết nối mới bị bỏ sau 10 giây. Chỉ chạy lại khi lệnh chưa tới cụm:
+    các lỗi khác có thể xảy ra sau khi cụm đã làm theo lệnh.
+    """
+    for _ in range(CONNECT_ATTEMPTS - 1):
+        try:
+            return run("kubectl", "--context", CONTEXT, *args, stdin=stdin)
+        except ClusterError as e:
+            if NOT_REACHED not in str(e):
+                raise
+            time.sleep(1)
     return run("kubectl", "--context", CONTEXT, *args, stdin=stdin)
 
 

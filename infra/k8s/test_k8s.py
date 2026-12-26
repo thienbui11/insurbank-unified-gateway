@@ -166,6 +166,51 @@ class SecretVersionTest(unittest.TestCase):
                 self.assertNotIn(f"secret/{service}:unset", new)
 
 
+class BusyClusterTest(unittest.TestCase):
+    """Hai JVM cùng khởi động chiếm hết CPU của node: kết nối mới tới API của cụm bị bỏ sau 10 giây."""
+
+    NOT_REACHED = "Unable to connect to the server: net/http: TLS handshake timeout"
+
+    def kubectl(self, *answers: object) -> tuple[mock.Mock, str]:
+        run = mock.Mock(side_effect=answers)
+        with mock.patch.object(cluster, "run", run), mock.patch.object(cluster.time, "sleep"):
+            return run, cluster.kubectl("rollout", "undo", "deployment/payment-service")
+
+    def test_repeats_a_command_that_never_reached_the_cluster(self) -> None:
+        run, answer = self.kubectl(cluster.ClusterError(self.NOT_REACHED), "xong")
+
+        self.assertEqual((answer, run.call_count), ("xong", 2))
+
+    def test_never_repeats_a_command_the_cluster_may_have_run(self) -> None:
+        for error in ("Error from server (Conflict): object has been modified", "context deadline exceeded"):
+            with self.subTest(error), self.assertRaisesRegex(cluster.ClusterError, error.split("(")[0]):
+                self.kubectl(cluster.ClusterError(error), "không được gọi lần hai")
+
+    def test_gives_up_when_the_cluster_stays_unreachable(self) -> None:
+        with self.assertRaisesRegex(cluster.ClusterError, "TLS handshake timeout"):
+            self.kubectl(*[cluster.ClusterError(self.NOT_REACHED)] * 50)
+
+
+class ClusterDnsTest(unittest.TestCase):
+    """Cụm vừa tạo xong thì DNS chưa chạy: Job migration của AI hỏng vì không tìm ra tên của database."""
+
+    def test_waits_until_a_dns_pod_is_ready(self) -> None:
+        # chưa có Service, có pod nhưng chưa sẵn sàng, rồi sẵn sàng
+        answers = mock.Mock(side_effect=["", "false", "false true"])
+        with mock.patch.object(deploy, "kubectl", answers), mock.patch.object(deploy.time, "sleep"):
+            deploy.wait_for_dns()
+
+        self.assertEqual(answers.call_count, 3)
+
+    def test_says_what_is_missing_when_dns_never_starts(self) -> None:
+        with (
+            mock.patch.object(deploy, "kubectl", return_value=""),
+            mock.patch.object(deploy, "DNS_TIMEOUT_S", 0),
+            self.assertRaisesRegex(cluster.ClusterError, "DNS của cụm"),
+        ):
+            deploy.wait_for_dns()
+
+
 class TopicTest(unittest.TestCase):
     def test_names_what_kafka_does_not_have(self) -> None:
         """Kafka giữ dữ liệu trong bộ nhớ: container khởi động lại là mất topic, mà Registry vẫn còn schema."""

@@ -22,7 +22,7 @@
 - Mật khẩu lấy từ `.env.example` (mặc định của `K8S_ENV_FILE`). Không đọc `.env`. Không in secret ra màn hình hay log.
 - Script chỉ dùng thư viện chuẩn; ghi file và in ra bằng UTF-8, chạy được trên Windows và Linux.
 - Docstring, comment, ADR, thông báo lỗi: tiếng Việt. README và commit message: tiếng Anh.
-- Máy của Thien ít RAM: chỉ dựng overlay `dev`, không chạy cùng lúc với Maven hay build image.
+- Máy của Thien ít RAM: chỉ dựng overlay `dev`, không chạy cùng lúc với Maven hay build image. Ngày 26/12/2026 Thien cho phép dựng overlay `ci` để chạy kịch bản, với Gateway và AI tắt.
 - Commit theo Conventional Commits, kết thúc bằng dòng `Co-Authored-By` của phiên. Duyệt kế hoạch này là cho phép commit ở máy. **Push và mở PR phải hỏi Thien riêng.**
 
 **Cần tải về máy Thien (Task 1), tổng khoảng 117 MB:**
