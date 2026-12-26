@@ -5,6 +5,7 @@ import unittest
 from decimal import Decimal
 
 import scenarios
+from cluster import ClusterError
 from scenarios import Account, Books, Installment
 
 HEALTHY = Books(
@@ -85,6 +86,29 @@ class DeadLettersTest(unittest.TestCase):
         self.assertEqual(
             scenarios.message_counts("a.DLT:0:2\na.DLT:1:0\na.DLT:2:1\nb.DLT:0:0\n"), {"a.DLT": 3, "b.DLT": 0}
         )
+
+
+class ProofTest(unittest.TestCase):
+    """Kịch bản mà không có lệnh trừ tiền nào vào lúc cần thử thì phải hỏng, dù sổ sách đúng."""
+
+    def test_splits_debits_around_the_rollout(self) -> None:
+        self.assertEqual(scenarios.split([1.0, 9.9, 10.0, 15.0, 20.0, 21.0], start=10.0, end=20.0), (2, 2, 2))
+
+    def test_an_update_needs_debits_before_during_and_after(self) -> None:
+        self.assertEqual(scenarios.quiet_phases((3, 8, 2)), [])
+        self.assertEqual(scenarios.quiet_phases((3, 0, 2)), ["không có lệnh trừ tiền nào trong lúc thay pod"])
+        self.assertEqual(len(scenarios.quiet_phases((0, 0, 0))), 3)
+
+    def test_a_background_failure_fails_the_scenario(self) -> None:
+        def broken() -> None:
+            raise ClusterError("mất DB")
+
+        with self.assertRaisesRegex(ClusterError, "mất DB"), scenarios.Repeat(broken):
+            pass
+
+    def test_waiting_gives_up_and_says_for_what(self) -> None:
+        with self.assertRaisesRegex(ClusterError, "lệnh trừ tiền đầu tiên"):
+            scenarios.wait_for("lệnh trừ tiền đầu tiên", lambda: [], timeout_s=0, every_s=0)
 
 
 if __name__ == "__main__":
