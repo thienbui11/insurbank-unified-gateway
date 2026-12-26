@@ -106,6 +106,28 @@ class ProofTest(unittest.TestCase):
         with self.assertRaisesRegex(ClusterError, "mất DB"), scenarios.Repeat(broken):
             pass
 
+    def test_any_background_error_fails_the_scenario(self) -> None:
+        """Máy hết bộ nhớ thì subprocess ném OSError, không phải ClusterError. Số đo dừng ở đó mà kịch bản vẫn xanh."""
+
+        def out_of_memory() -> None:
+            raise OSError("paging file is too small")
+
+        with self.assertRaisesRegex(OSError, "paging file"), scenarios.Repeat(out_of_memory):
+            pass
+
+    def test_measures_the_longest_pause_including_both_ends(self) -> None:
+        self.assertEqual(scenarios.longest_pause([5.0, 12.0, 14.0, 40.0], start=10.0, end=20.0), 6.0)
+        self.assertEqual(scenarios.longest_pause([11.0], start=10.0, end=50.0), 39.0)
+        self.assertEqual(scenarios.longest_pause([], start=10.0, end=20.0), 10.0)
+
+    def test_collection_that_stalls_fails_the_scenario(self) -> None:
+        steady = [float(t) for t in range(0, 100, 5)]
+
+        self.assertEqual(scenarios.stalls(steady, start=0.0, end=100.0), [])
+        self.assertEqual(
+            scenarios.stalls([1.0, 2.0, 95.0], start=0.0, end=100.0), ["thu phí đứng 93 giây, cho phép tối đa 30"]
+        )
+
     def test_counts_the_premium_partitions_a_pod_reads(self) -> None:
         metrics = """# TYPE kafka_consumer_fetch_manager_records_lag gauge
 kafka_consumer_fetch_manager_records_lag{client_id="c-1",partition="0",topic="insurbank_policy_premium-due_v1"} 0.0

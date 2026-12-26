@@ -1,10 +1,10 @@
-"""Ba kịch bản về tiền trên cụm k3d: thay toàn bộ pod, triển khai một bản lỗi rồi quay lui, và giết pod giữa lúc trừ
-tiền. Sau mỗi kịch bản, mỗi kỳ phí phải bị trừ tiền đúng một lần và không sự kiện nào bị mất (ADR-0021).
+"""Bốn kịch bản về tiền trên cụm k3d: thay toàn bộ pod, triển khai một bản lỗi rồi quay lui, giết pod trước và sau khi
+ngân hàng trừ tiền. Sau mỗi kịch bản, mỗi kỳ phí phải bị trừ tiền đúng một lần và không sự kiện nào bị mất (ADR-0021).
 
 Mỗi lần chạy có một tiền tố `run` riêng trong mã tài khoản và số hợp đồng, nên chỉ đếm dữ liệu của chính nó. Outbox và
 DLT thì đếm toàn hệ thống: một sự kiện kẹt lại là lỗi, dù của lần chạy nào.
 
-Chạy: `make k8s-scenarios`, sau `make k8s-check`. Cụm trở lại như trước khi chạy.
+Chạy: `make k8s-scenarios`, sau `make k8s-check`. Các pod trở lại như trước khi chạy; dữ liệu của mỗi lần chạy ở lại DB.
 """
 
 import argparse
@@ -19,6 +19,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import pairwise
 
 import cluster
 from cluster import NAMESPACE, NODE, ClusterError, kubectl
@@ -30,8 +31,13 @@ PRODUCT = "HEALTH_K8S"
 CUSTOMER = "CIF-K8S-0001"
 MONEY_SERVICES = ("policy-service", "payment-service")
 PAYMENT = "deployment/payment-service"
-# Micrometer đổi dấu chấm trong tên topic thành gạch dưới
+# Kafka client đổi dấu chấm trong tên topic thành gạch dưới
 PREMIUM_LAG = r'^kafka_consumer_fetch_manager_records_lag\{.*topic="insurbank_policy_premium-due_v1"'
+# Lệnh kết thúc ở UNKNOWN mà ngân hàng không nhận chỉ thu lại được khi hết hạn: 2 phút, cộng đối soát và lượt thu sau
+SETTLE_S = 200
+# Consumer tắt mà không rời nhóm thì Kafka chờ 45 giây (session.timeout.ms) mới giao partition cho pod khác. Lúc khỏe,
+# khoảng lặng dài nhất đo được là 5 giây
+STALL_S = 30
 OUTBOXES = {"policy-db": "policy.outbox_event", "payment-db": "payment.outbox_event"}
 
 
@@ -204,7 +210,7 @@ class Repeat:
         self.times = 0
         self._action = action
         self._stop = threading.Event()
-        self._error: ClusterError | None = None
+        self._error: Exception | None = None
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
     def _loop(self) -> None:
@@ -213,7 +219,7 @@ class Repeat:
                 self._action()
                 self.times += 1
                 self._stop.wait(1)
-        except ClusterError as e:
+        except Exception as e:  # lỗi nào cũng làm mất tải hoặc số đo, VD OSError khi máy hết bộ nhớ
             self._error = e
 
     def __enter__(self) -> "Repeat":
@@ -298,6 +304,17 @@ def quiet_phases(counts: tuple[int, int, int]) -> list[str]:
     return [f"không có lệnh trừ tiền nào {phase} lúc thay pod" for phase, count in phases if not count]
 
 
+def longest_pause(times: list[float], start: float, end: float) -> float:
+    """Khoảng dài nhất trong [start, end) mà không có lệnh trừ tiền nào, tính cả hai đầu."""
+    marks = [start, *(t for t in times if start <= t < end), end]
+    return max(later - earlier for earlier, later in pairwise(marks))
+
+
+def stalls(times: list[float], start: float, end: float) -> list[str]:
+    pause = longest_pause(times, start, end)
+    return [f"thu phí đứng {pause:.0f} giây, cho phép tối đa {STALL_S}"] if pause > STALL_S else []
+
+
 def restarts(service: str) -> dict[str, int]:
     """Mọi pod của một service, kể cả pod đang tắt, và số lần container của nó khởi động lại."""
     listed = kubectl("-n", NAMESPACE, "get", "pods", "-l", f"app.kubernetes.io/name={service}", "-o", "json")
@@ -305,6 +322,12 @@ def restarts(service: str) -> dict[str, int]:
         pod["metadata"]["name"]: sum(c["restartCount"] for c in pod["status"].get("containerStatuses", []))
         for pod in json.loads(listed)["items"]
     }
+
+
+def staying(service: str) -> set[str]:
+    """Các pod chưa bị yêu cầu tắt."""
+    listed = kubectl("-n", NAMESPACE, "get", "pods", "-l", f"app.kubernetes.io/name={service}", "-o", "json")
+    return {p["metadata"]["name"] for p in json.loads(listed)["items"] if "deletionTimestamp" not in p["metadata"]}
 
 
 def replicas(service: str) -> int:
@@ -324,18 +347,24 @@ def rolling_update() -> list[str]:
     old = {service: set(restarts(service)) for service in MONEY_SERVICES}
     with Repeat(lambda: seed(run, 1)) as load:
         wait_for("lệnh trừ tiền đầu tiên", lambda: debit_times(run), 120)
-        start = bank_clock()
         kubectl("-n", NAMESPACE, "rollout", "restart", *(f"deployment/{service}" for service in MONEY_SERVICES))
+        # Chưa pod cũ nào tắt thì việc thu phí chưa bị đụng tới, lệnh trừ tiền lúc đó chưa chứng minh được gì
+        wait_for("pod cũ đầu tiên bắt đầu tắt", lambda: any(old[s] - staying(s) for s in MONEY_SERVICES), 300)
+        start = bank_clock()
         wait_steady()
         end = bank_clock()  # từ đây mọi lệnh trừ tiền là của pod mới
         time.sleep(5)
-    found = settle(run, load.times, 120)
-    counts = split(debit_times(run), start, end)
-    print(f"      thay pod trong {end - start:.0f} giây; lệnh trừ tiền trước/trong/sau: {counts}")
+    found = settle(run, load.times, SETTLE_S)
+    times = debit_times(run)
+    counts = split(times, start, end)
+    print(
+        f"      các pod cũ tắt trong {end - start:.0f} giây; lệnh trừ tiền trước/trong/sau: {counts}; "
+        f"lặng lâu nhất {longest_pause(times, start, end):.0f} giây"
+    )
     for service in MONEY_SERVICES:
         if kept := old[service] & set(restarts(service)):
             found.append(f"pod chưa được thay: {', '.join(sorted(kept))}")
-    return found + quiet_phases(counts)
+    return found + quiet_phases(counts) + stalls(times, start, end)
 
 
 def bad_release() -> list[str]:
@@ -361,11 +390,12 @@ def bad_release() -> list[str]:
         finally:
             kubectl("-n", NAMESPACE, "rollout", "undo", PAYMENT)
         wait_steady()
-    found = settle(run, load.times, 120)
-    _, during, _ = split(debit_times(run), start, end)
+    found = settle(run, load.times, SETTLE_S)
+    times = debit_times(run)
+    _, during, _ = split(times, start, end)
     print(
-        f"      bản lỗi tồn tại {end - start:.0f} giây; {during} lệnh trừ tiền trong lúc đó; "
-        f"ít nhất {min(ready)}/{len(old)} pod sẵn sàng"
+        f"      bản lỗi tồn tại {end - start:.0f} giây; {during} lệnh trừ tiền trong lúc đó, "
+        f"lặng lâu nhất {longest_pause(times, start, end):.0f} giây; ít nhất {min(ready)}/{len(old)} pod sẵn sàng"
     )
     if min(ready) < len(old):
         found.append(f"có lúc chỉ còn {min(ready)}/{len(old)} pod Payment sẵn sàng")
@@ -373,19 +403,19 @@ def bad_release() -> list[str]:
         found.append("pod Payment đang phục vụ đã bị thay vì một bản lỗi")
     if not during:
         found.append("không có lệnh trừ tiền nào trong lúc bản lỗi còn đó")
-    return found
+    return found + stalls(times, start, end)
 
 
-class AccountsLocked:
-    """Giữ khóa mọi tài khoản của một lần chạy, để lệnh trừ tiền treo ở ngân hàng giả."""
+class Locked:
+    """Giữ một khóa trong DB của Payment, để tiến trình Payment treo đúng ở bước cần thử."""
 
     NAME = "k8s-lock"
 
-    def __init__(self, run: str) -> None:
+    def __init__(self, statement: str) -> None:
         # pg_sleep là lưới an toàn: script chết giữa chừng thì khóa tự nhả sau 2 phút
         sql = f"""SET application_name = '{self.NAME}';
         BEGIN;
-        SELECT 1 FROM mock_core_bank.account WHERE account_ref LIKE '{run}-%' FOR UPDATE;
+        {statement};
         SELECT pg_sleep(120);"""
         self._thread = threading.Thread(target=self._hold, args=(sql,), daemon=True)
 
@@ -402,7 +432,7 @@ class AccountsLocked:
 
     def __enter__(self) -> None:
         self._thread.start()
-        wait_for("khóa các tài khoản", lambda: self._on_session("pid"), 15, every_s=0.2)
+        wait_for("khóa trong DB của Payment", lambda: self._on_session("pid"), 15, every_s=0.2)
 
     def __exit__(self, *_: object) -> None:
         self._on_session("pg_terminate_backend(pid)")
@@ -460,8 +490,20 @@ def processing(run: str) -> int:
     )
 
 
+def charged_but_unrecorded(run: str) -> int:
+    """Payment còn ở PROCESSING trong khi ngân hàng đã trừ tiền."""
+    return int(
+        cluster.psql(
+            "payment-db",
+            f"""SELECT count(*) FROM payment.payment p
+            JOIN mock_core_bank.debit_request r ON r.external_ref = p.id AND r.result = 'SUCCEEDED'
+            WHERE p.debit_account_ref LIKE '{run}-%' AND p.status = 'PROCESSING';""",
+        )[0][0]
+    )
+
+
 def crash_mid_debit() -> list[str]:
-    """Giết tiến trình Payment bằng SIGKILL trong lúc lệnh trừ tiền đang chờ ngân hàng trả lời."""
+    """Giết một tiến trình Payment bằng SIGKILL khi lệnh trừ tiền còn chờ ngân hàng: tiền chưa bị trừ, phải thu lại."""
     run = new_run()
     before = restarts("payment-service")
     if len(before) < 2:
@@ -469,7 +511,8 @@ def crash_mid_debit() -> list[str]:
     victim = busiest_payment_pod()
     pid = java_pid(victim)
     refs = open_accounts(run, 30)
-    with AccountsLocked(run):
+    # Khóa các tài khoản thì lệnh trừ tiền treo ở ngân hàng giả
+    with Locked(f"SELECT 1 FROM mock_core_bank.account WHERE account_ref LIKE '{run}-%' FOR UPDATE"):
         make_due(refs)
         # Mỗi partition một lệnh đang treo. Ngân hàng giả bỏ cuộc sau 5 giây chờ khóa, nên phải giết ngay
         wait_for("3 lệnh trừ tiền đang chờ ngân hàng", lambda: processing(run) >= 3, 60, every_s=0.2)
@@ -484,10 +527,40 @@ def crash_mid_debit() -> list[str]:
     return found
 
 
+def crash_after_debit() -> list[str]:
+    """Giết mọi tiến trình Payment khi ngân hàng đã trừ tiền mà Payment chưa kịp ghi. Đây là lúc dễ trừ hai lần nhất:
+    đối soát phải hỏi ngân hàng và nhận ra tiền đã trừ. Coi như chưa trừ rồi thu lại thì sổ cái có hai bút toán."""
+    run = new_run()
+    before = restarts("payment-service")
+    pids = [java_pid(pod) for pod in before]
+    refs = open_accounts(run, 30)
+    # Payment ghi kết quả và sự kiện trong cùng một transaction, nên chặn ghi outbox là chặn cả kết quả
+    with Locked("LOCK TABLE payment.outbox_event IN SHARE MODE"):
+        make_due(refs)
+        wait_for("3 lệnh đã trừ tiền mà Payment chưa ghi", lambda: charged_but_unrecorded(run) >= 3, 60, every_s=0.2)
+        on_node("kill", "-9", *pids)
+        killed = bank_clock()
+        abandoned = charged_but_unrecorded(run)  # khóa còn giữ, nên không lệnh nào kịp ghi xong
+    wait_for(
+        "Kubernetes khởi động lại mọi container",
+        lambda: all(count > before[pod] for pod, count in restarts("payment-service").items()),
+        120,
+    )
+    found = settle(run, len(refs), SETTLE_S)
+    print(
+        f"      {abandoned} kỳ đã bị trừ tiền mà chưa được ghi lúc pod chết; đối chiếu sổ "
+        f"{bank_clock() - killed:.0f} giây sau đó"
+    )
+    if not abandoned:
+        found.append("không có kỳ nào đã trừ tiền mà chưa ghi, nên chưa chứng minh được gì")
+    return found
+
+
 SCENARIOS = {
     "rolling-update": rolling_update,
     "bad-release": bad_release,
     "crash-mid-debit": crash_mid_debit,
+    "crash-after-debit": crash_after_debit,
 }
 
 
