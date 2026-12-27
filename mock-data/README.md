@@ -1,13 +1,13 @@
 # Mock data
 
-**All data here is fictional.** Names, tax codes, policy numbers, licence plates and accounts are made up. This is the only data allowed to be sent to the Gemini free tier (ADR-0009).
+**All data here is fictional.** Names, tax codes, policy numbers, licence plates and accounts are made up. Only this data may be sent to the Gemini free tier ([ADR-0016](../docs/adr/0016-vision-ocr-fallback-and-async.md)), and real customer data must never be committed.
 
 Full business explanation (in Vietnamese): [docs/claim-mock-data.md](../docs/claim-mock-data.md).
 
 ```text
 mock-data/
 ├── policy-rules/
-│   ├── SK-2026.1.md            # "An Tâm Sức Khỏe" (health) policy rules: source for PDF rendering and pgvector ingestion
+│   ├── SK-2026.1.md            # "An Tâm Sức Khỏe" (health) policy rules: source of the clauses the AI Service retrieves
 │   └── XE-2026.1.md            # "An Tâm Xe" (motor) policy rules
 ├── price_reference.csv          # Reference price list with its unit (detects inflated costs)
 ├── claims/
@@ -26,7 +26,7 @@ mock-data/
 1. Start the infrastructure: `make infra-up`.
 2. Run Policy Service and Payment Service once with the `local` profile so Flyway creates the tables.
 3. Run `make seed-local` to load `seed/*.sql`.
-4. AI Service: the ingestion script (week 6) renders `policy-rules/*.md` to PDF, chunks it by clause id and loads it into pgvector with metadata `{product, clause_id, version, effective_from}`.
+4. AI Service: `uv run python -m insurbank_ai.ingest_clauses ../../mock-data/policy-rules` (from `services/ai-intelligent-service`) splits each rule file into clauses and stores them by rule version.
 
 ## Synthetic OCR dataset
 

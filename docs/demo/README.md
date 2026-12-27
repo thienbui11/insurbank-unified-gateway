@@ -1,6 +1,13 @@
 # Claim demo runbook
 
-The claim demo from [docs/claim-mock-data.md](../claim-mock-data.md) runs on the page served by the Gateway, with real Keycloak logins, the real services and a real model. All data is synthetic. Run every command from the repository root.
+The claim demo from [docs/claim-mock-data.md](../claim-mock-data.md) runs on the page served by the Gateway, with real Keycloak logins, the real services and a real model. All data is synthetic. Start in the repository root; the commands for the AI service run in `services/ai-intelligent-service`.
+
+## Before you start
+
+- Docker, Java 21, Maven and uv, as in the [local setup](../../infra/README.md#run-locally).
+- A `.env` file: `cp .env.example .env` (Windows: `copy .env.example .env`), then replace every `change-me` value.
+- Ollama running on port 11434 with the small model: `ollama pull qwen3-vl:4b-instruct`. With a Gemini key you can use Gemini instead, see below.
+- Chromium, once, to draw the sample invoices: `uv run --group datagen playwright install chromium` in `services/ai-intelligent-service`.
 
 ## 1. Start the infrastructure and services
 
@@ -33,7 +40,7 @@ java -jar services/api-gateway/target/api-gateway-0.1.0-SNAPSHOT.jar    # from t
 **Windows PowerShell:** build the three jars with the `mvn` commands above, load `.env` with the first line below, then start each process with `Start-Process` so it inherits the variables. `make seed-local` becomes a `cmd /c` redirect, which keeps the UTF-8 bytes of the seed files intact.
 
 ```powershell
-Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
+Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" ($value -replace '\s+#.*$') }
 docker compose -f infra/docker/docker-compose.yml --env-file .env up -d
 Start-Process java -ArgumentList '-jar', 'services\payment-service\target\payment-service-0.1.0-SNAPSHOT.jar', '--spring.profiles.active=local'
 Start-Process java -ArgumentList '-jar', 'services\policy-service\target\policy-service-0.1.0-SNAPSHOT.jar', '--spring.profiles.active=local'

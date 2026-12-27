@@ -27,7 +27,7 @@ src/insurbank_ai/
 │   ├── pii/           # masking before anything is sent to an LLM
 │   └── fakes/         # fake adapters for tests/CI
 ├── api/v1/            # routers + Pydantic schemas (HTTP boundary only)
-├── core/              # config, container, logging, metrics
+├── core/              # config, logging
 └── main.py
 prompts/               # versioned prompts (highest active wins): ocr_invoice.v3.md, claim_audit.v1.md, ...
 alembic/               # ai_db migrations (0001 ocr_job ... 0004 clause_embeddings), `uv run alembic upgrade head`

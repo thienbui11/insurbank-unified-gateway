@@ -4,7 +4,7 @@
 
 ![Money flow dashboard while faults were injected](../../docs/images/dashboard-money-flow.png)
 
-*Money flow* on 24 December 2026, while faults were caused on purpose: a second payment event for an installment that was already paid was flagged for a person after 19 seconds, and the balance did not change. In another run, with Kafka stopped, `OutboxStuck` fired after 2 min 25 s, no event was lost, and each installment was collected exactly once ([report, in Vietnamese](../../docs/evals/2026-12-observability-week11.md)).
+*Money flow* on 24 December 2026, while faults were caused on purpose: a second payment event for an installment that was already paid was flagged for a person after 19 seconds, and the balance did not change. The red *charged twice: 1* is that planted event. In another run, with Kafka stopped, `OutboxStuck` fired after 2 min 25 s, no event was lost, and each installment was collected exactly once ([report, in Vietnamese](../../docs/evals/2026-12-observability-week11.md)).
 
 ![Claims and AI dashboard](../../docs/images/dashboard-claims-ai.png)
 

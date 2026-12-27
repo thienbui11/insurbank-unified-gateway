@@ -25,7 +25,7 @@ flowchart TB
         PAY[Payment Service]
     end
     subgraph Python["Python 3.12 + FastAPI"]
-        AI[AI Intelligent Service<br/>OCR · Claim RAG · Cross-sell]
+        AI[AI Intelligent Service<br/>OCR · Claim RAG]
     end
     subgraph Data
         PDB[(policy_db<br/>schema policy)]
@@ -43,14 +43,13 @@ flowchart TB
     AI --- VDB
     POL <--> K
     PAY <--> K
-    K --> AI
-    PAY -- REST --> AI
+    POL -- đặc trưng hành vi tài khoản --> PAY
 ```
 
 | Service | Sở hữu dữ liệu | Giao tiếp vào | Giao tiếp ra |
 | --- | --- | --- | --- |
 | Policy | `policy`, `premium_schedule`, lịch sử trạng thái, hạn mức bồi thường | REST (qua Gateway), Kafka `payment.*` | Kafka `premium-due`, `claim.approved` |
-| Payment | `payment`, `idempotency_key`, outbox/inbox, ngân hàng giả lập | REST `POST /payments` (Idempotency-Key), Kafka `premium-due`, `claim.approved` | Kafka `payment.*`, REST gọi AI |
+| Payment | `payment`, `idempotency_key`, outbox/inbox, ngân hàng giả lập | REST `POST /payments` (Idempotency-Key), Kafka `premium-due`, `claim.approved` | Kafka `payment.*` |
 | AI | `ocr_job` (job OCR bất đồng bộ + cột kiểm toán model/prompt), `policy_chunks` (điều khoản, full-text), `clause_embeddings` (vector bge-m3), `claim_assessments` | REST `/v1/ocr`, `/v1/claims`, Kafka `payment.succeeded` | Vision LLM, Chat LLM |
 
 Hai service Java **không đọc DB của nhau** và không có foreign key chéo. Tham chiếu chéo chỉ là UUID logic, nhất quán cuối cùng qua sự kiện.
@@ -66,7 +65,7 @@ adapter (web, messaging, persistence, bank, ai)  ──►  application (use cas
 config / bootstrap: nơi duy nhất nối port với adapter (DI)
 ```
 
-Quy tắc (được kiểm tra bằng ArchUnit bên Java, import-linter bên Python khi có code):
+Quy tắc (được kiểm tra bằng ArchUnit bên Java, `test_domain_purity.py` bên Python):
 
 1. `domain` không import framework: không Spring, JPA, Pydantic, LangChain.
 2. `application` chỉ phụ thuộc `domain` và các port (interface / `typing.Protocol`).
@@ -122,29 +121,30 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     participant C as Client
-    participant PAY as Java (Claim API qua Payment/Policy)
+    participant POL as Policy Service
     participant AI as AI Service
     participant V as Vision LLM (Gemini / Ollama)
     participant PG as pgvector
-    participant POL as Policy Service
     participant K as Kafka
-    C->>PAY: Nộp ảnh hóa đơn + policyId
-    PAY->>AI: POST /v1/ocr/invoices (ảnh, invoiceType, JWT)
+    participant PAY as Payment Service
+    C->>POL: Nộp ảnh hóa đơn + policyId
+    POL->>AI: POST /v1/ocr/invoices (ảnh, invoiceType, JWT)
     AI->>AI: Lưu job PENDING vào ai_db (trùng ảnh thì trả job cũ)
-    AI-->>PAY: 202 {jobId}, Location, Retry-After: 5
+    AI-->>POL: 202 {jobId}, Location, Retry-After: 5
     Note over AI,V: Worker trong AI Service, ngoài mọi transaction DB
     AI->>V: Đọc ảnh: Gemini (chỉ ảnh SYNTHETIC) → Ollama nếu Gemini không trả lời
     AI->>AI: Kiểm tra cứng bằng code, tra cứu HĐĐT, field_confidence đã đo
     AI->>AI: Ghi kết quả nếu lease_token còn khớp → SUCCEEDED
-    PAY->>AI: GET /v1/ocr/jobs/{jobId} (lặp theo Retry-After)
-    AI-->>PAY: 200 {status, result: extraction + findings + review_required}
-    PAY->>AI: POST /v1/claims/assess (ocrJobId + dữ kiện hợp đồng, sự cố, lịch sử; Idempotency-Key)
+    POL->>AI: GET /v1/ocr/jobs/{jobId} (lặp theo Retry-After)
+    AI-->>POL: 200 {status, result: extraction + findings + review_required}
+    POL->>PAY: GET /v1/accounts/{ref}/behavior-features (đặc trưng đã tổng hợp)
+    POL->>AI: POST /v1/claims/assess (ocrJobId + dữ kiện hợp đồng, sự cố, lịch sử, Idempotency-Key)
     AI->>AI: Đọc kết quả OCR của cùng chủ sở hữu (hóa đơn, độ tin cậy, nhãn SYNTHETIC)
     AI->>PG: Tra điều khoản của đúng product_version: mã + full-text + vector bge-m3 (trộn RRF)
     AI->>AI: Fraud rules deterministic (+ LLM ≤ 10 điểm)
     AI->>AI: Lưu claim_assessments (unique theo Idempotency-Key)
-    AI-->>PAY: 201 ClaimAssessment (decision, approvedAmount, citedClauses, fraud)
-    PAY->>POL: Duyệt claim: trừ hạn mức còn lại (khóa theo policyId)
+    AI-->>POL: 201 ClaimAssessment (decision, approvedAmount, citedClauses, fraud)
+    POL->>POL: Tự duyệt nếu đủ điều kiện, không thì chờ người duyệt (khóa theo policyId)
     POL->>POL: TX: claim APPROVED + hạn mức + outbox ClaimApproved
     POL-->>K: ClaimApproved (key = policyId)
     K->>PAY: Chi tiền vào tài khoản khách (idempotency key = claim:{claimId})
@@ -158,7 +158,7 @@ Phân vai: **AI đề xuất, Java quyết định tiền**. AI không bao giờ
 
 ## 6. Luồng Cross-sell
 
-> **Chưa hiện thực.** Mới có hợp đồng API và prompt nháp. Mũi tên từ Kafka và Payment tới AI Service trong sơ đồ ở mục 2 thuộc luồng này.
+> **Chưa hiện thực.** Mới có hợp đồng API và prompt nháp: AI Service chưa nhận sự kiện Kafka nào, Payment chưa gọi AI. Đoạn dưới là thiết kế.
 
 Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroDeserializer) → gọi `GET /customers/{ref}/transaction-summary?months=3` lấy **bản tổng hợp theo nhóm chi tiêu** (không phải từng giao dịch thô) → phân khúc → sinh thông điệp chào bán cá nhân hóa. Thu phí không phụ thuộc AI Service: AI chậm hay lỗi không làm chậm thanh toán.
 
@@ -168,12 +168,12 @@ Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroD
 | --- | --- | --- | --- | --- |
 | `insurbank.policy.premium-due.v1` | Policy | Payment | `policyId` | `PremiumDue.avsc` |
 | `insurbank.policy.premium-due.v1.DLT` | Payment (message hỏng) | Vận hành, phát lại tay | `policyId` | `PremiumDue.avsc` hoặc byte gốc |
-| `insurbank.payment.succeeded.v1` | Payment | Policy, AI | `policyId` | `PaymentSucceeded.avsc` |
+| `insurbank.payment.succeeded.v1` | Payment | Policy | `policyId` | `PaymentSucceeded.avsc` |
 | `insurbank.payment.failed.v1` | Payment | Policy | `policyId` | `PaymentFailed.avsc` |
 | `insurbank.payment.succeeded.v1.DLT`, `insurbank.payment.failed.v1.DLT` | Policy (message hỏng hoặc không khớp kỳ phí) | Vận hành, phát lại tay | `policyId` | Schema gốc hoặc byte gốc |
 | `insurbank.claim.approved.v1` | Policy | Payment | `policyId` | `ClaimApproved.avsc` |
 
-Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào cùng partition, giữ thứ tự. Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`), `traceparent`, `correlation_id`. Subject naming: `TopicNameStrategy`, compatibility `FULL` (ADR-0019). Producer ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020), nên hợp đồng phải được đăng ký trước khi deploy.
+Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào cùng partition, giữ thứ tự. Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`) và `correlation_id`. Subject naming: `TopicNameStrategy`, compatibility `FULL` (ADR-0019). Producer ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020), nên hợp đồng phải được đăng ký trước khi deploy.
 
 ## 8. Bảo mật
 
@@ -188,10 +188,10 @@ Key là `policyId` để mọi sự kiện của cùng một hợp đồng vào 
 
 ## 9. Quan sát (Observability)
 
-- Log JSON có `correlation_id`, `trace_id` (MDC bên Java, structlog bên Python).
+- Log có `correlation_id` (MDC bên Java, structlog JSON bên Python).
 - Metrics Micrometer ở `/actuator/prometheus` (Gateway: cổng quản trị 8084, không phải 8080), Prometheus đọc mỗi 15 giây: độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), tuổi payment và lệnh chi chờ đối soát, kết quả và thời gian gọi ngân hàng, tuổi hồ sơ bồi thường đang xử lý, circuit breaker, khoản thu không khớp nghĩa vụ phí. Lag của consumer đo từ offset đã commit ở broker bằng kafka-exporter (ADR-0018). AI Service có `/metrics` riêng ở cổng 8083 (`prometheus-client`): thời gian và kết quả từng lời gọi model (kể cả lời gọi bị hủy vì quá trần thời gian), số lần chuyển sang model local kèm lý do, số token.
 - Cảnh báo là file rule có test (`infra/observability/prometheus`), cách xử lý ở [runbook](runbook-alerts.md). Hai dashboard Grafana "Money flow" và "Claims & AI" nạp từ repo. Chưa có Alertmanager nên chưa ai được nhắn tin.
-- Tracing OpenTelemetry (W3C `traceparent` truyền qua header Kafka).
+- **Chưa làm:** tracing OpenTelemetry (W3C `traceparent` truyền qua header Kafka). Hiện lần theo một giao dịch bằng `correlation_id`.
 
 ## 10. Câu hỏi còn mở
 
