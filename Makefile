@@ -7,7 +7,7 @@ PYTHON ?= python
 
 .PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
         contracts-test image-smoke image-smoke-logs image-smoke-down k8s-test k8s-up k8s-images \
-        k8s-deploy k8s-check k8s-logs k8s-down \
+        k8s-deploy k8s-check k8s-scenarios k8s-logs k8s-down \
         build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
 
 help: ## Liệt kê các lệnh
@@ -91,6 +91,9 @@ k8s-deploy: ## Triển khai: schema, migration, rồi thay pod (K8S_OVERLAY=ci �
 
 k8s-check: ## Kiểm đăng nhập, quyền chạy, schema và đường mạng sau khi triển khai
 	$(PYTHON) infra/k8s/check.py --env-file $(K8S_ENV_FILE)
+
+k8s-scenarios: ## Chứng minh không trừ tiền hai lần khi thay pod, triển khai bản lỗi hay mất pod
+	$(PYTHON) infra/k8s/scenarios.py
 
 k8s-logs: ## Trạng thái và log của cụm, để tìm lỗi
 	-$(K8S_INFRA) ps -a

@@ -17,7 +17,7 @@ Repo nói tới Kubernetes ở README nhưng chưa có manifest nào. Ba điều
 Mục tiêu:
 
 1. Một lệnh dựng cụm và triển khai bốn service theo đúng thứ tự: đăng ký schema, migration, rồi mới tới pod.
-2. Ba kịch bản ở mục 7 chạy tự động trên GitHub, sai một đồng hoặc mất một sự kiện thì đỏ.
+2. Bốn kịch bản ở mục 7 chạy tự động trên GitHub, sai một đồng hoặc mất một sự kiện thì đỏ.
 3. Mọi pod chạy không có quyền root, và cổng nội bộ không gọi được từ nơi không được phép.
 
 Không làm: đưa Postgres, Kafka, Redis, Keycloak vào cụm; Helm; đẩy image lên registry; TLS và Ingress; Prometheus trong cụm; chạy AI bằng mô hình thật trong CI. Demo bồi thường đủ luồng vẫn theo runbook hiện có.
@@ -144,13 +144,14 @@ Bảng giá và điều khoản hợp đồng thành ConfigMap. Thư mục chứ
 - Lấy token từ Keycloak, gọi Payment qua Gateway và nhận kết quả. Một lần gọi này chứng minh địa chỉ Keycloak, NodePort và đường Gateway tới Payment đều đúng.
 - Từ pod AI gọi Payment và từ pod Policy gọi cổng 8084 của Gateway phải bị chặn; từ pod Policy gọi AI phải được. Có ca được phép để biết "bị chặn" không phải do mạng hỏng.
 
-**Ba kịch bản về tiền**
+**Bốn kịch bản về tiền** (kịch bản 4 thêm ngày 26/12/2026, sau khi review thấy ba kịch bản đầu không thử lúc tiền đã trừ)
 
 | | Làm gì | Phải thấy |
 | --- | --- | --- |
-| 1. Cập nhật | Thêm kỳ phí đến hạn đều đặn trong suốt lúc thay toàn bộ pod Payment và Policy | Có lệnh trừ tiền diễn ra cả trước, trong và sau lúc thay pod |
-| 2. Bản lỗi | Triển khai cấu hình trỏ sai DB, vẫn thêm kỳ phí, rồi `rollout undo` | Hai pod cũ luôn sẵn sàng, thu phí không ngừng |
+| 1. Cập nhật | Thêm kỳ phí đến hạn đều đặn trong suốt lúc thay toàn bộ pod Payment và Policy | Có lệnh trừ tiền diễn ra cả trước, trong và sau lúc các pod cũ tắt; thu phí không đứng quá 30 giây |
+| 2. Bản lỗi | Triển khai cấu hình trỏ sai DB, vẫn thêm kỳ phí, rồi `rollout undo` | Hai pod cũ luôn sẵn sàng, thu phí không đứng quá 30 giây |
 | 3. Pod chết | Khóa các tài khoản ở ngân hàng giả để lệnh trừ tiền bị treo, chờ payment sang `PROCESSING`, giết tiến trình Java bằng `SIGKILL` từ node, rồi mở khóa. Ngân hàng giả chỉ chờ khóa 5 giây nên phải giết trong khoảng đó | Có ít nhất một payment bị bỏ dở ở `PROCESSING` và được đối soát chốt |
+| 4. Pod chết sau khi trừ tiền | Khóa bảng outbox để ngân hàng trừ tiền xong mà Payment không ghi được kết quả (kết quả và sự kiện nằm trong cùng một transaction), giết mọi tiến trình Payment, rồi mở khóa | Có ít nhất một kỳ đã bị trừ tiền mà chưa được ghi; đối soát hỏi ngân hàng và ghi nhận, không thu lại |
 
 Kịch bản 3 giết từ node vì `kubectl delete --force` vẫn cho pod một khoảng tắt êm ngắn. Nó cũng mất khoảng ba phút: lệnh trừ tiền có hạn 2 phút, trước đó đối soát không được kết luận là ngân hàng chưa nhận. Các khoảng chờ còn lại (đối soát, thu lại) được rút ngắn ở overlay `ci`.
 
@@ -161,6 +162,38 @@ Sau mỗi kịch bản, kiểm trên cả hai DB và Kafka:
 - Outbox của cả hai service không còn dòng chờ hay lỗi, topic `.DLT` trống.
 
 **Bài kiểm phải đỏ được.** Khi làm, thử phá từng thứ một lần và ghi kết quả vào PR: bỏ bước đăng ký schema; bỏ NetworkPolicy; trả Dockerfile về `USER app`; thêm tay một bút toán nợ thứ hai.
+
+### 7.1. Kết quả đo
+
+Máy của Thien, overlay `ci`, Gateway và AI tắt trong lúc chạy kịch bản. Năm lượt liên tiếp trên cùng một cụm, ngày 26/12/2026:
+
+| | Lượt 1 | Lượt 2 | Lượt 3 | Lượt 4 | Lượt 5 |
+| --- | --- | --- | --- | --- | --- |
+| 1. Từ lúc pod cũ đầu tiên tắt tới pod cuối (giây) | 73 | 119 | 72 | 84 | 53 |
+| 1. Lệnh trừ tiền trước / trong / sau | 19 / 36 / 4 | 22 / 45 / 3 | 23 / 34 / 3 | 21 / 34 / 6 | 17 / 30 / 4 |
+| 1. Thu phí lặng lâu nhất (giây) | 4 | 7 | 5 | 6 | 3 |
+| 2. Bản lỗi tồn tại (giây) | 24 | 48 | 23 | 31 | 25 |
+| 2. Lệnh trừ tiền trong lúc đó | 13 | 18 | 13 | 14 | 13 |
+| 2. Thu phí lặng lâu nhất (giây) | 2 | 4 | 2 | 3 | 3 |
+| 3. Lệnh bị bỏ dở, tiền chưa trừ | 2 | 2 | 2 | 2 | 2 |
+| 3. Đối chiếu sổ xong sau (giây) | 139 | 137 | 135 | 135 | 134 |
+| 4. Kỳ đã trừ tiền mà chưa ghi | 3 | 3 | 3 | 3 | 3 |
+| 4. Đối chiếu sổ xong sau (giây) | 57 | 51 | 55 | 49 | 48 |
+
+Cả 20 lần đều đạt; ở kịch bản 2, hai pod Payment luôn sẵn sàng. Mỗi lượt mất 6 đến 8 phút, Docker dùng 5,1 đến 5,2 trong 7,8 GB.
+
+Phá thử, mỗi thứ một lần:
+
+| Làm hỏng | Bước kiểm báo |
+| --- | --- |
+| Thêm tay một bút toán nợ thứ hai | Nêu đúng tài khoản, 2 bút toán thay vì 1 (thử riêng phần đối chiếu sổ) |
+| `maxUnavailable: 1` ở Payment | 0/1 pod sẵn sàng, pod đang phục vụ bị thay, không thu được kỳ nào (thử ở overlay `dev`) |
+| Tắt job đối soát | Một kỳ kẹt ở `COLLECTING` sau 360 giây |
+| Ngân hàng quên lệnh đã trừ, nên đối soát tưởng là chưa trừ | Nêu đúng 3 tài khoản bị trừ hai lần |
+
+Một vòng 5 lượt trước đó đỏ ở kịch bản 1 cả 5 lần và ở kịch bản 2 một lần, đều vì `kubectl` báo `TLS handshake timeout`, sổ không sai. Hai JVM cùng khởi động đẩy tải lên 10,5 trên 8 nhân, nên kết nối mới tới API của cụm bị bỏ sau 10 giây. Đã sửa bằng cách không hỏi cụm liên tục trong lúc thay pod, và chỉ chạy lại lệnh `kubectl` khi nó chưa tới được cụm.
+
+Trên GitHub, trước khi có kịch bản: build image và dựng cụm 2 phút 42 giây, triển khai 84 giây, kiểm nhanh 7 giây. Sau khi triển khai đủ sáu pod, máy dùng 5,2 trong 16 GB RAM và còn trống 74 GB ổ đĩa, nên không cần xóa image trong Docker.
 
 ## 8. Chạy ở đâu
 
@@ -179,7 +212,7 @@ Rủi ro:
 ## 9. Chia PR
 
 1. **Chạy được:** Dockerfile UID số, `MigrateDatabase`, `contracts/register.py`, manifest, `deploy.py`, kiểm nhanh, NetworkPolicy, `k8s-ci.yml`, lỗi `/actuator` qua Gateway nếu có thật, ADR-0021, README, `CLAUDE.md`.
-2. **Chứng minh:** ba kịch bản về tiền, kết quả đo, README và câu chuyện phỏng vấn.
+2. **Chứng minh:** bốn kịch bản về tiền, kết quả đo, README và câu chuyện phỏng vấn.
 
 PR 2 cần PR 1.
 

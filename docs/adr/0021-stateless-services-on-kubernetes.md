@@ -24,7 +24,7 @@ Bốn service đã có image chạy được, nhưng chưa có gì chứng minh 
 
 ## Hệ quả
 
-- Tích cực: migration hỏng thì pod đang chạy giữ nguyên. Quay lui chỉ là thay image, không đụng dữ liệu. Cụm nhẹ, chạy được trong CI ở mỗi lần đổi hạ tầng.
+- Tích cực: migration hỏng thì pod đang chạy giữ nguyên. Quay lui chỉ là thay image, không đụng dữ liệu. Cụm nhẹ, chạy được trong CI ở mỗi lần đổi hạ tầng, nên ba việc ở phần Bối cảnh (thay pod, quay lui, mất pod giữa lúc trừ tiền) được thử lại bằng `infra/k8s/scenarios.py` thay vì chỉ được lập luận.
 - Tiêu cực: cụm local không thử được việc vận hành Kafka hay PostgreSQL trên Kubernetes. Triển khai mất thêm thời gian cho Job migration kể cả khi không có gì để migrate.
 - Thay Gateway là người dùng phải đăng nhập lại.
 - Xem lại điều 3 khi số partition tăng và có số đo cho thấy CPU của service là chỗ nghẽn; khi đó co giãn theo độ trễ consumer, không theo CPU. Xem lại điều 4 khi phiên được chuyển sang Redis.

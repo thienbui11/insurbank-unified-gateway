@@ -29,6 +29,7 @@ make k8s-up        # infrastructure, topics, cluster
 make k8s-images    # build the four images
 make k8s-deploy    # schemas, migrations, then the pods
 make k8s-check     # sign-in, permissions, schemas, network rules
+make k8s-scenarios # optional, see below; deploy with K8S_OVERLAY=ci first
 make k8s-down      # delete the cluster and its infrastructure
 ```
 
@@ -42,10 +43,30 @@ Open <http://localhost:8080> and sign in as `officer` or `reviewer` with the dem
 
 1. **Topics.** Recreated if Kafka restarted, because it keeps its data in memory here.
 2. **Schemas.** Registers `contracts/events/*.avsc` for each topic and its `.DLT`. Services never register schemas themselves; without this step their events wait in the outbox ([ADR-0020](../../docs/adr/0020-producers-write-with-their-own-schema.md)). Older versions stay, because a rollback needs them.
-3. **Migrations.** One Job per service, from the exact image about to be rolled out. Pods do not migrate on startup.
+3. **Migrations.** One Job per service, from the exact image about to be rolled out, once the cluster's DNS answers. Pods do not migrate on startup.
 4. **Rollout.** A new pod must be ready before an old one stops, so a broken release never reduces the number of pods serving traffic. All four services roll at once: if one fails, the others may already run the new version, so fix it and deploy again, or undo each one. Pods are also replaced when their Secret changes.
 
 Roll back with `kubectl --context k3d-insurbank -n insurbank rollout undo deployment/payment-service`. The database is never rolled back, so **every migration must also work with the previous version of the code**.
+
+## Proof that no premium is charged twice
+
+`make k8s-scenarios` keeps adding premiums that are due today and changes the cluster while they are being collected. It needs two Payment pods, so deploy with `K8S_OVERLAY=ci`. CI runs it whenever it deploys, which is when the cluster files, the infrastructure, an event contract, a migration or a service's configuration changes.
+
+| Scenario | What happens | What must hold, besides the checks below |
+| --- | --- | --- |
+| `rolling-update` | Every Payment and Policy pod is replaced | Money moved before, during and after the old pods stopped, and collection never paused for more than 30 seconds |
+| `bad-release` | A version that cannot start is deployed, then rolled back | Both old pods stay ready, and collection never pauses for more than 30 seconds |
+| `crash-mid-debit` | A Payment process gets `SIGKILL` while its debits wait for the bank, so **no money has moved yet** | At least one debit was abandoned, reconciliation closed it, and the premium was collected by a second payment |
+| `crash-after-debit` | Every Payment process gets `SIGKILL` when **the bank has taken the money** but Payment has not recorded it | At least one premium was in that state, and reconciliation recorded the debit instead of repeating it |
+
+After each one, every premium is `PAID` by exactly one payment, every account has exactly one debit and the right balance, no event is left in an outbox and every dead-letter topic is empty. A scenario in which no money moved at the critical moment fails, even if the books are right.
+
+Five runs in a row on one laptop cluster passed, 20 of 20. In each update 30 to 45 debits ran while the old pods were stopping, with pauses of at most 7 seconds. Recovery from a kill depends on what the bank knows:
+
+- **The bank had taken the money:** settled in 48 to 57 seconds, mostly the restart and the 30-second lease of the dead pod's lock.
+- **The bank had not:** settled in 134 to 139 seconds. About two minutes of that is deliberate, because an unanswered debit stays valid that long and may not be collected again before it expires ([ADR-0012](../../docs/adr/0012-payment-reconciliation.md)).
+
+The checks were also broken on purpose. Each of these turned them red: a second ledger entry, a rollout that may stop old pods early, disabled reconciliation, and a bank that forgets debits it made. The last one charged three accounts twice, and the scenario named all three.
 
 ## Layout
 
@@ -57,7 +78,7 @@ Roll back with `kubectl --context k3d-insurbank -n insurbank rollout undo deploy
 | `pod-defaults/` | Security settings shared by every pod and Job |
 | `jobs/` | Migration Jobs |
 | `overlays/dev`, `overlays/ci` | One pod per service; two Payment and Policy pods with short job intervals |
-| `cluster.py`, `deploy.py`, `check.py` | Python standard library only. `make k8s-test` runs their unit tests without a cluster |
+| `cluster.py`, `deploy.py`, `check.py`, `scenarios.py` | Python standard library only. `make k8s-test` runs their unit tests without a cluster |
 
 ## Security
 
