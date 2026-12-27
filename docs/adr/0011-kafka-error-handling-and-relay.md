@@ -28,7 +28,7 @@ Ack từng record (`ack-mode: record`), `max-poll-records: 20` vì mỗi record 
 
 **Redis sập: fail-closed.** Không lấy được Redis lock vì Redis lỗi (khác với lock bận) thì use case không chạy: chưa ghi inbox, chưa tạo payment, chưa gọi ngân hàng. Lỗi nổi lên như mọi lỗi tạm thời, Kafka giao lại theo backoff tới khi Redis hồi phục. Job đối soát (ADR-0012) cũng vậy: payment giữ nguyên, lượt sau chạy lại. Không có chế độ "chạy không lock khi Redis sập".
 
-Lý do: inbox và partial unique index đã đủ chống trừ trùng cho **một kỳ phí** (`AutoDebitWithoutRedisLockIT`), nhưng lock theo `policyId` còn xếp hàng mọi lệnh tiền của **một hợp đồng** qua nhiều kênh (thu phí, `MANUAL_API`, chi bồi thường Tuần 6), điều mà ràng buộc DB theo kỳ phí không làm được. Thu phí chậm vài phút có thời gian ân hạn của hợp đồng che chắn; chạy thiếu một lớp bảo vệ trên lệnh tiền thì không.
+Lý do: inbox và partial unique index đã đủ chống trừ trùng cho **một kỳ phí** (`AutoDebitWithoutRedisLockIT`), nhưng lock theo `policyId` còn xếp hàng mọi lệnh thu của **một hợp đồng** qua nhiều kênh (thu tự động, `MANUAL_API`, đối soát), điều mà ràng buộc DB theo kỳ phí không làm được. Lệnh chi bồi thường không dùng lock này: ghi có không phải kiểm tra số dư, và khóa `claim:{claimId}` đã chống chi trùng (Javadoc của `ExecuteDisbursementService`). Thu phí chậm vài phút có thời gian ân hạn của hợp đồng che chắn; chạy thiếu một lớp bảo vệ trên lệnh tiền thì không.
 
 **Relay: phân loại lỗi** (`OutboxRelay`):
 
@@ -54,7 +54,7 @@ Relay gửi Kafka **khi đang giữ khóa dòng** `FOR UPDATE SKIP LOCKED` (ADR-
 | Retry có giới hạn rồi DLT cho mọi lỗi | DB/Redis chập chờn vài phút sẽ đẩy cả loạt lệnh thu hợp lệ vào DLT |
 | Retry topic không chặn (`@RetryableTopic`) | Phá thứ tự theo `policyId`; thêm nhiều topic |
 | Relay: `FAILED` sau N lần thử | Kafka sập vài phút làm cả hàng đợi `FAILED` |
-| Redis sập thì fail-open (chạy không lock, dựa vào ràng buộc DB) | Vẫn không trừ trùng một kỳ phí, nhưng mất thứ tự lệnh tiền giữa các kênh của cùng hợp đồng; thu chậm vài phút rẻ hơn |
+| Redis sập thì fail-open (chạy không lock, dựa vào ràng buộc DB) | Vẫn không trừ trùng một kỳ phí, nhưng lệnh thu giữa các kênh của cùng hợp đồng không còn xếp hàng; thu chậm vài phút rẻ hơn |
 | Relay: thêm trạng thái `SENDING` + lease, gửi ngoài transaction | Cần migration V6 và job thu hồi lease; SKIP LOCKED đã đủ cho quy mô này |
 
 ## Câu trả lời phỏng vấn

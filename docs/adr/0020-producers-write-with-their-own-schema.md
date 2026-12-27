@@ -24,7 +24,7 @@ Payment và Policy không tự đăng ký schema ở production (`auto.register.
 ## Hệ quả
 
 - Tích cực: schema mới trên Registry không ảnh hưởng pod đang chạy bản cũ, kể cả khi pod đó vừa khởi động. Class sinh tự động lệch khỏi hợp đồng thì service không gửi được, thay vì gửi sai.
-- Tiêu cực: quên đăng ký schema trước khi deploy thì pod bản mới không gửi được loại sự kiện đó. Sự kiện giữ `NEW`, cảnh báo `OutboxStuck` bật, đăng ký xong thì relay tự gửi, không cần khởi động lại pod (`ProducerSchemaIT`).
+- Tiêu cực: quên đăng ký schema trước khi deploy thì pod bản mới không gửi được loại sự kiện đó. `OutboxRelay` gửi từ cũ tới mới và dừng lô ở dòng lỗi, nên mọi sự kiện xếp sau của service đó cũng chờ. Sự kiện giữ `NEW`, cảnh báo `OutboxStuck` bật, đăng ký xong thì relay tự gửi, không cần khởi động lại pod (`ProducerSchemaIT`).
 - Sửa `doc` trong `.avsc` cũng tạo schema khác, nên cũng phải đăng ký trước khi deploy.
 
 ## Phương án đã cân nhắc
