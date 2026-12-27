@@ -6,7 +6,7 @@
 
 ## Bối cảnh
 
-Thu phí (Payment) và quản lý hợp đồng (Policy) có lý do thay đổi và tải khác nhau: Payment chịu tải dồn vào ngày đến hạn, cần độ ổn định cao; Policy chủ yếu đọc. Đề bài ban đầu ghi "Payment & Policy Service" chung.
+Thu phí (Payment) và quản lý hợp đồng (Policy) có lý do thay đổi khác nhau. Tải dự kiến cũng khác: Payment dồn vào ngày đến hạn và cần độ ổn định cao, Policy chủ yếu đọc. Phần tải là giả định lúc thiết kế, chưa đo; API tra cứu hợp đồng cũng chưa hiện thực. Đề bài ban đầu ghi "Payment & Policy Service" chung.
 
 ## Quyết định
 
@@ -33,4 +33,4 @@ Chiều bồi thường (bổ sung 01/12): Policy trừ hạn mức và phát `C
 
 ## Câu trả lời phỏng vấn
 
-> Hai service vì hai lý do thay đổi và hai hồ sơ tải khác nhau. Không dùng 2PC: trạng thái hội tụ qua sự kiện với Outbox + Inbox, tức một saga choreography đơn giản.
+> Hai service vì hai lý do thay đổi khác nhau; tôi cũng giả định tải của chúng khác nhau, nhưng chưa đo. Không dùng 2PC: trạng thái hội tụ qua sự kiện với Outbox + Inbox, tức một saga choreography đơn giản.

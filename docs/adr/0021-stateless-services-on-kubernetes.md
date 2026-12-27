@@ -19,7 +19,7 @@ Bốn service đã có image chạy được, nhưng chưa có gì chứng minh 
    - Migration là Job chạy lớp `MigrateDatabase` từ **chính image sắp triển khai**, và không tự chạy lại khi hỏng. Pod đặt `spring.flyway.enabled=false`.
    - Migration phải chạy được với **bản code liền trước**: trong lúc thay pod, và sau khi `kubectl rollout undo`, code cũ dùng schema mới. Bỏ một cột cần hai lần phát hành: lần đầu code thôi dùng, lần sau mới xóa. Quay lui không bao giờ quay lui database.
    - Image được ghim theo nội dung, không có tag `latest`.
-3. **Không dùng HPA.** Payment và Policy nhận việc từ Kafka với 3 partition, thêm pod quá số đó thì pod thừa ngồi chơi. Mỗi pod giữ tối đa 20 kết nối, 5 pod là chạm giới hạn 100 mặc định của PostgreSQL. Tăng số pod theo CPU sẽ làm hỏng database trước khi tăng được tốc độ thu phí.
+3. **Không dùng HPA.** Payment và Policy nhận việc từ Kafka với 3 partition, và mỗi pod đã mở sẵn 3 consumer cho mỗi topic (`concurrency: 3`). Từ pod thứ hai trở đi, thêm pod không xử lý được nhiều sự kiện song song hơn; chạy hai pod là để mất một pod vẫn còn pod kia. Mỗi pod giữ tối đa 20 kết nối, 5 pod là chạm giới hạn 100 mặc định của PostgreSQL. Tăng số pod theo CPU sẽ làm hỏng database trước khi tăng được tốc độ thu phí.
 4. **Gateway chạy một pod.** Phiên đăng nhập nằm trong bộ nhớ, pod thứ hai sẽ làm người dùng bị đăng xuất ngẫu nhiên.
 
 ## Hệ quả
