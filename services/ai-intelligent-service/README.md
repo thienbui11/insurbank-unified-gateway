@@ -1,6 +1,6 @@
 # AI Intelligent Service
 
-Python 3.12 + FastAPI + SQLAlchemy/Alembic + pgvector. Three modules: **invoice OCR** (asynchronous jobs; Vision LLM through plain httpx adapters: Gemini first, Qwen3-VL 8b-instruct on Ollama as availability fallback), **Claim RAG + Fraud Score** (synchronous assessment API; hybrid lexical + vector clause retrieval), and **cross-sell pitch**. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
+Python 3.12 + FastAPI + SQLAlchemy/Alembic + pgvector. Two modules: **invoice OCR** (asynchronous jobs; Vision LLM through plain httpx adapters: Gemini first, Qwen3-VL 8b-instruct on Ollama as availability fallback), **Claim RAG + Fraud Score** (synchronous assessment API; hybrid lexical + vector clause retrieval). A third module, a cross-sell pitch, is only sketched in the API contract and is not built. Same hexagonal architecture as the Java services; the LLM, Vision model and pgvector are just adapters behind `typing.Protocol`.
 
 ```bash
 uv sync                       # install dependencies (creates .venv)
@@ -18,12 +18,12 @@ src/insurbank_ai/
 │   ├── ports/         # VisionExtractorPort, ChatLLMPort, PolicyRuleRetrieverPort, ...
 │   ├── ocr/           # Module 1
 │   ├── claim/         # Module 2
-│   └── crosssell/     # Module 3
+│   └── crosssell/     # Module 3: empty, not built
 ├── infrastructure/
 │   ├── llm/           # gemini_vision, ollama_vision, fallback, chat_llm
 │   ├── vectorstore/   # clause store, lexical / vector retrievers, embedding store
 │   ├── persistence/   # SQLAlchemy 2.0 async
-│   ├── messaging/     # confluent-kafka + AvroDeserializer
+│   ├── messaging/     # empty, reserved for Module 3
 │   ├── pii/           # masking before anything is sent to an LLM
 │   └── fakes/         # fake adapters for tests/CI
 ├── api/v1/            # routers + Pydantic schemas (HTTP boundary only)

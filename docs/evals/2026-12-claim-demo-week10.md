@@ -55,7 +55,7 @@ Quyết định của 6 ca khớp golden; số tiền khớp ở mọi ca có s�
 ## Quyết định của Thien (21/12/2026)
 
 - **Thêm tài khoản cho H4, M4, E3 và mở khóa tài khoản E2: có.** `payment_seed.sql` thêm ba tài khoản lương mở từ 2016-2020 và sổ cái 3 tháng cho H4, M4, E3, E2 (lương đều, không tiền cá nhân khác chuyển vào), mở khóa tài khoản E2 kể cả trên DB đã seed bản cũ. Tại ngày sự cố, mỗi tài khoản trên 5 năm tuổi, có 3 lần lương và không có tín hiệu tiền vào trước kỳ phí, nên AI không cộng `BEHAVIOR_ANOMALY`, đúng giả định của golden. Điểm do code tính vì vậy giữ nguyên ở H4, M4, E3 và về đúng golden ở E2 (0 thay vì 5). Lệnh chi của E3 và E2 nay thành công. `DemoSeedIT` (Payment) nạp chính file seed và kiểm đặc trưng của 6 ca, số dư sổ cái và việc chạy lại. **Chưa đo lại** cả chuỗi: kết luận về điểm suy ra từ luật trong `fraud.py`, phần điểm của LLM có thể khác như mục trên.
-- **Demo phỏng vấn dùng Ollama, chạy trước: chọn Ollama.** Không gửi gì ra ngoài máy. Sáu ca được nộp từ hôm trước (khoảng 1,5 giờ xử lý trên CPU); lúc phỏng vấn mở lại hồ sơ đã xong theo `claimId`. Phần nộp trực tiếp chỉ dùng M4: ảnh đã đọc rồi nên chỉ còn bước thẩm định (khoảng 1 phút), và M4 bị từ chối nên không có tiền đi ra, không vướng mục 8. Hướng dẫn: mục "Claim demo runbook" trong `README.md`.
+- **Demo phỏng vấn dùng Ollama, chạy trước: chọn Ollama.** Không gửi gì ra ngoài máy. Sáu ca được nộp từ hôm trước (khoảng 1,5 giờ xử lý trên CPU); lúc phỏng vấn mở lại hồ sơ đã xong theo `claimId`. Phần nộp trực tiếp chỉ dùng M4: ảnh đã đọc rồi nên chỉ còn bước thẩm định (khoảng 1 phút), và M4 bị từ chối nên không có tiền đi ra, không vướng mục 8. Hướng dẫn: [docs/demo](../demo/README.md).
 
 ## Chạy lại H1 và E2 sau khi chặn chi trùng hóa đơn (23/12/2026)
 

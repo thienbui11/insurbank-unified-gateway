@@ -7,7 +7,7 @@ Single source of truth for communication between services. Java and Python share
 | File | Topic | Producer | Consumers | Key |
 | --- | --- | --- | --- | --- |
 | `PremiumDue.avsc` | `insurbank.policy.premium-due.v1` | Policy | Payment | `policyId` |
-| `PaymentSucceeded.avsc` | `insurbank.payment.succeeded.v1` | Payment | Policy, AI | `policyId` |
+| `PaymentSucceeded.avsc` | `insurbank.payment.succeeded.v1` | Payment | Policy | `policyId` |
 | `PaymentFailed.avsc` | `insurbank.payment.failed.v1` | Payment | Policy | `policyId` |
 | `ClaimApproved.avsc` | `insurbank.claim.approved.v1` | Policy | Payment | `policyId` |
 
@@ -45,6 +45,6 @@ Registration ([ADR-0020](../docs/adr/0020-producers-write-with-their-own-schema.
 | --- | --- | --- |
 | `payment.yaml` | Payment | `POST /v1/payments` (requires the `Idempotency-Key` header) and `GET /v1/payments/{paymentId}`; transaction summary for cross-sell is still a skeleton |
 | `policy.yaml` | Policy | Policy and premium schedule lookup |
-| `ai-service.yaml` | AI | OCR, claim assessment, cross-sell |
+| `ai-service.yaml` | AI | OCR, claim assessment; cross-sell is described but not built |
 
 `payment.yaml` documents the implemented payment endpoints in full; the remaining endpoints and specs are still skeletons and gain detail as each use case is built. Errors always follow RFC 9457 `application/problem+json`.

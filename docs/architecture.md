@@ -158,6 +158,8 @@ Phân vai: **AI đề xuất, Java quyết định tiền**. AI không bao giờ
 
 ## 6. Luồng Cross-sell
 
+> **Chưa hiện thực.** Mới có hợp đồng API và prompt nháp. Mũi tên từ Kafka và Payment tới AI Service trong sơ đồ ở mục 2 thuộc luồng này.
+
 Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroDeserializer) → gọi `GET /customers/{ref}/transaction-summary?months=3` lấy **bản tổng hợp theo nhóm chi tiêu** (không phải từng giao dịch thô) → phân khúc → sinh thông điệp chào bán cá nhân hóa. Thu phí không phụ thuộc AI Service: AI chậm hay lỗi không làm chậm thanh toán.
 
 ## 7. Kafka topics

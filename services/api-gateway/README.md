@@ -1,6 +1,6 @@
 # API Gateway
 
-Spring Cloud Gateway (WebFlux) on port 8080, with health and metrics on a separate management port, 8084. It is the only entry point for the browser and works as a **backend-for-frontend (BFF)**: users log in with Keycloak, the access token stays in the Gateway's server-side session, and JavaScript never sees a token. API clients that already hold a token can call the same routes with `Authorization: Bearer`.
+Spring Cloud Gateway (WebFlux) on port 8080, with health and metrics on a separate management port, 8084. It is the only entry point for the browser and works as a **backend-for-frontend (BFF)**: users log in with Keycloak, the access token stays in the Gateway's server-side session, and JavaScript never sees a token ([week 10 design](../../docs/plans/2026-12-21-claim-submission-week10-design.md)). API clients that already hold a token can call the same routes with `Authorization: Bearer`.
 
 ## Features
 
@@ -48,7 +48,7 @@ mvn -B verify                       # unit tests + GatewayBffIT (needs Docker fo
 java -jar target/api-gateway-0.1.0-SNAPSHOT.jar
 ```
 
-Keycloak must be running (`make infra-up` from the repo root) before the Gateway starts, because the login client reads the realm's discovery document at startup. The full demo setup is in the [root README](../../README.md#claim-demo-runbook).
+Keycloak must be running (`make infra-up` from the repo root) before the Gateway starts, because the login client reads the realm's discovery document at startup. The full demo setup is in the [claim demo runbook](../../docs/demo/README.md).
 
 ## Tests
 

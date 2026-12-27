@@ -26,7 +26,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | `services/payment-service` | Java 21, Spring Boot 3.5, cổng 8082. Auto-debit, idempotency, Redis lock, outbox. DB `payment_db` (host 5434) |
 | `services/policy-service` | Java 21, cổng 8081. Hợp đồng, lịch kỳ phí, `DuePremiumJob`, hạn mức bồi thường. DB `policy_db` (host 5433) |
 | `services/api-gateway` | Spring Cloud Gateway, cổng 8080, `/actuator` ở cổng quản trị 8084. BFF: đăng nhập Keycloak (Authorization Code + PKCE), `TokenRelay`, CSRF, Bearer cho client ngoài, rate limit Redis theo người dùng, trang web nộp/duyệt hồ sơ. Không route tới AI |
-| `services/ai-intelligent-service` | Python 3.12, FastAPI, cổng 8083. OCR, Claim RAG + Fraud Score, Cross-sell. DB `ai_db` pgvector (host 5435) |
+| `services/ai-intelligent-service` | Python 3.12, FastAPI, cổng 8083. OCR, Claim RAG + Fraud Score (Cross-sell chưa hiện thực). DB `ai_db` pgvector (host 5435) |
 | `contracts/events/*.avsc` | Hợp đồng sự kiện Avro: **nguồn sự thật duy nhất** |
 | `contracts/openapi/*.yaml` | OpenAPI 3.1 của từng service |
 | `docs/architecture.md`, `docs/database-schema.md`, `docs/adr/` | Thiết kế đã chốt. Đọc ADR liên quan trước khi làm một tính năng |
@@ -57,7 +57,7 @@ make e2e                                        # đóng gói jar Payment + Poli
 mvn -B -f services/api-gateway/pom.xml verify       # KeycloakRealmTest + GatewayBffIT (Keycloak giả, Redis Testcontainers)
 ```
 
-Chạy demo đủ luồng (Keycloak, 3 service, Gateway, trang web): mục "Claim demo runbook" trong `README.md`.
+Chạy demo đủ luồng (Keycloak, 3 service, Gateway, trang web): `docs/demo/README.md`. Chạy ở máy: `infra/README.md`.
 
 ## Bất biến kiến trúc (KHÔNG được vi phạm)
 
