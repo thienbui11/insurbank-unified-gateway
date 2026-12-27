@@ -121,7 +121,7 @@ Bảng giá `price_reference.csv` là dữ liệu của công ty bảo hiểm, �
 - Job `image` cũng chạy khi sửa `infra/docker/`, `.env.example`, `Makefile` hoặc chính workflow dùng chung, vì mỗi thứ đó đều có thể làm service không khởi động được. Đổi lại, sửa một trong số đó thì CI của cả bốn service cùng chạy.
 - Lỗi thì in trạng thái và log của các container. Trên GitHub máy chạy bị bỏ sau mỗi job nên không cần dọn; trên máy thì dùng `make image-smoke-down`.
 - Mỗi job tối đa 20 phút.
-- **Không dùng cache của GitHub Actions cho image Java.** Tài liệu Docker ghi rõ cache mount (nơi chứa `/root/.m2`) không được lưu vào đó, nên bật cũng vẫn tải lại thư viện.
+- **Không dùng cache của GitHub Actions cho image Java.** Tài liệu Docker ghi rõ cache mount (nơi chứa `/root/.m2`) không được lưu vào đó, nên bật cũng vẫn tải lại thư viện. *Cập nhật 27/12:* tải lại từ đầu mỗi lần làm CI đỏ khi Maven Central trả 429, nên trước khi build, action `seed-maven-cache` chép kho Maven mà job test đã cache vào cache mount đó.
 - Trên máy: `make image-smoke SERVICE=payment-service`.
 
 ## 6. Số đo khi thử

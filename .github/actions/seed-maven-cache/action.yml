@@ -1,0 +1,34 @@
+name: Seed the Maven cache mount
+description: Copy the Maven repository cached by setup-java into the cache mount used by the image builds
+
+inputs:
+  service:
+    description: Tên service Java trong services/
+    required: true
+
+# Máy GitHub luôn mới nên cache mount /root/.m2 của Dockerfile trống. Thiếu action này, mỗi lần build tải lại cả
+# nghìn file và đỏ khi Maven Central trả 429: Maven chỉ thử lại 3 lần trong 30 giây, thử thêm thì bị chặn lâu hơn.
+# Không tìm thấy cache thì bỏ qua, build tải thư viện như bình thường.
+runs:
+  using: composite
+  steps:
+    # Chỉ đọc cache mà job test đã lưu. Khóa và đường dẫn phải giống hệt của setup-java: viết ~ là không tìm thấy
+    - name: Restore the Maven repository
+      id: maven
+      uses: actions/cache/restore@v4
+      with:
+        path: /home/runner/.m2/repository
+        key: setup-java-Linux-x64-maven-${{ hashFiles(format('services/{0}/pom.xml', inputs.service)) }}
+        # pom.xml vừa đổi thì lấy kho gần nhất, build chỉ tải phần thiếu
+        restore-keys: setup-java-Linux-x64-maven-
+    - name: Copy it into the cache mount
+      if: steps.maven.outputs.cache-matched-key != ''
+      shell: bash
+      # Cùng image nền với Dockerfile của service nên không phải tải thêm image. Build image sau đó đừng dùng --no-cache:
+      # cờ này cho bản build một cache mount trống khác
+      run: |
+        docker build --progress=plain -f - /home/runner/.m2/repository <<'EOF'
+        FROM maven:3.9-eclipse-temurin-21
+        RUN --mount=type=bind,target=/seed --mount=type=cache,target=/root/.m2 \
+            mkdir -p /root/.m2/repository && cp -r /seed/. /root/.m2/repository
+        EOF
