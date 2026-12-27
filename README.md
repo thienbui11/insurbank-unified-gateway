@@ -21,7 +21,7 @@ The Kubernetes checks were tested too: they turn red when the recovery job is of
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     C([Browser]) --> GW[API Gateway<br/>login, rate limits]
     GW --> POL[Policy Service<br/>premiums, claim decisions]
     GW --> PAY[Payment Service<br/>debits and payouts]

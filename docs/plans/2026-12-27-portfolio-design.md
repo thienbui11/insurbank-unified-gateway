@@ -130,3 +130,4 @@ README không ghi email hay số điện thoại.
 - **Các phần chưa có code được ghi là chưa có** ở `docs/architecture.md`, `contracts/README.md`, `mock-data/README.md`: tracing OpenTelemetry, API tra cứu hợp đồng, bước dựng PDF điều khoản.
 - **Lỗi có sẵn trong hướng dẫn demo:** lệnh PowerShell nạp `.env` giữ cả chú thích cuối dòng, nên AI Service không khởi động (`CLAUSE_RETRIEVAL` thành `hybrid   # lexical | hybrid`). Đã tái hiện và sửa.
 - **Lỗi có sẵn:** sơ đồ luồng bồi thường ở `docs/architecture.md` không vẽ được trên GitHub, vì Mermaid coi dấu `;` là hết câu lệnh. Đã sửa; mọi sơ đồ trong repo đều đọc được.
+- **Sơ đồ ở README xếp dọc.** Xem trên GitHub thật mới thấy cụm nút phóng to của GitHub che mất ô "Bank, simulated" khi sơ đồ nằm ngang.
