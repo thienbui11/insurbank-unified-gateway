@@ -57,16 +57,16 @@ Roll back with `kubectl --context k3d-insurbank -n insurbank rollout undo deploy
 | `rolling-update` | Every Payment and Policy pod is replaced | Money moved before, during and after the old pods stopped, and collection never paused for more than 30 seconds |
 | `bad-release` | A version that cannot start is deployed, then rolled back | Both old pods stay ready, and collection never pauses for more than 30 seconds |
 | `crash-mid-debit` | A Payment process gets `SIGKILL` while its debits wait for the bank, so **no money has moved yet** | At least one debit was abandoned, reconciliation closed it, and the premium was collected by a second payment |
-| `crash-after-debit` | Every Payment process gets `SIGKILL` when **the bank has taken the money** but Payment has not recorded it | At least one premium was in that state, and reconciliation recorded the debit instead of repeating it |
+| `crash-after-debit` | Every Payment process gets `SIGKILL` when **the bank has taken the money** but Payment has not recorded it. The scenario creates that moment by locking the outbox table, so the result cannot be saved | At least one premium was in that state, and reconciliation recorded the debit instead of repeating it |
 
 After each one, every premium is `PAID` by exactly one payment, every account has exactly one debit and the right balance, no event is left in an outbox and every dead-letter topic is empty. A scenario in which no money moved at the critical moment fails, even if the books are right.
 
 Five runs in a row on one laptop cluster passed, 20 of 20. In each update 30 to 45 debits ran while the old pods were stopping, with pauses of at most 7 seconds. Recovery from a kill depends on what the bank knows:
 
-- **The bank had taken the money:** settled in 48 to 57 seconds, mostly the restart and the 30-second lease of the dead pod's lock.
+- **The bank had taken the money** (3 premiums in each run, 15 in all, none debited again): settled in 48 to 57 seconds, mostly the restart and the 30-second lease of the dead pod's lock.
 - **The bank had not:** settled in 134 to 139 seconds. About two minutes of that is deliberate, because an unanswered debit stays valid that long and may not be collected again before it expires ([ADR-0012](../../docs/adr/0012-payment-reconciliation.md)).
 
-The checks were also broken on purpose. Each of these turned them red: a second ledger entry, a rollout that may stop old pods early, disabled reconciliation, and a bank that forgets debits it made. The last one charged three accounts twice, and the scenario named all three.
+The checks were also broken on purpose. Each of these turned them red: a second ledger entry (tried on the comparison of the books alone), a rollout that may stop old pods early, disabled reconciliation, and a bank that forgets debits it made. The last one charged three accounts twice, and the scenario named all three.
 
 ## Layout
 
@@ -95,5 +95,5 @@ The checks were also broken on purpose. Each of these turned them red: a second 
 | Outgoing traffic rules, TLS | Needed in production, together with an Ingress |
 | Secret manager | Plain Kubernetes Secrets are only base64 encoded in etcd |
 | More than one Gateway pod | Sessions are in memory; they must move to Redis first |
-| AI model | There is no Ollama in the cluster and no Gemini key, so a submitted claim is accepted and then waits for its invoice to be read. Premium collection works fully; for the claim flow use the [claim demo runbook](../../README.md#claim-demo-runbook) |
+| AI model | There is no Ollama in the cluster and no Gemini key, so a submitted claim is accepted and then waits for its invoice to be read. Premium collection works fully; for the claim flow use the [claim demo runbook](../../docs/demo/README.md) |
 | Real bank adapter | Payment runs with the `local` profile, which contains the simulated bank |

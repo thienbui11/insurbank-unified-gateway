@@ -1,4 +1,4 @@
-"""Kết quả mà runbook demo (README gốc) hứa cho hai hóa đơn E2 và cho H1 nộp lại.
+"""Kết quả mà runbook demo (`docs/demo/README.md`) hứa cho hai hóa đơn E2 và cho H1 nộp lại.
 
 LLM là bản giả trả đáp án, như test golden.
 """

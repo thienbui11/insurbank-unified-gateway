@@ -1,12 +1,23 @@
 # Payment Service
 
-Java 21 + Spring Boot 3 + Maven. Automatic premium collection (auto-debit) with **idempotency**, **Redis lock**, **outbox + Kafka (Avro)**, reconciliation of stuck payments, claim payouts (exactly one bank credit per approved claim), and a 3-month transaction history summary for cross-sell.
+Java 21 + Spring Boot 3 + Maven. Automatic premium collection (auto-debit) with **idempotency**, **Redis lock**, **outbox + Kafka (Avro)**, reconciliation of stuck payments, and claim payouts (exactly one bank credit per approved claim).
 
 ```bash
 mvn -B test                                              # unit + ArchUnit, no Docker needed
 mvn -B verify                                            # + Testcontainers integration tests (needs Docker)
 mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 ```
+
+## Problems it solves
+
+| Problem | Solution | ADR |
+| --- | --- | --- |
+| Double charge on retry or concurrency | Three layers: Redis lock per policy (fail-closed), `Idempotency-Key`, and a partial unique index allowing one active payment per installment. A 50-thread test proves exactly one debit | [0006](../../docs/adr/0006-idempotency-and-locking.md) |
+| Calling the bank inside a DB transaction | Two short transactions around the bank call; a timeout becomes `UNKNOWN` and is never retried automatically | [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md) |
+| Lost or duplicated events | Transactional outbox with a relay, inbox (`processed_event`) on the consumer side, retry + DLT | [0005](../../docs/adr/0005-transactional-outbox-inbox.md), [0011](../../docs/adr/0011-kafka-error-handling-and-relay.md) |
+| Payments stuck in `UNKNOWN` / `PROCESSING` | Reconciliation job that only inquires the bank and never re-debits; debit instructions expire after 2 minutes | [0012](../../docs/adr/0012-payment-reconciliation.md) |
+| Failures nobody notices | Alert rules unit-tested with data from a real incident; consumer lag from committed offsets, so a message retried forever is visible; one runbook section per alert; money charged without a matching premium raises an alert | [0018](../../docs/adr/0018-tested-alert-rules-and-committed-lag.md) |
+| Manual collection without trusting client data | `POST /v1/payments` only re-collects a failed installment, using the account and amount of that failed payment | [0013](../../docs/adr/0013-manual-api-recollects-failed-installments.md) |
 
 ## Features
 
