@@ -11,6 +11,7 @@ on:
       - "infra/docker/**"                 # job image khởi động service bằng Compose
       - ".env.example"
       - "Makefile"
+      - ".github/actions/seed-maven-cache/**"
       - ".github/workflows/image-smoke.yml"
       - ".github/workflows/payment-ci.yml"
   pull_request:
@@ -22,6 +23,7 @@ on:
       - "infra/docker/**"                 # job image khởi động service bằng Compose
       - ".env.example"
       - "Makefile"
+      - ".github/actions/seed-maven-cache/**"
       - ".github/workflows/image-smoke.yml"
       - ".github/workflows/payment-ci.yml"
 
