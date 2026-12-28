@@ -131,3 +131,11 @@ README không ghi email hay số điện thoại.
 - **Lỗi có sẵn trong hướng dẫn demo:** lệnh PowerShell nạp `.env` giữ cả chú thích cuối dòng, nên AI Service không khởi động (`CLAUSE_RETRIEVAL` thành `hybrid   # lexical | hybrid`). Đã tái hiện và sửa.
 - **Lỗi có sẵn:** sơ đồ luồng bồi thường ở `docs/architecture.md` không vẽ được trên GitHub, vì Mermaid coi dấu `;` là hết câu lệnh. Đã sửa; mọi sơ đồ trong repo đều đọc được.
 - **Sơ đồ ở README xếp dọc.** Xem trên GitHub thật mới thấy cụm nút phóng to của GitHub che mất ô "Bank, simulated" khi sơ đồ nằm ngang.
+
+## 11. Điểm lệch khi hiện thực PR 2 (ảnh động)
+
+- **Khung hình form nộp được chụp lại sau.** Máy bị tắt giữa lượt chạy rồi thư mục tạm bị dọn, mất ảnh form gốc. Ảnh trong README là cùng trang, cùng hóa đơn, điền lại ngày 28/12 nhưng không nộp. Bốn bước sau lấy từ chính hồ sơ đã được chi tiền.
+- **Mỗi khung là các mảnh cắt từ ảnh chụp, không phải nguyên trang.** Trang thật rộng 1.360 và dài khoảng 2.100 px, thu về bề rộng README thì không đọc được. Chỉ thêm tiêu đề, nhãn tiếng Anh và ô viền cam; không vẽ lại nội dung trang.
+- **Ảnh rộng 1.600 px, hiển thị khoảng 1.000 px** để chữ nét trên màn hình mật độ cao; 451 KB.
+- **Reviewer độc lập bắt được một chú thích sai.** Khung cuối ghi "Java kiểm hạn mức năm", nhưng E3 là quyền lợi ngoại trú, không có hạn mức năm trong dữ liệu mẫu. Đã đổi thành "Java có tiếng nói cuối cùng về số tiền". Chữ "order" cũng đổi thành "instruction", vì cạnh hóa đơn dễ hiểu thành đơn đặt hàng.
+- **Chạy kèm H4, M4, H5** vì ba ca này cũng chưa chạy lại từ 20/12; kết quả ở [báo cáo tuần 10](../evals/2026-12-claim-demo-week10.md).

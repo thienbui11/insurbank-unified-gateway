@@ -85,4 +85,4 @@ Every case in the table has an active account with three months of history in th
 
 ## Measured timings
 
-Timings of a full run on a CPU-only laptop are in [docs/evals/2026-12-claim-demo-week10.md](../evals/2026-12-claim-demo-week10.md). That run predates the accounts above, the duplicate check and the second E2 invoice: both E2 claims used one image, the payouts of E3 and E2 failed, and E2 scored 5 because its account had no salary credits. The last section of the report covers a rerun on 23 December 2026 with all of these in place, for H1, H1 submitted again and E2 with both images.
+Timings of a full run on a CPU-only laptop are in [docs/evals/2026-12-claim-demo-week10.md](../evals/2026-12-claim-demo-week10.md). That run predates the accounts above, the duplicate check and the second E2 invoice: both E2 claims used one image, the payouts of E3 and E2 failed, and E2 scored 5 because its account had no salary credits. Two reruns have all of these in place, and every result matched the table: H1, H1 submitted again and E2 with both images on 23 December 2026, then E3, H4, M4 and H5 on 28 December.
