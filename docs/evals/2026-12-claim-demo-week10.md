@@ -47,10 +47,10 @@ Quyết định của 6 ca khớp golden; số tiền khớp ở mọi ca có s�
 3. **Cùng một ảnh chỉ đọc một lần**: AI dùng lại job OCR theo SHA-256 của ảnh (cùng chủ sở hữu là client `policy-service`). Nộp lại H1 chỉ tốn thời gian thẩm định; hai hồ sơ E2 dùng chung một job.
 4. **Policy tự hồi phục khi máy quá tải**: Ollama chiếm hết CPU nên request sang AI quá hạn và Hikari mất kết nối DB. Job ghi `ai-service không sẵn sàng`, hẹn lại sau 10 s rồi 30 s; H4 và H5 qua được sau 1–2 lần. Không hồ sơ nào bị thẩm định hai lần hay duyệt hai lần. Một lần `GET` hồ sơ trả 500 (RFC 9457, không lộ chi tiết); trang web poll tiếp nên người dùng chỉ thấy một dòng lỗi thoáng qua.
 5. **Phiên người duyệt hết hạn sau 30 phút không dùng**: lần duyệt đầu nhận 401 vì phiên `reviewer` mở từ đầu buổi. Đây là hành vi đúng (phiên Gateway và phiên SSO Keycloak cùng 30 phút); trang web gặp 401 thì đưa về đăng nhập. Phiên `officer` poll liên tục nên sống suốt lượt chạy dài nhất (khoảng 80 phút), dù access token chỉ sống 5 phút: Gateway tự làm mới token khi relay.
-6. **Dữ liệu ngân hàng giả lập chỉ có 4 tài khoản** (H1, H5, E2, M1). H4, M4, E3 thẩm định với `behaviorStatus = UNAVAILABLE` (Payment 404), đúng luật: không bao giờ tự duyệt khi thiếu dữ liệu ngân hàng. Hệ quả cho demo: chi tiền E3 thất bại `ACCOUNT_NOT_FOUND`, còn tài khoản E2 trong seed đang bị khóa nên chi E2 thất bại `ACCOUNT_BLOCKED`. Lệnh chi thất bại sạch (không trừ tiền), nhưng hạn mức đã trừ không được hoàn: việc này đã ghi là ngoài phạm vi tuần 9. Đã sửa seed ngày 21/12, xem mục cuối.
+6. **Dữ liệu ngân hàng giả lập chỉ có 4 tài khoản** (H1, H5, E2, M1). H4, M4, E3 thẩm định với `behaviorStatus = UNAVAILABLE` (Payment 404), đúng luật: không bao giờ tự duyệt khi thiếu dữ liệu ngân hàng. Hệ quả cho demo: chi tiền E3 thất bại `ACCOUNT_NOT_FOUND`, còn tài khoản E2 trong seed đang bị khóa nên chi E2 thất bại `ACCOUNT_BLOCKED`. Lệnh chi thất bại sạch (không trừ tiền), nhưng hạn mức đã trừ không được hoàn: việc này đã ghi là ngoài phạm vi tuần 9. Đã sửa seed ngày 21/12, xem mục “Quyết định của Thien”.
 7. **E2 với một pod Policy không có cuộc đua**: job của mỗi pod xử lý hồ sơ lần lượt, nên hồ sơ 2 được thẩm định sau khi hồ sơ 1 đã duyệt; AI thấy hạn mức còn 0 và tự từ chối. Tiền vẫn đúng, nhưng đường "cả hai cùng thấy còn 8 triệu, Java chặn hồ sơ thứ hai dưới khóa `policy`" chỉ xuất hiện khi có từ hai pod. Lượt chạy lại với hai instance Policy (cổng 8081 và 8091, hạn mức E2 đặt lại về "đã dùng 92 triệu" trong DB demo) **không có kết quả**: máy dừng ngay sau khi nộp cặp hồ sơ. Đường khóa đã có test chứng minh: `ClaimApprovalApiIT` (50 luồng × 2 claim, tổng chi đúng 8 triệu) và `ClaimSubmissionIT` (5 pod × 10 hồ sơ, mỗi hồ sơ thẩm định và duyệt một lần).
 
-8. **Hồ sơ trùng hóa đơn vẫn được chi**: Policy không gửi `duplicateOfClaimId` sang AI, nên tín hiệu `DUP_INVOICE` (50 điểm) không bao giờ bật. Lần nộp lại H1 trong bảng trên được tự duyệt với điểm 0 dù cùng một hóa đơn; ở lượt đó lần nộp đầu không được duyệt nên không chi hai lần, nhưng nếu lần đầu đã chi thì lần sau cũng chi. Chưa sửa; trong demo không nộp lại ca có chi tiền. **Đã sửa ngày 22/12/2026** ([ADR-0017](../adr/0017-one-payout-per-invoice.md)): Policy gửi `duplicateOfClaimId`, và unique index trên hóa đơn chặn lần chi thứ hai ở mọi đường duyệt. Đã đo lại với AI thật ngày 23/12/2026, xem mục cuối.
+8. **Hồ sơ trùng hóa đơn vẫn được chi**: Policy không gửi `duplicateOfClaimId` sang AI, nên tín hiệu `DUP_INVOICE` (50 điểm) không bao giờ bật. Lần nộp lại H1 trong bảng trên được tự duyệt với điểm 0 dù cùng một hóa đơn; ở lượt đó lần nộp đầu không được duyệt nên không chi hai lần, nhưng nếu lần đầu đã chi thì lần sau cũng chi. Chưa sửa; trong demo không nộp lại ca có chi tiền. **Đã sửa ngày 22/12/2026** ([ADR-0017](../adr/0017-one-payout-per-invoice.md)): Policy gửi `duplicateOfClaimId`, và unique index trên hóa đơn chặn lần chi thứ hai ở mọi đường duyệt. Đã đo lại với AI thật ngày 23/12/2026, xem mục “Chạy lại H1 và E2”.
 
 ## Quyết định của Thien (21/12/2026)
 
@@ -116,3 +116,24 @@ Cùng máy, cùng model, một lần đo. Policy và Gateway đóng gói từ `m
 | Bị từ chối (503 `AI_UNAVAILABLE`) | 7/8, dù AI đang khỏe | 0/8 |
 
 Ở cả hai bản, lần nộp ngay khi AI vừa khỏe lại vẫn nhận 503: breaker còn trong 30 giây mở, đúng thiết kế. Khoảng hẹn thử lại của Policy được rút ngắn bằng tham số dòng lệnh để không phải chờ 2 phút; cấu hình breaker giữ nguyên. Các hồ sơ đều dùng hóa đơn H1 đã chi hôm trước nên không sinh lệnh chi nào.
+
+## Chạy lại E3, H4, M4, H5 (28/12/2026)
+
+Mục đích: bốn ca này chưa chạy lại từ 20/12, trong khi tài khoản giả lập và nhiều phần của Policy đã đổi. Lượt E3 cũng là nguồn của ảnh động ở đầu README. Mỗi ca một lần, nộp lần lượt.
+
+Điều kiện như lượt 23/12: cùng máy, cùng model trên CPU, trần 900 s ở AI và 960 s ở Policy, DB mới, thao tác bằng Chromium thật trên trang web. Ba service Java đóng gói từ mã nguồn giống `main` (`74fe6a8`). RAM trống trong lúc chạy 0,5–1,1 GB.
+
+| Ca | Kết quả hệ thống | OCR | Tới trạng thái | Người duyệt, chi tiền |
+| --- | --- | --- | --- | --- |
+| E3 | `MANUAL_REVIEW`, điểm 30 (`PROMPT_INJECTION`), đề xuất 960.000 | 588 s | không tính (xem dưới) | Duyệt 960.000; chi `SUCCEEDED` khoảng 3 giây sau khi duyệt |
+| H4 | `SIU_REFERRAL`, điểm 70 (SUM_MISMATCH 30, EINVOICE_MISMATCH 25, PRICE_INFLATION 15) | 572 s | 11 phút 11 giây | Nút Duyệt bị khóa; từ chối, `REVIEWER_REJECTED` |
+| M4 | Từ chối theo loại trừ rượu bia (XE-5.1, `EXCLUDED_ALCOHOL`), điểm 0 | 524 s | 10 phút 1 giây | Không chi |
+| H5 | `MANUAL_REVIEW`, điểm 45 (BEHAVIOR_ANOMALY 20, EARLY_CLAIM 15, NEAR_LIMIT 10), tạm giữ 55.200.000 | 589 s | 12 phút 4 giây | Nhập 55.200.000 và duyệt; chi `SUCCEEDED` 1 giây sau khi duyệt |
+
+Cả bốn ca đúng bảng trong runbook. DB có đúng hai lệnh chi, tổng 56.160.000, đều `SUCCEEDED`. Khác với lượt 20/12: E3 chi được tiền (lần trước `ACCOUNT_NOT_FOUND`), và H4, M4, E3 được thẩm định với dữ liệu ngân hàng (lần trước `UNAVAILABLE`). H4 và H5 vẫn thấp hơn golden 5 điểm vì model không cộng điểm tường thuật, như lần trước.
+
+### Điều quan sát được
+
+1. **Máy tắt giữa lúc thẩm định E3 mà hồ sơ không mất.** Ảnh đã đọc xong tối 27/12. Lần thẩm định đầu tiên hỏng trước khi máy tắt (trang ghi 1 lần AI/Payment không trả lời), nên hồ sơ nằm ở `ASSESSING` chờ thử lại; chưa rõ vì sao hỏng, vì log lượt đó đã mất. Sáng hôm sau bật lại container và service, Policy tự thử lại và xong sau khoảng 2 phút 40 giây, không đọc lại ảnh (bốn hồ sơ, bốn job OCR) và không ai phải nộp lại. Vì vậy không tính thời gian tới trạng thái của E3.
+2. **Cảnh báo câu lệnh ẩn đến từ code, không từ model.** Bước LLM của E3 có đọc ghi chú đó, được dặn bỏ qua mọi câu lệnh trong hóa đơn, và trả lời "Không thấy điểm bất thường". Nó làm đúng việc được giao nhưng không báo cho ai; tín hiệu `PROMPT_INJECTION` do luật so mẫu trong code bật. Model cũng đọc sai một chữ của câu lệnh ("troc do" thay vì "truoc do") và luật vẫn khớp.
+3. **H5 nhanh hơn nhiều so với 20/12** (12 phút, lần trước 27 phút): bước thẩm định chỉ còn khoảng 2 phút thay vì 15 phút. Chưa tìm nguyên nhân; hai lần đo cách nhau tám ngày và nhiều PR, nên chỉ coi là khoảng dao động khi hẹn giờ demo.
