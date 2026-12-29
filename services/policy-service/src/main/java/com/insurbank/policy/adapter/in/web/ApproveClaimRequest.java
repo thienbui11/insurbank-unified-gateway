@@ -14,13 +14,13 @@ import java.util.UUID;
 
 /**
  * Body {@code POST /v1/claims/{claimId}/approval} (schema {@code ApproveClaimRequest} trong OpenAPI): đề xuất trong báo
- * cáo thẩm định của AI cộng dữ kiện claim. Không có người duyệt hay tài khoản nhận tiền: người duyệt lấy từ JWT, tài
- * khoản nhận là tài khoản đã ủy quyền trích phí của hợp đồng.
+ * cáo thẩm định của AI cộng dữ kiện claim. Không có người duyệt (luôn là {@code system:auto}) hay tài khoản nhận tiền
+ * (là tài khoản đã ủy quyền trích phí của hợp đồng).
  *
  * <p>{@code aiDecision} nhận đủ năm giá trị của báo cáo AI để trả lỗi nghiệp vụ rõ ràng (422) thay vì lỗi định dạng khi
  * bên gọi gửi nhầm hồ sơ {@code MANUAL_REVIEW}/{@code SIU_REFERRAL}/{@code REJECT}.
  *
- * <p>{@code invoice} bắt buộc ở cả hai kênh (ADR-0017): để tùy chọn thì gọi thẳng endpoint này là vượt được kiểm trùng.
+ * <p>{@code invoice} bắt buộc (ADR-0017): để tùy chọn thì gọi thẳng endpoint này là vượt được kiểm trùng.
  * Hồ sơ không có hóa đơn điện tử đi đường nộp qua web ({@code POST /v1/claims}).
  */
 record ApproveClaimRequest(

@@ -69,6 +69,8 @@ Prepare each case once per database: approved claims use up benefit limits (E2 h
 
 Open <http://localhost:8080>. The Gateway redirects to Keycloak; log in as `officer` (password `DEMO_OFFICER_PASSWORD`). To submit a case, pick it from the list, which fills in the policy, benefit and dates, and choose the matching image `mock-data/claims/generated/gen1-seed20261115/demo/png/golden-<case>.png`. For E2, select both `golden-E2.png` and `golden-E2B.png`. Log out and log in as `reviewer` (`DEMO_REVIEWER_PASSWORD`) for the cases that wait for a reviewer; logging out also ends the Keycloak session, so the next login asks for a password.
 
+Submit as `officer` and decide as `reviewer`: whoever submits a claim cannot decide it, so a claim submitted by `reviewer` needs a third account ([ADR-0022](../adr/0022-submitter-never-decides-own-claim.md)).
+
 Then open the claims prepared in step 2 one by one and walk through the table. For a live submission, submit M4 or H1 again: the image has already been read, so only the assessment runs (one to two minutes on a CPU). No money moves: M4 ends rejected, and H1 shows the duplicate check (row 7). An invoice that was already paid (H1, H5, E3 and the one that won in E2) cannot be paid again: Policy recognises the invoice, tells the AI which claim used it, and holds the new claim, which a reviewer can then only reject ([ADR-0017](../adr/0017-one-payout-per-invoice.md)). This covers only claims approved since Policy migration `V7`. If your demo database paid these cases before that, submitting one again pays it again, so recreate the databases first (`make infra-reset` deletes all local data; then repeat step 1).
 
 | Order | Case | Show | Expected result |

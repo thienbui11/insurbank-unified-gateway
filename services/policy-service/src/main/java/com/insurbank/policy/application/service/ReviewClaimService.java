@@ -129,8 +129,12 @@ public class ReviewClaimService implements ReviewClaimUseCase {
         };
     }
 
-    /** Trạng thái và luật số tiền; không ghi gì. */
+    /** Bốn mắt, trạng thái và luật số tiền; không ghi gì. */
     private static Optional<ReviewClaimResult> check(ClaimSubmission submission, ReviewClaimCommand command) {
+        if (!submission.canBeDecidedBy(command.reviewer())) {
+            log.warn("Hồ sơ {}: người nộp gọi API duyệt hồ sơ của chính mình, từ chối", submission.claimId());
+            return Optional.of(new ReviewClaimResult.SelfReview());
+        }
         if (submission.status() != ClaimSubmissionStatus.AWAITING_REVIEW) {
             return Optional.of(new ReviewClaimResult.NotAwaitingReview(submission.status()));
         }

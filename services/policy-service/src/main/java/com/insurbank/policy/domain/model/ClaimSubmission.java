@@ -142,13 +142,20 @@ public record ClaimSubmission(
                 Objects.requireNonNull(behavior), null, null, null, null, null, now);
     }
 
+    /** Bốn mắt (ADR-0022): người nộp không quyết định hồ sơ của chính mình, kể cả từ chối. */
+    public boolean canBeDecidedBy(String reviewer) {
+        return !submittedBy.equals(reviewer);
+    }
+
     /** @param by {@code system:auto} khi tự duyệt, {@code sub} người duyệt khi duyệt tay */
     public ClaimSubmission approve(String by, RequestKey key, Instant now) {
+        requireOtherPerson(by);
         return transition(ClaimSubmissionStatus.APPROVED, attempts, null, assessment, behaviorStatus, null, null, key,
                 Objects.requireNonNull(by), now, now);
     }
 
     public ClaimSubmission reject(SubmissionRejection reason, String by, RequestKey key, Instant now) {
+        requireOtherPerson(by);
         return transition(ClaimSubmissionStatus.REJECTED, attempts, null, assessment, behaviorStatus, null,
                 Objects.requireNonNull(reason), key, Objects.requireNonNull(by), now, now);
     }
@@ -191,6 +198,12 @@ public record ClaimSubmission(
                 submittedBy, target, ocrJobId, invoice, newAssessment, newBehavior, newFailureCode, newRejection,
                 newAttempts, next, newReviewKey, newReviewedBy, newDecidedAt, version, createdAt,
                 Objects.requireNonNull(now));
+    }
+
+    private void requireOtherPerson(String by) {
+        if (!canBeDecidedBy(by)) {
+            throw new IllegalStateException("Hồ sơ " + claimId + " không được quyết định bởi chính người nộp");
+        }
     }
 
     private void requireState(ClaimSubmissionStatus expected) {

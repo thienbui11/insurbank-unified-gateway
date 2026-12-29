@@ -36,6 +36,12 @@ class KeycloakRealmTest {
     }
 
     @Test
+    @DisplayName("Scope duyệt máy với máy không có trong realm: người giữ nó tự chi được một mình qua /approval (ADR-0022)")
+    void shouldNotOfferAutomaticApprovalScope() {
+        assertThat(realm.toString()).doesNotContain("claims:approve:auto");
+    }
+
+    @Test
     @DisplayName("Scope payments:collect (thu tay, ADR-0013) chỉ qua role payments-collector; người nhập và duyệt hồ sơ không có")
     void shouldGrantCollectScopeOnlyToPaymentCollectors() {
         assertThat(texts(realm.path("roles").path("realm"), "name")).contains("payments-collector");
