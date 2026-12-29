@@ -17,19 +17,26 @@ Ngân hàng gọi nguyên tắc cần giữ là "bốn mắt" (maker-checker): n
 
 1. **Luật xét theo từng hồ sơ, không theo vai trò.** `sub` của người gọi `/review` trùng `submitted_by` thì trả `403 CLAIM_SELF_REVIEW`, không ghi gì. Áp cho cả duyệt lẫn từ chối: người nộp không được khép lại hồ sơ mà người khác chưa xem.
 2. **`/approval` chỉ dành cho tài khoản dịch vụ** (`claims:approve:auto`, Fraud Score dưới 30). Người duyệt chỉ quyết định hồ sơ đã có người khác nộp, qua `/review`.
-3. **Ba lớp cùng nói một luật.** Use case trả lời rõ ràng; `ClaimSubmission.approve/reject` ném lỗi nếu bị gọi sai; `CHECK ck_claim_submission_four_eyes` (V8) chặn cả SQL sai lẫn pod bản cũ còn chạy lúc triển khai.
-4. **Ràng buộc là `NOT VALID`.** Hồ sơ đã tự duyệt trước V8 là bằng chứng kiểm toán: không sửa, và không làm hỏng lần triển khai.
+3. **Database giữ cùng luật, cho cả hai lối (V8).** Use case trả lời rõ ràng và `ClaimSubmission.approve/reject` ném lỗi nếu bị gọi sai, nhưng pod bản cũ còn chạy lúc triển khai hay sau khi quay lui thì chưa biết luật. `ck_claim_submission_four_eyes` chặn người nộp tự duyệt; `ck_claim_manual_from_submission` chặn claim ghi tên người duyệt mà không đi từ một hồ sơ đã nộp.
+4. **Ràng buộc là `NOT VALID`.** Hồ sơ đã chi sai trước V8 là bằng chứng kiểm toán: không sửa, và không làm hỏng lần triển khai. PostgreSQL vẫn kiểm một dòng cũ khi dòng đó bị `UPDATE`; hiện không code nào sửa hồ sơ đã quyết định, lần bổ sung dữ liệu sau này phải bỏ qua chúng.
 
 ## Hệ quả
 
-- Tích cực: muốn chi một hồ sơ cần người duyệt thì phải có hai tài khoản, ở mọi pod, kể cả gọi thẳng vào Policy. Vai trò trên Keycloak gán thế nào cũng không mở lại được lỗ này.
+- Tích cực: muốn chi một hồ sơ cần người duyệt thì phải có hai tài khoản, ở mọi pod (cũ lẫn mới), kể cả gọi thẳng vào Policy. Một người có đủ cả hai vai trò vẫn không tự duyệt được.
 - Tiêu cực / chi phí:
   - `POST .../approval` bỏ quyền `claims:approve` (phá vỡ hợp đồng; trong repo chỉ có test bị ảnh hưởng).
   - Chỉ nhận ra **tài khoản**, không nhận ra con người: một người giữ hai tài khoản vẫn qua được. Đó là việc của khâu cấp tài khoản.
-  - Tài khoản dịch vụ có `claims:approve:auto` vẫn được tin về số tiền và Fraud Score nó khai. Realm của repo không cấp scope này cho tài khoản nào.
-  - Lúc triển khai cuốn chiếu, tự duyệt qua pod bản cũ nhận lỗi 5xx thay vì 403: transaction quay lui, không chi.
+  - Ai giữ `claims:approve:auto` vẫn được tin về số tiền và Fraud Score họ khai, nên không được cấp scope này cho người. Realm của repo không khai báo scope đó (`KeycloakRealmTest` kiểm).
+  - Hồ sơ sạch (Fraud Score dưới 30, hóa đơn khớp sổ) vẫn tự duyệt mà không có người thứ hai: đó là quyết định của ADR-0010 và 0017, không đổi ở đây.
+  - Lúc triển khai cuốn chiếu, tự duyệt qua pod bản cũ, theo lối nào, cũng nhận lỗi 5xx thay vì 403: transaction quay lui, không chi.
   - Người nộp nhầm không tự hủy được hồ sơ, phải nhờ người duyệt từ chối.
-- Việc phải làm kèm theo: sau khi triển khai, tìm hồ sơ cũ đã tự duyệt bằng `SELECT claim_id FROM policy.claim_submission WHERE reviewed_by = submitted_by`.
+- Việc phải làm kèm theo: sau khi triển khai, tìm hồ sơ cũ đã chi theo từng lối:
+
+  ```sql
+  SELECT claim_id FROM policy.claim_submission WHERE reviewed_by = submitted_by;
+  SELECT claim_id, approved_by FROM policy.claim
+  WHERE approved_by <> 'system:auto' AND client_id <> 'policy:claim-submission';
+  ```
 
 ## Phương án đã cân nhắc
 

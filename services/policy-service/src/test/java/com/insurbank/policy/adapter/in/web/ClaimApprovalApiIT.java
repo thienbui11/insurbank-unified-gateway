@@ -30,7 +30,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -96,13 +96,13 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
         return UUID.randomUUID().toString().substring(0, 18);
     }
 
-    private static MockHttpServletRequestBuilder approve(String claimId, String key, String body, String scope) {
+    private static MockHttpServletRequestBuilder approve(String claimId, String key, String body, String... scopes) {
         return post("/v1/claims/" + claimId + "/approval")
                 .header(ClaimController.IDEMPOTENCY_KEY, key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body)
                 .with(jwt().jwt(j -> j.subject("u-reviewer-07").claim("azp", CLIENT))
-                        .authorities(new SimpleGrantedAuthority(scope)));
+                        .authorities(AuthorityUtils.createAuthorityList(scopes)));
     }
 
     private int claimApprovedEvents(UUID policy) {
@@ -354,9 +354,10 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
     void shouldForbidTokenWithoutApprovalScope() throws Exception {
         UUID policy = e2Policy();
 
-        String readOnly = "SCOPE_policies:read";
-        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0), readOnly))
-                .andExpect(status().isForbidden());
+        for (String scope : List.of("SCOPE_policies:read", "SCOPE_claims:submit")) {
+            mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0), scope))
+                    .andExpect(status().isForbidden());
+        }
         assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id = ?", policy)).isZero();
     }
 
@@ -373,6 +374,18 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
     }
 
     @Test
+    @DisplayName("CHECK ck_claim_manual_from_submission: pod bản cũ còn nhận người duyệt ở API này cũng không chi được")
+    void shouldRejectManualClaimWithoutSubmissionAtDatabaseLevel() throws Exception {
+        String claim = claimId();
+        mvc.perform(approve(claim, key(), body(e2Policy(), "INPATIENT", "1000000", "APPROVE", 0), AUTO))
+                .andExpect(status().isCreated());
+
+        assertThatThrownBy(() -> jdbc.update("UPDATE policy.claim SET approved_by = 'an' WHERE claim_id = ?", claim))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_claim_manual_from_submission");
+    }
+
+    @Test
     @DisplayName("Fraud Score 30: kênh tự động bị từ chối (403), hồ sơ phải nộp qua web để người duyệt xem")
     void shouldRequireHumanReviewFromFraudScoreThirty() throws Exception {
         insertHealthBenefitLimits();
@@ -380,6 +393,10 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
         String claim = claimId();
 
         mvc.perform(approve(claim, key(), body(policy, "OUTPATIENT", "960000", "APPROVE", 30), AUTO))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MANUAL_APPROVAL_REQUIRED"));
+        // Có thêm quyền người duyệt cũng không nới ngưỡng của kênh tự động
+        mvc.perform(approve(claim, key(), body(policy, "OUTPATIENT", "960000", "APPROVE", 30), AUTO, REVIEWER))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("MANUAL_APPROVAL_REQUIRED"));
         mvc.perform(approve(claim, key(), body(policy, "OUTPATIENT", "960000", "APPROVE", 29), AUTO))
@@ -416,7 +433,7 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
         mvc.perform(post("/v1/claims/" + claimId() + "/approval")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(policy, "INPATIENT", "1000000", "APPROVE", 0))
-                        .with(jwt().authorities(new SimpleGrantedAuthority(AUTO))))
+                        .with(jwt().authorities(AuthorityUtils.createAuthorityList(AUTO))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MISSING_REQUIRED_INPUT"));
     }
