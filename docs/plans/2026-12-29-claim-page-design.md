@@ -1,7 +1,8 @@
 # Trang hồ sơ bồi thường: thấy được tiền đi đâu và vì sao
 
 - **Ngày:** 29/12/2026
-- **Trạng thái:** Thien chọn phạm vi "trang hồ sơ trước" ngày 29/12/2026. Bản thiết kế này chờ duyệt.
+- **Trạng thái:** Thien chọn phạm vi "trang hồ sơ trước" và duyệt bản thiết kế này ngày 29/12/2026, gồm việc tải 6 tệp phông ở mục 8.
+- **Kế hoạch:** [2026-12-29-claim-page-plan.md](2026-12-29-claim-page-plan.md)
 - **Phạm vi:** `services/api-gateway/src/main/resources/static`, test của nó, README liên quan. Không đổi API, không đổi service nào khác.
 
 ## 1. Vấn đề
@@ -60,7 +61,8 @@ Trang **không tính lại luật bảo hiểm**. Nó chỉ trừ các số API 
 | Không khớp hoặc ngoài phạm vi | `claimed − covered` | Đọc ảnh nếu có tín hiệu `SUM_MISMATCH` và không có điều chỉnh nào làm giảm `covered`; còn lại ở Thẩm định | "Phần không khớp các dòng", hoặc tên điều chỉnh; có cả hai thì ghi cả hai |
 | Khách tự chịu | `covered − approved` | Thẩm định | Theo `adjustments`: "Khách tự trả" (`COPAY`), "Khấu trừ" (`DEDUCTIBLE`) |
 | Giữ lại vì nghi gian lận | `covered` khi đề xuất là `SIU_REFERRAL` | Không tách, dừng ở cổng Chốt tiền | "Giữ lại vì nghi ngờ gian lận" |
-| Người duyệt hoặc hạn mức cắt thêm | `approved − decision.approvedAmount` | Chốt tiền | "Thấp hơn đề xuất" |
+| Người duyệt hạ | `approved − decision.proposedAmount` | Chốt tiền | "Thấp hơn đề xuất" |
+| Hạn mức cắt | `decision.proposedAmount − decision.approvedAmount` | Chốt tiền | "Vượt hạn mức còn lại" |
 
 - Bất biến: tổng các khoản tách ra cộng số còn lại **bằng đúng** tổng hóa đơn. Có test cho mọi hồ sơ mẫu.
 - Điều chỉnh chỉ được nhắc tới khi nó thật sự làm đổi số tiền. Báo cáo của hồ sơ bị loại trừ hay nghi gian lận vẫn có thể kèm dòng đồng chi trả đã tính trước đó; hiện dòng đó là giải thích sai.
@@ -118,7 +120,7 @@ Ba cột thẳng hàng với các mốc phía trên. Trên điện thoại, th�
 - `officer` không có quyền duyệt thì thấy "chờ người duyệt" thay cho "chờ bạn quyết định", và không có nút.
 - Hồ sơ tự duyệt ghi "Hệ thống tự duyệt" (`reviewedBy = system:auto`).
 - Nút khóa theo đúng các điều kiện của `Assessment.checkReviewApproval` và kiểm trùng. Đây chỉ là giao diện: Policy vẫn kiểm lại mọi thứ.
-- Mã người duyệt là UUID (`sub`), trang chỉ hiện được tên khi đó chính là người đang đăng nhập; còn lại hiện mã trong phần chi tiết kỹ thuật.
+- Mã người duyệt là UUID (`sub`), còn `/api/me` chỉ trả tên đăng nhập, nên trang không ghép được tên. Thân trang ghi "Người duyệt đã chốt", mã nằm trong phần chi tiết kỹ thuật.
 
 **Mã thành lời.** Mười lăm tín hiệu gian lận, các mã điều chỉnh, lý do và lỗi có tên tiếng Việt. Câu bằng chứng lấy nguyên văn từ API. Gặp mã lạ (AI Service có bản mới hơn) thì hiện mã đó cùng câu bằng chứng, trang không hỏng.
 
