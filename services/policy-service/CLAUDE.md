@@ -1,6 +1,6 @@
 # Policy Service: ghi chú cho Claude
 
-Đọc kèm `CLAUDE.md` gốc. Thiết kế: ADR-0003, 0005, 0006, 0011, **0014** (thu lại, ân hạn, mất hiệu lực), **0017** (một hóa đơn một lần chi), `docs/database-schema.md`.
+Đọc kèm `CLAUDE.md` gốc. Thiết kế: ADR-0003, 0005, 0006, 0011, **0014** (thu lại, ân hạn, mất hiệu lực), **0017** (một hóa đơn một lần chi), **0022** (bốn mắt), `docs/database-schema.md`.
 
 ## Trạng thái
 
@@ -35,7 +35,7 @@ Thiết kế: [`docs/plans/2026-12-18-claim-payout-week9-design.md`](../../docs/
 
 - `POST /v1/claims/{claimId}/approval` (`ClaimController`) → `ApproveClaimService`, một transaction:
   1. tìm claim theo (`client_id`, `Idempotency-Key`) ngoài transaction (đường nhanh cho gửi lại);
-  2. kiểm quyền theo Fraud Score (`ApprovalChannel`): `claims:approve:auto` < 30, `claims:approve` < 60;
+  2. kiểm quyền theo Fraud Score (`ApprovalChannel`): `AUTO` < 30, `MANUAL` < 60. API này chỉ nhận tài khoản dịch vụ (`claims:approve:auto`, kênh `AUTO`), kênh `MANUAL` chỉ tới từ `/review` (ADR-0022);
   3. **khóa dòng `policy`**, tìm lại theo `claimId` và khóa idempotency;
   4. hợp đồng `ACTIVE`/`GRACE`, ngày sự kiện trong thời hạn, quyền lợi đúng nghiệp vụ, có cấu hình hạn mức; hóa đơn chưa được chi ở claim nào;
   5. `claim_limit` của năm hợp đồng chứa ngày sự kiện (mở lười), `approved = min(đề xuất, còn lại)`;
@@ -59,6 +59,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
   3. TX ghi: `saveLeased` (`WHERE lease_token = ?`, mất hạn giữ thì bỏ kết quả) rồi định tuyến `Assessment.route`: tự duyệt bằng `ClaimDecisionCore` **cùng transaction**, `REJECT` của AI → `REJECTED`, còn lại `AWAITING_REVIEW`.
 - Khóa idempotency của `assess` = `claim:<claimId>:assess:<16 hex SHA-256 đầu vào>`: cùng đầu vào thì AI trả bản đã lưu; đầu vào đổi (Payment lúc có lúc không, hạn mức đã dùng tăng, hóa đơn vừa được chi ở hồ sơ khác) thì thẩm định lại, không kẹt 422 `idempotency-key-reused`.
 - Tự duyệt khi đồng thời: AI `APPROVE`/`PARTIAL`, Fraud Score < 30, số đề xuất dương, có điều khoản trích dẫn, `behavior_status = PROVIDED`, `invoice_check = VERIFIED`. Thiếu dữ liệu ngân hàng hay chưa xác minh được hóa đơn không bao giờ được coi là "sạch".
+- **Bốn mắt (ADR-0022):** `sub` người duyệt trùng `submitted_by` → 403 `CLAIM_SELF_REVIEW`, cả duyệt lẫn từ chối. `ClaimSubmission.approve/reject` và `ck_claim_submission_four_eyes` (V8, `NOT VALID`) giữ cùng luật. Không mở lại `/approval` cho người dùng: ở đó bên gọi tự khai số tiền và Fraud Score.
 - Người duyệt (`ReviewClaimService`): khóa `claim_submission` FOR UPDATE rồi mới gọi lõi; số tiền chỉ hạ, trần `coveredAmount`; SIU (≥ 60) không duyệt được; `AWAITING_REVIEW` mới duyệt được (409 nếu khác).
 - Lỗi tạm thời (mạng, 5xx, 429, token, mạch mở) → `ExternalServiceUnavailableException` → backoff 10 s, 30 s, 2 phút, 10 phút; quá 8 lần `FAILED` (`AI_UNAVAILABLE`). AI 409 (OCR chưa xong) hẹn lại không tính lần; AI 400/422 → `FAILED` với mã của AI.
 - Client HTTP (`adapter.out.ai.AiServiceClient`, `adapter.out.payment.PaymentBehaviorClient`, nối ở `ClaimSubmissionConfig`): token client-credentials của chính Policy (registration `policy-service`, principal cố định, cache), `BufferingClientHttpRequestFactory` vì AI đòi `Content-Length` cho multipart, timeout riêng (OCR 10 s, assess 120 s, Payment 5 s), circuit breaker Resilience4j riêng cho OCR (`ai-service-ocr`), thẩm định (`ai-service-assess`) và Payment. Cả ba lấy từ bean `CircuitBreakerRegistry` (`circuitBreakers`) để có số liệu `resilience4j.circuitbreaker.*`; breaker tạo ngoài registry thì cảnh báo `CircuitBreakerRejecting` không thấy. Không gộp hai breaker của AI: lúc nửa mở chỉ có 2 lượt gọi thử, một cuộc thẩm định giữ một lượt tới 120 s làm mọi lần nộp ảnh nhận 503. Không dùng `MultipartBodyBuilder` (cần Reactive Streams).
@@ -106,7 +107,7 @@ Thiết kế: [`docs/plans/2026-12-22-duplicate-invoice-design.md`](../../docs/p
 
 ## Migration
 
-V1-V7 trong `db/migration` là bất biến khi đã lên `main`. Migration tiếp theo: **V8**. Policy không có `db/migration-local`. Bảng `product_benefit_limit` là dữ liệu tham chiếu, nạp bằng `mock-data/seed/policy_seed.sql` (IT tự chèn qua `AbstractPolicyIT.insertHealthBenefitLimits`).
+V1-V8 trong `db/migration` là bất biến khi đã lên `main`. Migration tiếp theo: **V9**. Policy không có `db/migration-local`. Bảng `product_benefit_limit` là dữ liệu tham chiếu, nạp bằng `mock-data/seed/policy_seed.sql` (IT tự chèn qua `AbstractPolicyIT.insertHealthBenefitLimits`).
 
 `config/MigrateDatabase` chỉ chạy Flyway rồi thoát: Job trên Kubernetes chạy nó trước khi thay pod (ADR-0021). Trong cụm, pod tắt Flyway (`SPRING_FLYWAY_ENABLED=false`); chạy ở máy hay Compose thì service vẫn tự migrate khi khởi động.
 
@@ -126,5 +127,5 @@ V1-V7 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
   - `ClaimSubmissionMetricsIT`, `MonitoringContractIT`: tuổi hồ sơ chờ; mọi số liệu và giá trị nhãn mà rule, dashboard dùng đều có thật; DB treo thì scrape vẫn kịp hạn.
   - `SlowJobIsolationIT`: job chạy bằng scheduler thật; AI chưa trả lời thì `OutboxRelay` và `DuePremiumJob` vẫn chạy, `ClaimSubmissionJob` không chạy chồng lên chính nó.
   - `ClaimApprovalApiIT`: E2 50 luồng × 2 claim → tổng chi đúng 8 triệu; idempotency; quyền theo scope và Fraud Score; CHECK hạn mức; **50 luồng cùng một hóa đơn trên hai hợp đồng → đúng 1 `APPROVED`, 1 `ClaimApproved`**, hạn mức bên thua không đổi.
-  - `ClaimSubmissionIT` (AI, Payment, endpoint token giả bằng `support/ServiceStubs`, JDK `HttpServer`): nộp → tự duyệt → `ClaimApproved`; hợp đồng client AI (token, `Content-Length`, body assess); 5 pod × 10 hồ sơ mỗi hồ sơ thẩm định và duyệt một lần; mất hạn giữ; AI 5xx rồi hồi; Payment 404 → `AWAITING_REVIEW`; người duyệt (thiếu số, quá trần, SIU, từ chối, replay, 409); trùng hóa đơn (nộp lại, hai hồ sơ cùng qua thẩm định), hóa đơn chưa xác minh không tự duyệt; proxy OCR và 410.
+  - `ClaimSubmissionIT` (AI, Payment, endpoint token giả bằng `support/ServiceStubs`, JDK `HttpServer`): nộp → tự duyệt → `ClaimApproved`; hợp đồng client AI (token, `Content-Length`, body assess); 5 pod × 10 hồ sơ mỗi hồ sơ thẩm định và duyệt một lần; mất hạn giữ; AI 5xx rồi hồi; Payment 404 → `AWAITING_REVIEW`; người duyệt (thiếu số, quá trần, SIU, từ chối, replay, 409, người nộp tự duyệt); trùng hóa đơn (nộp lại, hai hồ sơ cùng qua thẩm định), hóa đơn chưa xác minh không tự duyệt; proxy OCR và 410.
 - End-to-end với Payment thật: `tests/e2e` (`make e2e`), xem README ở đó. `ClaimSubmissionEndToEndIT` chạy hồ sơ nộp qua web H1 (tự duyệt), H5 (đặc trưng hành vi → người duyệt), nộp lại hóa đơn đã chi và một hóa đơn vào hai hợp đồng, với AI giả `E2eAiStub`; Policy lấy token ở endpoint token của `E2eIssuer`. Đổi hợp đồng client AI/Payment hay luồng hồ sơ thì chạy lại.

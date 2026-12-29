@@ -199,7 +199,8 @@ paths:
           theo hạn mức còn lại dưới khóa `policyId`, cùng transaction đổi hồ sơ sang APPROVED (hoặc REJECTED
           LIMIT_EXHAUSTED) và ghi outbox ClaimApproved.
 
-        Quyền: scope `claims:approve`; người duyệt = `sub` của JWT.
+        Quyền: scope `claims:approve`; người duyệt = `sub` của JWT và phải khác người nộp (`submittedBy`), cho cả duyệt
+        lẫn từ chối (ADR-0022).
       parameters:
         - $ref: '#/components/parameters/ClaimId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -219,7 +220,9 @@ paths:
         '400':
           description: VALIDATION_FAILED, INVALID_AMOUNT, INVALID_CLAIM_ID, INVALID_IDEMPOTENCY_KEY
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
-        '403': { description: Thiếu scope claims:approve }
+        '403':
+          description: Thiếu scope claims:approve (không có thân), hoặc CLAIM_SELF_REVIEW (người gọi chính là người nộp)
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '404':
           description: CLAIM_NOT_FOUND
           content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
@@ -242,11 +245,11 @@ paths:
         lưu claim, ghi outbox ClaimApproved (topic insurbank.claim.approved.v1). Hết hạn mức thì claim REJECTED
         (LIMIT_EXHAUSTED), vẫn trả 201 vì đó là một quyết định đã ghi.
 
-        Quyền: scope `claims:approve:auto` (tài khoản dịch vụ, chỉ fraudScore < 30, approvedBy = system:auto) hoặc
-        `claims:approve` (người duyệt, fraudScore < 60, approvedBy = sub của JWT). fraudScore >= 60 không duyệt được.
-        Người duyệt và tài khoản nhận tiền không nằm trong body: lấy từ JWT và từ hợp đồng.
+        Quyền: chỉ scope `claims:approve:auto` (tài khoản dịch vụ), fraudScore < 30, approvedBy = system:auto. Người
+        duyệt không gọi được endpoint này vì bên gọi tự khai số tiền và Fraud Score: họ quyết định hồ sơ do người khác
+        nộp, qua `/review` (ADR-0022). Tài khoản nhận tiền không nằm trong body, lấy từ hợp đồng.
 
-        Mỗi hóa đơn chỉ được chi một lần trên mọi hợp đồng (ADR-0017): `invoice` bắt buộc ở cả hai kênh. Hồ sơ không có
+        Mỗi hóa đơn chỉ được chi một lần trên mọi hợp đồng (ADR-0017): `invoice` bắt buộc. Hồ sơ không có
         hóa đơn điện tử phải nộp qua `POST /v1/claims`.
       parameters:
         - name: claimId
@@ -279,7 +282,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '403':
-          description: Token không có scope duyệt claim, hoặc MANUAL_APPROVAL_REQUIRED (kênh tự động gặp fraudScore 30-59)
+          description: Token không có scope `claims:approve:auto`, hoặc MANUAL_APPROVAL_REQUIRED (fraudScore 30-59)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }

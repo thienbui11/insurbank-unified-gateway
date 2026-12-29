@@ -53,11 +53,12 @@ A claim starts with a photo of an invoice. The model reads it and sorts its line
 | Why not call the bank inside the transaction? | A slow bank would hold every database connection, and a rollback does not bring money back | [0007](docs/adr/0007-auto-debit-two-short-transactions.md) |
 | What if the Redis lock is lost? | It only reduces contention. The unique index keeps the promise: 50 threads without the lock still debit once. While Redis is down, collection waits | [0006](docs/adr/0006-idempotency-and-locking.md) |
 | Can one invoice be paid under two policies? | Not if its number could be read. Two policies are two locks, so a unique index guards the invoice itself | [0017](docs/adr/0017-one-payout-per-invoice.md) |
+| Can one person submit a claim and approve it? | No, even with both roles. Policy compares the reviewer with the submitter, and a database constraint repeats the rule for old pods during a rollout | [0022](docs/adr/0022-submitter-never-decides-own-claim.md) |
 | Can the LLM approve a claim? | No. It returns no amount and no decision, and its own opinion adds at most 10 of 100 fraud points. Automatic approval also needs an invoice that matches the e-invoice registry | [0010](docs/adr/0010-deterministic-fraud-score.md) |
 | How do events change safely? | CI blocks changes the Schema Registry accepts, such as dropping the decimals of an amount: an old consumer would read 500,000 VND as 5,000 | [0019](docs/adr/0019-two-way-event-compatibility.md), [0020](docs/adr/0020-producers-write-with-their-own-schema.md) |
 | How is a bad release rolled back? | Only the pods go back. Every migration must work with the previous version of the code, so the database stays | [0021](docs/adr/0021-stateless-services-on-kubernetes.md) |
 
-All [21 decision records](docs/adr/README.md) and the other design documents are in Vietnamese.
+All [22 decision records](docs/adr/README.md) and the other design documents are in Vietnamese.
 
 ## What this is not
 

@@ -28,7 +28,7 @@ class MigrateDatabaseIT {
     void shouldMigrateEmptyDatabaseThenDoNothingOnTheNextRun() throws SQLException {
         migrate(POSTGRES.getJdbcUrl()); // main phải trả về: Job chỉ xong khi tiến trình thoát
 
-        assertThat(query("SELECT max(version::int) FROM policy.flyway_schema_history")).isEqualTo("7");
+        assertThat(query("SELECT max(version::int) FROM policy.flyway_schema_history")).isEqualTo("8");
         assertThat(query("SELECT count(*) FROM policy.flyway_schema_history WHERE NOT success")).isEqualTo("0");
         String applied = query("SELECT count(*) FROM policy.flyway_schema_history");
 

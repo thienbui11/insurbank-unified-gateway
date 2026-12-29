@@ -28,9 +28,10 @@ class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth.requestMatchers(
                                 "/actuator/health/**", "/actuator/info", "/actuator/prometheus")
                         .permitAll()
-                        // Duyệt chi: chỉ người duyệt hoặc tài khoản dịch vụ được cấp scope; controller chọn kênh
+                        // Chỉ tài khoản dịch vụ: bên gọi tự khai số tiền và Fraud Score. Người thì quyết định hồ sơ do
+                        // người khác nộp, qua /review (ADR-0022)
                         .requestMatchers(HttpMethod.POST, "/v1/claims/*/approval")
-                        .hasAnyAuthority("SCOPE_claims:approve", "SCOPE_claims:approve:auto")
+                        .hasAuthority("SCOPE_claims:approve:auto")
                         // Hồ sơ nộp qua web (Tuần 10): người nhập nộp, người duyệt quyết định
                         .requestMatchers(HttpMethod.POST, "/v1/claims")
                         .hasAuthority("SCOPE_claims:submit")

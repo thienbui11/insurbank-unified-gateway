@@ -137,11 +137,12 @@ async function api(path, options = {}) {
 async function problem(response) {
   if (response.status === 429) return '429: thao tác quá nhanh, thử lại sau vài giây (rate limit của Gateway)';
   if (response.status === 413) return '413: ảnh quá lớn (tối đa 5 MB)';
-  if (response.status === 403) return '403: tài khoản không có quyền cho thao tác này';
   try {
     const body = await response.json();
     return `${response.status} ${body.code || ''}: ${body.detail || body.title || ''}`.trim();
   } catch {
+    // Thiếu scope hoặc sai CSRF: 403 không có thân. 403 có mã (VD CLAIM_SELF_REVIEW) đã trả ở trên
+    if (response.status === 403) return '403: tài khoản không có quyền cho thao tác này';
     return `${response.status}: ${response.statusText}`;
   }
 }

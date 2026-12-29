@@ -43,7 +43,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 class ClaimApprovalApiIT extends AbstractPolicyIT {
 
     private static final String AUTO = ClaimController.SCOPE_APPROVE_AUTO;
-    private static final String MANUAL = ClaimController.SCOPE_APPROVE;
+    private static final String REVIEWER = "SCOPE_claims:approve";
     private static final String CLIENT = "claim-api";
 
     @Autowired
@@ -283,8 +283,8 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
     }
 
     @Test
-    @DisplayName("Người duyệt cũng không chi được hóa đơn đã chi; lỗi nêu mã claim cũ, không nêu số hóa đơn")
-    void shouldRefuseDuplicateInvoiceForReviewerToo() throws Exception {
+    @DisplayName("Hóa đơn đã chi: lỗi nêu mã claim cũ, không nêu số hóa đơn, không trừ hạn mức")
+    void shouldNameOnlyThePaidClaimWhenInvoiceIsDuplicated() throws Exception {
         String invoice = invoiceNo();
         String paid = claimId();
         mvc.perform(approve(paid, key(), body(e2Policy(), "INPATIENT", "5000000", "APPROVE", 0, invoice), AUTO))
@@ -292,7 +292,7 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
         UUID other = e2Policy();
 
         String problem = mvc.perform(approve(
-                        claimId(), key(), body(other, "INPATIENT", "5000000", "APPROVE", 40, invoice), MANUAL))
+                        claimId(), key(), body(other, "INPATIENT", "5000000", "APPROVE", 0, invoice), AUTO))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("DUPLICATE_INVOICE"))
                 .andReturn()
@@ -320,15 +320,15 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
     }
 
     @Test
-    @DisplayName("Thiếu hóa đơn, hoặc rỗng sau chuẩn hóa → 400 ở cả hai kênh: không có đường vòng qua kiểm trùng")
+    @DisplayName("Thiếu hóa đơn, hoặc rỗng sau chuẩn hóa → 400: không có đường vòng qua kiểm trùng")
     void shouldRequireInvoiceIdentity() throws Exception {
         UUID policy = e2Policy();
 
-        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0, null), MANUAL))
+        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0, null), AUTO))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.detail").value("Field không hợp lệ: invoice"));
-        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0, "---"), MANUAL))
+        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0, "---"), AUTO))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_INVOICE"));
         assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id = ?", policy)).isZero();
@@ -361,8 +361,20 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
     }
 
     @Test
-    @DisplayName("Fraud Score 30: kênh tự động bị từ chối (403), người duyệt thì được và claim ghi id người duyệt")
-    void shouldRequireHumanApproverFromFraudScoreThirty() throws Exception {
+    @DisplayName("Người duyệt không tự lập và chi claim ở đây được (ADR-0022): 403, kể cả hồ sơ sạch")
+    void shouldForbidPeopleFromApprovingClaimsTheyDescribeThemselves() throws Exception {
+        UUID policy = e2Policy();
+
+        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "APPROVE", 0), REVIEWER))
+                .andExpect(status().isForbidden());
+
+        assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id = ?", policy)).isZero();
+        assertThat(claimApprovedEvents(policy)).isZero();
+    }
+
+    @Test
+    @DisplayName("Fraud Score 30: kênh tự động bị từ chối (403), hồ sơ phải nộp qua web để người duyệt xem")
+    void shouldRequireHumanReviewFromFraudScoreThirty() throws Exception {
         insertHealthBenefitLimits();
         UUID policy = insertPolicy("ACTIVE", 30);
         String claim = claimId();
@@ -370,19 +382,18 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
         mvc.perform(approve(claim, key(), body(policy, "OUTPATIENT", "960000", "APPROVE", 30), AUTO))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("MANUAL_APPROVAL_REQUIRED"));
-
-        mvc.perform(approve(claim, key(), body(policy, "OUTPATIENT", "960000", "APPROVE", 30), MANUAL))
+        mvc.perform(approve(claim, key(), body(policy, "OUTPATIENT", "960000", "APPROVE", 29), AUTO))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.approvedBy").value("u-reviewer-07"))
+                .andExpect(jsonPath("$.approvedBy").value("system:auto"))
                 .andExpect(jsonPath("$.remainingLimit").doesNotExist());
     }
 
     @Test
-    @DisplayName("Fraud Score 60 → SIU, kể cả người duyệt")
+    @DisplayName("Fraud Score 60 → SIU")
     void shouldRefuseSiuCase() throws Exception {
         UUID policy = e2Policy();
 
-        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1350000", "APPROVE", 60), MANUAL))
+        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1350000", "APPROVE", 60), AUTO))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("SIU_REFERRAL_REQUIRED"));
     }
@@ -393,7 +404,7 @@ class ClaimApprovalApiIT extends AbstractPolicyIT {
     void shouldRejectNonApprovableAiDecision() throws Exception {
         UUID policy = e2Policy();
 
-        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "MANUAL_REVIEW", 10), MANUAL))
+        mvc.perform(approve(claimId(), key(), body(policy, "INPATIENT", "1000000", "MANUAL_REVIEW", 10), AUTO))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("AI_DECISION_NOT_APPROVABLE"));
     }
