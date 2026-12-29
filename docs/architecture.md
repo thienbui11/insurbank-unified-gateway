@@ -181,7 +181,7 @@ Key là `policyId` để sự kiện của cùng một hợp đồng vào cùng 
 - Gateway chuyển token người dùng xuống service (`TokenRelay`), service xác thực lại token (zero trust nội bộ) và tự kiểm scope (`claims:submit`, `claims:approve`). Scope chỉ cấp qua vai trò Keycloak.
 - Service gọi service bằng token client-credentials của chính mình (Policy → AI, Policy → Payment với scope `accounts:behavior:read`). AI Service không mở ra trình duyệt.
 - `client_id` của idempotency lấy từ claim JWT (`azp`/`sub`), không tin header do client tự gửi.
-- Không lưu PII thô: khách hàng chỉ là `customer_ref` (CIF), tài khoản là `debit_account_ref` (token).
+- Không lưu PII thô: khách hàng chỉ là `customer_ref` (CIF), tài khoản là `debit_account_ref` (token). Ngoại lệ có hạn: kết quả OCR nằm ở `ai_db` cho tới khi job dọn xóa, và số CCCD người mua trong đó không ra khỏi AI Service.
 - Chỉ dữ liệu giả lập được gửi lên Gemini free tier (ADR-0016): văn bản đi qua `infrastructure/pii/masking.py`; ảnh không che PII được nên phải mang nhãn PNG `data_class=SYNTHETIC`, ảnh không nhãn chỉ đọc bằng Ollama local.
 - Prompt injection: văn bản tự do trong hóa đơn nằm trong `free_text_notes`, được bọc trong thẻ `<untrusted_invoice_data>`; kết quả LLM bị chặn bởi kiểm tra cứng bằng code.
 - Lỗi trả về theo RFC 9457 `application/problem+json`, không lộ stack trace.

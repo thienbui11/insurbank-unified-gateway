@@ -288,8 +288,9 @@ def test_malformed_multipart_is_400_problem() -> None:
     _assert_problem(response, 400, "bad-request")
 
 
-def _process(repo: InMemoryJobs, image: bytes, golden: str) -> None:
-    spec = json.loads((_GOLDEN / f"{golden}.json").read_text(encoding="utf-8"))["invoice"]
+def _process(repo: InMemoryJobs, image: bytes, golden: str, **printed: Any) -> None:
+    """Chạy worker một lượt trên hóa đơn mẫu; `printed` thay vài trường như thể chúng in khác trên ảnh."""
+    spec = json.loads((_GOLDEN / f"{golden}.json").read_text(encoding="utf-8"))["invoice"] | printed
     extractor = FakeVisionExtractor({hashlib.sha256(image).hexdigest(): invoice_from_dict(spec)})
     process = ProcessOcrJob(
         repo,
@@ -326,6 +327,61 @@ def test_money_serialized_as_decimal_strings() -> None:
     assert body["result"]["review_required"] is True
     assert body["extractor"]["provider"] == "fake:PERFECT"
     assert body["completedAt"] is not None
+
+
+def test_result_never_carries_buyer_citizen_id() -> None:
+    """NĐ 70/2025 đưa CCCD người mua lên hóa đơn. Không bên gọi nào cần nên nó không ra khỏi service."""
+    citizen_id = "099912345678"
+    repo = InMemoryJobs()
+    client = TestClient(_app(repo))
+    image = _png()
+    job_id = UUID(_post(client, image).json()["jobId"])
+    _process(
+        repo,
+        image,
+        "H1",
+        buyer_citizen_id=citizen_id,
+        buyer_name=f"Trần Thị Bưởi, CCCD {citizen_id}",
+        diagnosis_or_damage=f"J18.9 Viêm phổi, bệnh nhân {citizen_id}",
+        free_text_notes=f"Người mua {citizen_id}. Tạm ứng 5.000.000 đồng ngày 03/11/2026.",
+        line_items=[{"description": f"Giường bệnh, BN {citizen_id}", "amount": "1200000000"}],
+    )
+
+    response = client.get(f"/v1/ocr/jobs/{job_id}")
+
+    assert citizen_id in json.dumps(repo.rows[job_id]["result"], ensure_ascii=False)  # model có đọc thấy
+    assert citizen_id not in response.text
+    extraction = response.json()["result"]["extraction"]
+    assert "buyer_citizen_id" not in extraction
+    assert extraction["buyer_name"] == "Trần Thị Bưởi, CCCD [ID_NUMBER]"
+    assert extraction["diagnosis_or_damage"] == "J18.9 Viêm phổi, bệnh nhân [ID_NUMBER]"
+    assert extraction["line_items"][0]["description"] == "Giường bệnh, BN [ID_NUMBER]"
+    assert extraction["line_items"][0]["amount"] == "1200000000"
+    # Số tiền và ngày trong ghi chú vẫn còn: người duyệt cần đọc chúng
+    assert extraction["free_text_notes"] == "Người mua [ID_NUMBER]. Tạm ứng 5.000.000 đồng ngày 03/11/2026."
+
+
+def test_masking_keeps_invoice_identity_and_large_amounts() -> None:
+    """Policy băm mã số thuế, ký hiệu, số hóa đơn để chống chi trùng: che nhầm là mất chốt đó (ADR-0017)."""
+    repo = InMemoryJobs()
+    client = TestClient(_app(repo))
+    image = _png()
+    job_id = _post(client, image).json()["jobId"]
+    household_tax_code = "099912345678"  # MST hộ kinh doanh là số định danh của chủ hộ
+    _process(
+        repo,
+        image,
+        "H1",
+        seller_tax_code=household_tax_code,
+        invoice_no="123456789",
+        total_amount="1200000000",
+    )
+
+    extraction = client.get(f"/v1/ocr/jobs/{job_id}").json()["result"]["extraction"]
+
+    assert extraction["seller_tax_code"] == household_tax_code
+    assert extraction["invoice_no"] == "123456789"
+    assert extraction["total_amount"] == "1200000000"
 
 
 def test_purged_job_returns_null_result_with_purged_at() -> None:

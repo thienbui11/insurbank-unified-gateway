@@ -9,6 +9,7 @@
 - Hexagonal: `domain/` là dataclass thuần (`@dataclass(frozen=True)`), không import FastAPI/Pydantic/LangChain/SQLAlchemy. Port là `typing.Protocol` trong `application/ports/`. Pydantic chỉ ở biên (`api/v1`, structured output LLM, `core/config`).
 - Tiền: `Decimal`, không `float`. Thời gian: `datetime` có tzinfo UTC.
 - Async I/O (FastAPI, SQLAlchemy async, httpx). Không gọi blocking trong event loop.
+- `GET /v1/ocr/jobs/{jobId}` không trả số CCCD người mua (`_public_extraction` trong `api/v1/schemas.py`): Policy chuyển nguyên kết quả tới trình duyệt. Thêm trường định danh người mua vào `InvoiceExtraction` thì bỏ hoặc che ở đó. Không che mã số thuế người bán, ký hiệu, số hóa đơn: Policy băm chúng để chống chi trùng (ADR-0017).
 - Log bằng `structlog`, có `correlation_id`; không log nội dung hóa đơn chưa che PII.
 
 ## LLM

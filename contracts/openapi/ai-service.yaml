@@ -346,6 +346,10 @@ components:
         Kết quả trích xuất (schema 2). Chép đúng chữ in, không tính, không sửa: trường không in trên ảnh là `null`.
         Mọi trường trừ `invoice_type` có thể `null`; trường bắt buộc theo loại chứng từ do bộ kiểm tra báo
         (finding `MISSING_REQUIRED_FIELD`), không do schema.
+
+        Số CCCD của người mua không có ở đây dù model đọc được: không bên gọi nào cần. Dãy số giống CCCD, số điện
+        thoại hay email nằm trong `buyer_name`, `diagnosis_or_damage`, `free_text_notes` và mô tả dòng được thay bằng
+        nhãn (`[ID_NUMBER]`, `[PHONE]`, `[EMAIL]`).
       required: [invoice_type]
       properties:
         invoice_type: { $ref: '#/components/schemas/InvoiceType' }
@@ -360,7 +364,6 @@ components:
         seller_tax_code: { type: [string, 'null'] }
         seller_address: { type: [string, 'null'] }
         buyer_name: { type: [string, 'null'] }
-        buyer_citizen_id: { type: [string, 'null'] }
         service_start: { type: [string, 'null'], format: date }
         service_end: { type: [string, 'null'], format: date }
         diagnosis_or_damage: { type: [string, 'null'] }

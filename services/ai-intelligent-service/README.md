@@ -48,7 +48,7 @@ design: [ADR-0016](../../docs/adr/0016-vision-ocr-fallback-and-async.md). The
 | Call | Result |
 | --- | --- |
 | `POST /v1/ocr/invoices` (multipart `image` PNG/JPEG ≤ 5 MB, `invoiceType`) | `202 {jobId, status}`, `Location: /v1/ocr/jobs/{jobId}`, `Retry-After: 5`; the same image from the same owner returns the existing job |
-| `GET /v1/ocr/jobs/{jobId}` | `200 {status, result, extractor, ...}`; another owner's job is `404` (no existence leak) |
+| `GET /v1/ocr/jobs/{jobId}` | `200 {status, result, extractor, ...}`; another owner's job is `404` (no existence leak). The buyer's citizen ID number is never returned: the field is dropped, and runs of nine or more digits, phone numbers and emails in the buyer name, diagnosis, notes and line descriptions are masked. An ID printed with spaces inside free text is not recognised |
 | Errors | RFC 9457 `application/problem+json`: `400` (malformed multipart), `401`, `404`, `411` (no `Content-Length`), `413`, `415`, `422` |
 
 - **Auth:** JWT bearer verified against the issuer's JWKS (`JWT_ISSUER_URI`, signature + `iss` + `exp`).
