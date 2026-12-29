@@ -1,0 +1,94 @@
+# Lỗ hổng đã xem xét và tạm chấp nhận (ADR-0024). Mã nào không có ở đây thì `make security-scan` đỏ.
+# Mỗi mục phải nói vì sao không chạm tới code của mình, hoặc ghi rõ CHẤP NHẬN RỦI RO, và phải có ngày hết hạn:
+# qua ngày đó mã lỗi hiện lại và phải xem lại từ đầu. Bắt đầu dùng một tính năng nêu ở đây thì xóa mục tương ứng.
+
+# --- Spring 6.2, Security 6.5, Cloud 4.3, Reactor 3.7: bản vá chỉ có ở nhánh của Spring Boot 4 (bản 6.2.20 cần hợp đồng hỗ trợ) ---
+
+[[IgnoredVulns]]
+id = "GHSA-qrf8-rpgm-gx6r" # CVE-2026-59414
+effectiveUntil = 2027-03-31
+reason = "Spring Boot: chỉ ảnh hưởng EndpointRequest và PathRequest. SecurityConfig của ba service liệt kê đường dẫn tường minh, không dùng hai lớp này."
+
+[[IgnoredVulns]]
+id = "GHSA-j9f9-w8pj-32f8" # CVE-2026-47890
+effectiveUntil = 2027-03-31
+reason = "Spring MVC/WebFlux: Server-Sent Events kèm view fragment. Không service nào có endpoint SSE."
+
+[[IgnoredVulns]]
+id = "GHSA-cqhh-73qg-8434" # CVE-2026-59313
+effectiveUntil = 2027-03-31
+reason = "Spring MVC: Server-Sent Events trong functional endpoint. Chỉ dùng @RestController, không có SSE."
+
+[[IgnoredVulns]]
+id = "GHSA-pc63-qcmh-9cmg" # CVE-2026-47884
+effectiveUntil = 2027-03-31
+reason = "Spring MVC: XsltView. Không service nào khai báo view resolver XSLT."
+
+[[IgnoredVulns]]
+id = "GHSA-9qf2-26p9-2q2q" # CVE-2026-47892
+effectiveUntil = 2027-03-31
+reason = "WebFlux: functional endpoint chạy trên DispatcherServlet. Gateway chạy trên Netty và không khai báo RouterFunction."
+
+[[IgnoredVulns]]
+id = "GHSA-vw3r-pj6g-mjg8" # CVE-2026-47893
+effectiveUntil = 2027-03-31
+reason = "WebFlux: lỗi lúc bắt tay WebSocket. Gateway tắt bộ lọc websocket-routing (application.yml), GatewayBffIT kiểm."
+
+[[IgnoredVulns]]
+id = "GHSA-53cv-4frm-9p27" # CVE-2026-47889
+effectiveUntil = 2027-03-31
+reason = "Spring Web: bộ nối Jetty 12. Gateway chạy trên Netty."
+
+[[IgnoredVulns]]
+id = "GHSA-549f-4rpc-3rw9" # CVE-2026-59281
+effectiveUntil = 2027-03-31
+reason = "Spring Web: lỗi binding hiện trong HTML khi bật htmlEscape. Không bật; ProblemDetailsHandler trả JSON."
+
+[[IgnoredVulns]]
+id = "GHSA-96vf-qc2m-7q49" # CVE-2026-59282
+effectiveUntil = 2027-03-31
+reason = "Spring Beans: data binding theo tên thuộc tính do client gửi. Controller chỉ nhận @RequestBody, @RequestPart, @RequestParam, không có @ModelAttribute."
+
+[[IgnoredVulns]]
+id = "GHSA-jvvm-h938-83p5" # CVE-2026-59273
+effectiveUntil = 2027-03-31
+reason = "Spring Security: ELRequestMatcher. Không dùng, và không có data binding vào bean kiểu này."
+
+[[IgnoredVulns]]
+id = "GHSA-vj7f-9q44-g5xv" # CVE-2026-59276
+effectiveUntil = 2027-03-31
+reason = "Spring Security: so sánh chuỗi không đều thời gian trong DigestAuthenticationFilter, KeyBasedPersistenceTokenService, InMemoryOAuth2AuthorizationService và encoder Password4j. Không dùng lớp nào trong số đó."
+
+[[IgnoredVulns]]
+id = "GHSA-9w5v-hq8q-c6h7" # CVE-2026-59284
+effectiveUntil = 2027-03-31
+reason = "Spring Cloud: /actuator/env cho ghi. Gateway chỉ mở health, info, prometheus."
+
+[[IgnoredVulns]]
+id = "GHSA-5jp2-w3vg-5w3x" # CVE-2026-47863
+effectiveUntil = 2027-03-31
+reason = "Reactor: Flux.bufferTimeout với fairBackpressure. Không code nào gọi, kể cả thư viện trong jar."
+
+[[IgnoredVulns]]
+id = "GHSA-p9xf-3946-vr35" # CVE-2026-47857
+effectiveUntil = 2027-03-31
+reason = "Reactor: Flux.windowTimeout với fairBackpressure. Không code nào gọi, kể cả thư viện trong jar."
+
+# --- Kafka: bản vá chỉ có ở 4.x, spring-kafka 3.3 đi cùng kafka-clients 3.9 ---
+
+[[IgnoredVulns]]
+id = "GHSA-7xcv-9qfj-9q57" # CVE-2026-111115
+effectiveUntil = 2027-03-31
+reason = "Lỗi của broker khi đọc request. Service chỉ dùng phần client, và chỉ nối tới broker của mình."
+
+[[IgnoredVulns]]
+id = "GHSA-ppj6-m59w-vr92" # CVE-2026-111108
+effectiveUntil = 2027-03-31
+reason = "Lỗi của broker khi đọc request. Service chỉ dùng phần client, và chỉ nối tới broker của mình."
+
+# --- Python: chưa có bản phát hành nào vá ---
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9" # CVE-2026-137940
+effectiveUntil = 2027-03-31
+reason = "Pillow: ImageMath. Chỉ có trong nhóm datagen (sinh dữ liệu giả lập), không có trong image, và không dùng module này."
