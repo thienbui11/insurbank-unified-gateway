@@ -8,7 +8,7 @@
 
 **Công nghệ:** HTML/CSS/JavaScript thuần, Canvas 2D, `node --test` (Node 24 trên CI, Node 26 trên máy Thien), Playwright 1.65.3 có sẵn trong nhóm `datagen` của AI Service, JUnit 5. Thêm một action: `actions/setup-node@v7`.
 
-**Trạng thái:** chờ Thien duyệt.
+**Trạng thái:** Thien duyệt kế hoạch này ngày 29/12/2026, làm native.
 
 **Thiết kế (duyệt 29/12/2026):** [2026-12-29-claim-page-design.md](2026-12-29-claim-page-design.md).
 
