@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "services/api-gateway/**"
+      - "mock-data/claims/golden_cases.json"   # hồ sơ mẫu của trang web phải khớp số tiền ở đây
       - "infra/keycloak/**"
       - "infra/docker/**"                 # job image khởi động service bằng Compose
       - ".env.example"
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - "services/api-gateway/**"
+      - "mock-data/claims/golden_cases.json"   # hồ sơ mẫu của trang web phải khớp số tiền ở đây
       - "infra/keycloak/**"
       - "infra/docker/**"                 # job image khởi động service bằng Compose
       - ".env.example"
@@ -43,6 +45,12 @@ jobs:
           # Khóa cache = hash các pom.xml dưới đây. Mặc định là mọi pom.xml trong repo, khi đó
           # các workflow Java chung một khóa: job xong trước lưu cache của nó, job khác thiếu mãi.
           cache-dependency-path: services/api-gateway/pom.xml
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false      # trang web không có package.json
+      - name: Test JavaScript của trang web
+        run: make web-test
       - name: Build, unit test (realm Keycloak), IT (Redis Testcontainers, Keycloak giả)
         run: mvn -B -f services/api-gateway/pom.xml verify
 

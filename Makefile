@@ -5,7 +5,7 @@ COMPOSE = docker compose -f infra/docker/docker-compose.yml --env-file $(ENV_FIL
 PROMTOOL = $(COMPOSE) run --rm --no-deps -T --entrypoint promtool prometheus
 PYTHON ?= python
 
-.PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
+.PHONY: help web-test infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
         contracts-test image-smoke image-smoke-logs image-smoke-down k8s-test k8s-up k8s-images \
         k8s-deploy k8s-check k8s-scenarios k8s-logs k8s-down \
         build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
@@ -40,6 +40,9 @@ observability-test: ## Test rule cảnh báo, kiểm dashboard và runbook (cầ
 	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
 	$(PROMTOOL) check rules /etc/prometheus/rules/insurbank.yml
 	$(PROMTOOL) test rules /etc/prometheus/tests/insurbank_test.yml
+
+web-test: ## Test JavaScript của trang web (cần Node 22 trở lên, không cần Docker)
+	node --test "services/api-gateway/src/test/web/*.test.mjs"
 
 contracts-test: ## So hợp đồng sự kiện với origin/main (không cần Docker)
 	$(PYTHON) -m unittest discover -s contracts

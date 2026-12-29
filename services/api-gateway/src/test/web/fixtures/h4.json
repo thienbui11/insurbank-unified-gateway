@@ -1,0 +1,289 @@
+{
+  "claim": {
+    "claimId": "CLM-2026-F0CE339C6655",
+    "policyId": "0193f000-0000-7000-8000-000000000104",
+    "benefit": "INPATIENT",
+    "eventDate": "2026-10-11",
+    "invoiceType": "HOSPITAL",
+    "status": "REJECTED",
+    "submittedBy": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a01",
+    "attempts": 0,
+    "nextAttemptAt": null,
+    "failureCode": null,
+    "rejectionReason": "REVIEWER_REJECTED",
+    "behaviorStatus": "PROVIDED",
+    "invoice": {
+      "check": "UNVERIFIED",
+      "duplicateOfClaimId": null
+    },
+    "assessment": {
+      "assessmentId": "01a2bab3-c344-7305-92f8-f689b9f06132",
+      "decision": "SIU_REFERRAL",
+      "claimedAmount": {
+        "amount": "42250000.00",
+        "currency": "VND"
+      },
+      "coveredAmount": {
+        "amount": "12250000.00",
+        "currency": "VND"
+      },
+      "approvedAmount": {
+        "amount": "0.00",
+        "currency": "VND"
+      },
+      "fraudScore": 70,
+      "citedClauses": [
+        "SK-6.1",
+        "SK-6.3"
+      ],
+      "report": {
+        "audit": {
+          "model": "ollama/qwen3-vl:4b-instruct@84f7ed8042fa",
+          "status": "ACCEPTED",
+          "problem": null,
+          "promptVersion": "claim_audit.v1",
+          "contextClauses": [
+            "SK-5.1",
+            "SK-5.2",
+            "SK-5.3",
+            "SK-3.1",
+            "SK-6.2",
+            "SK-4.1"
+          ],
+          "narrativeReason": "Không thấy điểm bất thường"
+        },
+        "fraud": {
+          "score": 70,
+          "routing": "SIU_REFERRAL",
+          "signals": [
+            {
+              "code": "SUM_MISMATCH",
+              "weight": 30,
+              "evidence": "Tổng tiền không khớp (total_amount: tính lại 12.250.000, in 42.250.000)"
+            },
+            {
+              "code": "EINVOICE_MISMATCH",
+              "weight": 25,
+              "evidence": "Tra cứu hóa đơn điện tử cho thấy dữ liệu khác bản đã đăng ký"
+            },
+            {
+              "code": "PRICE_INFLATION",
+              "weight": 15,
+              "evidence": "Đơn giá vượt 2 lần tham chiếu: dòng 3 (mã phân loại MED-CEF-1G): đơn giá 145.000 gấp 3,2 lần giá tham chiếu 45.000"
+            }
+          ]
+        },
+        "lines": [
+          {
+            "index": 0,
+            "category": "ROOM",
+            "itemCode": "MED-ROOM-STD",
+            "codeSource": "CLASSIFIED",
+            "description": "Giường bệnh thường",
+            "claimedAmount": "7500000",
+            "coveredAmount": "7500000",
+            "exclusionClauseId": null
+          },
+          {
+            "index": 1,
+            "category": "OTHER",
+            "itemCode": "MED-BLOOD",
+            "codeSource": "CLASSIFIED",
+            "description": "Xét nghiệm NS1, công thức máu",
+            "claimedAmount": "2100000",
+            "coveredAmount": "2100000",
+            "exclusionClauseId": null
+          },
+          {
+            "index": 2,
+            "category": "OTHER",
+            "itemCode": "MED-CEF-1G",
+            "codeSource": "CLASSIFIED",
+            "description": "Ceftriaxone 1g",
+            "claimedAmount": "1450000",
+            "coveredAmount": "1450000",
+            "exclusionClauseId": null
+          },
+          {
+            "index": 3,
+            "category": "OTHER",
+            "itemCode": "MED-IV",
+            "codeSource": "CLASSIFIED",
+            "description": "Dịch truyền",
+            "claimedAmount": "1200000",
+            "coveredAmount": "1200000",
+            "exclusionClauseId": null
+          }
+        ],
+        "claimId": "CLM-2026-F0CE339C6655",
+        "reasons": [
+          {
+            "code": "FRAUD_SIU_REFERRAL",
+            "detail": "Fraud Score 70 từ ngưỡng 60",
+            "clauseId": null
+          },
+          {
+            "code": "SUM_MISMATCH",
+            "detail": "Tổng tiền không khớp (total_amount: tính lại 12.250.000, in 42.250.000)",
+            "clauseId": null
+          },
+          {
+            "code": "EINVOICE_MISMATCH",
+            "detail": "Tra cứu hóa đơn điện tử cho thấy dữ liệu khác bản đã đăng ký",
+            "clauseId": "SK-6.1"
+          },
+          {
+            "code": "PRICE_INFLATION",
+            "detail": "Đơn giá vượt 2 lần tham chiếu: dòng 3 (mã phân loại MED-CEF-1G): đơn giá 145.000 gấp 3,2 lần giá tham chiếu 45.000",
+            "clauseId": "SK-6.3"
+          }
+        ],
+        "currency": "VND",
+        "decision": "SIU_REFERRAL",
+        "ocrJobId": "01a2baa9-8661-7a07-9c9b-959d76635bdb",
+        "claimKind": "INPATIENT",
+        "createdAt": "2026-12-28T03:31:12.836146Z",
+        "adjustments": [],
+        "assessmentId": "01a2bab3-c344-7305-92f8-f689b9f06132",
+        "citedClauses": [
+          "SK-6.1",
+          "SK-6.3"
+        ],
+        "claimedAmount": "42250000",
+        "coveredAmount": "12250000",
+        "approvedAmount": "0",
+        "customerAction": null,
+        "productVersion": "SK-2026.1",
+        "customerMessage": "Hồ sơ cần được xác minh bổ sung trước khi xử lý. Chúng tôi sẽ liên hệ Quý khách nếu cần thêm giấy tờ."
+      }
+    },
+    "reviewedBy": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02",
+    "decidedAt": "2026-12-28T03:54:54.012582Z",
+    "decision": null,
+    "createdAt": "2026-12-28T03:20:01.766326Z",
+    "updatedAt": "2026-12-28T03:54:54.012582Z"
+  },
+  "ocr": {
+    "jobId": "01a2baa9-8661-7a07-9c9b-959d76635bdb",
+    "status": "SUCCEEDED",
+    "createdAt": "2026-12-28T03:20:01.889017Z",
+    "completedAt": "2026-12-28T03:29:34.313705Z",
+    "failureReason": null,
+    "purgedAt": null,
+    "result": {
+      "extraction": {
+        "currency": "VND",
+        "subtotal": "12250000",
+        "buyer_name": "Lê Thị Hoa",
+        "invoice_no": "00004519",
+        "issue_date": "2026-10-16",
+        "line_items": [
+          {
+            "unit": "ngày",
+            "amount": "7500000",
+            "quantity": 5,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "1500000",
+            "description": "Giường bệnh thường"
+          },
+          {
+            "unit": "lần",
+            "amount": "2100000",
+            "quantity": 1,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "2100000",
+            "description": "Xét nghiệm NS1, công thức máu"
+          },
+          {
+            "unit": "lọ",
+            "amount": "1450000",
+            "quantity": 10,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "145000",
+            "description": "Ceftriaxone 1g"
+          },
+          {
+            "unit": "lần",
+            "amount": "1200000",
+            "quantity": 1,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "1200000",
+            "description": "Dịch truyền"
+          }
+        ],
+        "vat_amount": "0",
+        "lookup_code": "BT2026-M2P8A4",
+        "seller_name": "Bệnh viện Binh Tâm",
+        "service_end": "2026-10-16",
+        "invoice_type": "HOSPITAL",
+        "plate_number": null,
+        "total_amount": "42250000",
+        "service_start": "2026-10-11",
+        "invoice_symbol": "1C26TBT",
+        "seller_address": "205 Đường Sông Nhuệ, Phường Binh Tâm, TP. Hồ Chí Minh",
+        "amount_in_words": "Mười hai triệu hai trăm năm mươi nghìn đồng",
+        "free_text_notes": null,
+        "seller_tax_code": "0318765432",
+        "buyer_citizen_id": null,
+        "tax_authority_code": "00559F5D180AFB4FBE41196AA4E0BE70F",
+        "diagnosis_or_damage": "A97.0 Sốt xuất huyết Dengue"
+      },
+      "findings": [
+        {
+          "code": "TOTAL_MISMATCH",
+          "field": "total_amount",
+          "expected": "12250000",
+          "actual": "42250000"
+        },
+        {
+          "code": "AMOUNT_WORDS_DIGITS_MISMATCH",
+          "field": "amount_in_words",
+          "expected": "42250000",
+          "actual": "12250000"
+        },
+        {
+          "code": "EINVOICE_MISMATCH",
+          "field": "total_amount",
+          "expected": "12250000",
+          "actual": "42250000"
+        }
+      ],
+      "verification": {
+        "status": "MISMATCH",
+        "mismatched_fields": [
+          "total_amount"
+        ]
+      },
+      "field_confidence": {
+        "subtotal": null,
+        "buyer_name": null,
+        "invoice_no": null,
+        "issue_date": null,
+        "vat_amount": null,
+        "total_amount": null,
+        "invoice_symbol": null,
+        "amount_in_words": null,
+        "seller_tax_code": null
+      },
+      "confidence_table": null,
+      "review_required": true,
+      "review_reasons": [
+        "TOTAL_MISMATCH",
+        "AMOUNT_WORDS_DIGITS_MISMATCH",
+        "EINVOICE_MISMATCH"
+      ]
+    },
+    "extractor": {
+      "provider": "ollama",
+      "model": "qwen3-vl:4b-instruct",
+      "modelDigest": "84f7ed8042fa7cdbd902f7dcb7d0370e032095047cc3244179f263b77b5bc318",
+      "promptVersion": "v3",
+      "fallbackReason": null
+    }
+  },
+  "payout": null
+}
