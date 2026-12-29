@@ -4,6 +4,8 @@
 
 - cây JSON thuần (dict/list/str/int/bool/None), khóa snake_case; API đổi sang camelCase ở biên;
 - tiền là chuỗi thập phân (`decimal_string`), không bao giờ là số thực;
+- không có số giấy tờ của người mua: Policy lưu báo cáo và hiện cho người duyệt, cả hai nơi đều giữ lâu dài.
+  Che ở đây chứ không trước khi thẩm định: luật của domain đọc mô tả dòng như in trên hóa đơn;
 - giữ đủ lý do, điều chỉnh tiền, tín hiệu và vết kiểm toán LLM để giải thích lại quyết định sau này.
 """
 
@@ -12,6 +14,7 @@ from typing import Final
 
 from insurbank_ai.application.claim.assess_claim import AssessClaimResult
 from insurbank_ai.application.ocr.codec import decimal_string
+from insurbank_ai.domain.pii.masking import mask_pii
 
 CURRENCY: Final = "VND"
 
@@ -20,9 +23,21 @@ def _money(value: Decimal | None) -> str | None:
     return None if value is None else decimal_string(value)
 
 
-def assessment_record(result: AssessClaimResult) -> dict[str, object]:
+def assessment_record(result: AssessClaimResult, buyer_citizen_id: str | None = None) -> dict[str, object]:
     assessment = result.assessment
     coverage = assessment.coverage
+    descriptions = {
+        line.description: mask_pii(line.description, buyer_citizen_id)
+        for line in (() if coverage is None else coverage.lines)
+        if line.description
+    }
+
+    def detail(text: str) -> str:
+        """Câu giải thích có trích mô tả dòng. Chỉ thay đúng đoạn trích: câu còn có mã hồ sơ và số tiền."""
+        for printed, masked in sorted(descriptions.items(), key=lambda item: -len(item[0])):
+            text = text.replace(printed, masked)
+        return text
+
     fraud = assessment.fraud
     audit = result.audit
     return {
@@ -44,7 +59,8 @@ def assessment_record(result: AssessClaimResult) -> dict[str, object]:
             ],
         },
         "reasons": [
-            {"code": str(r.code), "clause_id": r.clause_id, "detail": r.detail} for r in assessment.reasons
+            {"code": str(r.code), "clause_id": r.clause_id, "detail": detail(r.detail)}
+            for r in assessment.reasons
         ],
         "cited_clauses": list(assessment.cited_clauses),
         "lines": []
@@ -52,7 +68,7 @@ def assessment_record(result: AssessClaimResult) -> dict[str, object]:
         else [
             {
                 "index": line.index,
-                "description": line.description,
+                "description": descriptions.get(line.description or "", line.description),
                 "claimed_amount": decimal_string(line.claimed),
                 "covered_amount": decimal_string(line.covered),
                 "item_code": line.item_code,
@@ -65,7 +81,8 @@ def assessment_record(result: AssessClaimResult) -> dict[str, object]:
         "adjustments": []
         if coverage is None
         else [
-            {"code": a.code.value, "clause_id": a.clause_id, "detail": a.detail} for a in coverage.adjustments
+            {"code": a.code.value, "clause_id": a.clause_id, "detail": detail(a.detail)}
+            for a in coverage.adjustments
         ],
         "customer_action": None if assessment.customer_action is None else assessment.customer_action.value,
         "customer_message": assessment.customer_message,

@@ -165,7 +165,8 @@ paths:
       summary: Kết quả OCR của hồ sơ, đọc thẳng từ AI Service (Policy không lưu)
       description: |
         Proxy `GET /v1/ocr/jobs/{jobId}` của AI Service bằng token dịch vụ của Policy; body là `OcrJob` của
-        `ai-service.yaml`. JSON OCR có tên người mua, địa chỉ: Policy không lưu, chỉ chuyển tiếp khi được hỏi.
+        `ai-service.yaml`. JSON OCR có tên người mua (số CCCD đã được AI Service bỏ): Policy không lưu,
+        chỉ chuyển tiếp khi được hỏi.
       parameters:
         - $ref: '#/components/parameters/ClaimId'
       responses:

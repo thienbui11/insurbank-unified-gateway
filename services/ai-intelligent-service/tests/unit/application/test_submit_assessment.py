@@ -5,7 +5,7 @@ Thiết kế tuần 8, mục 12.
 
 import dataclasses
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -88,6 +88,20 @@ async def test_assesses_the_ocr_result_and_stores_the_record() -> None:
     assert saved.currency == "VND"
     assert (saved.audit_status, saved.model, saved.prompt_version) == ("ACCEPTED", "answer-key", "golden")
     assert saved.fraud_score == 0
+
+
+async def test_stored_report_hides_the_id_number_read_from_the_invoice() -> None:
+    """In cách chữ số mà mẫu chung không nhận ra: chỉ che được nhờ số model đã đọc ở ô riêng."""
+    command = assessment_command(_case("H2"))
+    first, *rest = command.invoice.line_items
+    line = dataclasses.replace(first, description="Khám bệnh BN 09.99.12.34.56.78")
+    invoice = dataclasses.replace(command.invoice, line_items=(line, *rest), buyer_citizen_id="099912345678")
+    s = Setup("H2", result=ocr_result(dataclasses.replace(command, invoice=invoice)))
+
+    outcome = await s.submit(s.request())
+
+    lines = cast(list[dict[str, Any]], outcome.stored.result["lines"])
+    assert lines[0]["description"] == "Khám bệnh BN [ID_NUMBER]"
 
 
 async def test_data_class_comes_from_the_ocr_job_not_the_client() -> None:
