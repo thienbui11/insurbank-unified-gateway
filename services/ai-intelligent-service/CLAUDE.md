@@ -9,14 +9,14 @@
 - Hexagonal: `domain/` là dataclass thuần (`@dataclass(frozen=True)`), không import FastAPI/Pydantic/LangChain/SQLAlchemy. Port là `typing.Protocol` trong `application/ports/`. Pydantic chỉ ở biên (`api/v1`, structured output LLM, `core/config`).
 - Tiền: `Decimal`, không `float`. Thời gian: `datetime` có tzinfo UTC.
 - Async I/O (FastAPI, SQLAlchemy async, httpx). Không gọi blocking trong event loop.
-- `GET /v1/ocr/jobs/{jobId}` không trả số CCCD người mua (`_public_extraction` trong `api/v1/schemas.py`): Policy chuyển nguyên kết quả tới trình duyệt. Thêm trường định danh người mua vào `InvoiceExtraction` thì bỏ hoặc che ở đó. Không che mã số thuế người bán, ký hiệu, số hóa đơn: Policy băm chúng để chống chi trùng (ADR-0017).
+- `GET /v1/ocr/jobs/{jobId}` không trả số CCCD người mua (`_public_result` trong `api/v1/schemas.py`) và báo cáo thẩm định cũng không chứa (`application/claim/record.py`): Policy chuyển nguyên cả hai tới trình duyệt và lưu báo cáo lâu dài. Trường mới của hóa đơn mặc định bị che; chỉ thêm vào `_AS_PRINTED` khi bên gọi cần nguyên văn. Mã số thuế người bán, ký hiệu, số hóa đơn phải nguyên văn: Policy băm chúng để chống chi trùng (ADR-0017).
 - Log bằng `structlog`, có `correlation_id`; không log nội dung hóa đơn chưa che PII.
 
 ## LLM
 
 - Mọi model nằm sau port: `VisionExtractorPort`, `ChatLLMPort`. Chọn bằng `VISION_PROVIDER` và `CHAT_PROVIDER` (`gemini` | `ollama` | `fake`). Test và CI luôn dùng `fake`.
 - Chat đi cùng chuỗi dự phòng như vision (`FallbackChatLLM`): Gemini chỉ khi `ChatRequest.data_class` là `SYNTHETIC`, và `GeminiChatLLM` tự kiểm lại. Kiểm model Ollama (thinking, digest ghim) dùng chung `ollama_model.OllamaModelGuard`.
-- **Chỉ dữ liệu giả lập được lên Gemini free tier** (ADR-0016). Văn bản luôn qua `infrastructure/pii/masking.py`. Ảnh không che PII được, nên thay bằng **cổng nhãn**: chỉ PNG có chunk tEXt `data_class=SYNTHETIC` mới được gửi Gemini, ảnh khác chỉ đọc bằng Ollama local.
+- **Chỉ dữ liệu giả lập được lên Gemini free tier** (ADR-0016). Văn bản luôn qua `domain/pii/masking.py`. Ảnh không che PII được, nên thay bằng **cổng nhãn**: chỉ PNG có chunk tEXt `data_class=SYNTHETIC` mới được gửi Gemini, ảnh khác chỉ đọc bằng Ollama local.
   - Cổng có hai lớp có chủ ý: `FallbackVisionExtractor` định tuyến theo nhãn, và `GeminiVisionExtractor` tự kiểm lại nhãn trên chính byte sắp gửi. Không bao giờ dựng Gemini trần ngoài chuỗi dự phòng; runtime chỉ dựng extractor qua `infrastructure/llm/factory.py` (`fake` chỉ dựng trong lifespan cho test/dev).
   - Nhãn ai cũng giả được: cổng chống gửi nhầm, không chống người cố tình.
 - **Đo lời gọi model** (`infrastructure/llm/metered.py`, `metrics.py`): `factory.py` bọc từng adapter trước khi đưa vào chuỗi dự phòng, `metrics` là tham số bắt buộc. Lớp bọc phải chuyển tiếp `check_ready()`, nếu không bước kiểm model lúc khởi động bị bỏ qua mà không ai báo. Lời gọi bị hủy vì quá `CLAIM_AUDIT_TIMEOUT_SECONDS` là `CancelledError`, không phải `Exception`, và được đếm là `cancelled`.

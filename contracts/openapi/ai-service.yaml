@@ -347,9 +347,9 @@ components:
         Mọi trường trừ `invoice_type` có thể `null`; trường bắt buộc theo loại chứng từ do bộ kiểm tra báo
         (finding `MISSING_REQUIRED_FIELD`), không do schema.
 
-        Số CCCD của người mua không có ở đây dù model đọc được: không bên gọi nào cần. Dãy số giống CCCD, số điện
-        thoại hay email nằm trong `buyer_name`, `diagnosis_or_damage`, `free_text_notes` và mô tả dòng được thay bằng
-        nhãn (`[ID_NUMBER]`, `[PHONE]`, `[EMAIL]`).
+        Số CCCD của người mua không có ở đây dù model đọc được: không bên gọi nào cần. Trong mọi trường chữ, trừ định
+        danh hóa đơn và mã số thuế người bán, số đó cùng dãy số giống CCCD, số điện thoại, email được thay bằng nhãn
+        (`[ID_NUMBER]`, `[PHONE]`, `[EMAIL]`). Số model không đọc được vào ô riêng mà in theo kiểu lạ có thể sót.
       required: [invoice_type]
       properties:
         invoice_type: { $ref: '#/components/schemas/InvoiceType' }

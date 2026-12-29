@@ -10,9 +10,10 @@ import json
 import struct
 import zlib
 from collections.abc import Iterator
+from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,7 +22,9 @@ from fastapi.testclient import TestClient
 
 from insurbank_ai.api.v1.auth import current_owner
 from insurbank_ai.api.v1.ocr import get_job_repository, get_submit_job
+from insurbank_ai.api.v1.schemas import OcrJobOut
 from insurbank_ai.application.ocr.codec import invoice_from_dict
+from insurbank_ai.application.ocr.data_class import DataClass
 from insurbank_ai.application.ocr.process_job import ProcessOcrJob
 from insurbank_ai.application.ocr.submit_job import SubmitOcrJob
 from insurbank_ai.application.ports.ocr_jobs import (
@@ -35,6 +38,7 @@ from insurbank_ai.application.ports.ocr_jobs import (
     Owner,
 )
 from insurbank_ai.core.config import Settings
+from insurbank_ai.domain.invoice.extraction import InvoiceExtraction, LineItem
 from insurbank_ai.infrastructure.einvoice.json_registry import JsonEInvoiceRegistry
 from insurbank_ai.infrastructure.fakes.fake_vision_extractor import FakeVisionExtractor
 from insurbank_ai.main import create_app
@@ -359,6 +363,40 @@ def test_result_never_carries_buyer_citizen_id() -> None:
     assert extraction["line_items"][0]["amount"] == "1200000000"
     # Số tiền và ngày trong ghi chú vẫn còn: người duyệt cần đọc chúng
     assert extraction["free_text_notes"] == "Người mua [ID_NUMBER]. Tạm ứng 5.000.000 đồng ngày 03/11/2026."
+
+
+def test_every_text_field_is_masked_unless_listed() -> None:
+    """Trường mới của hóa đơn mặc định bị che; muốn trả nguyên văn thì khai báo ở đây và ở schema."""
+    as_printed = {
+        "invoice_type", "invoice_symbol", "invoice_no", "lookup_code", "tax_authority_code",
+        "seller_tax_code", "issue_date", "service_start", "service_end",
+        "subtotal", "vat_amount", "total_amount", "currency",
+        "quantity", "unit_price", "amount", "vat_rate",
+    }  # fmt: skip
+    citizen_id = "099912345678"
+    head = {f.name: citizen_id for f in fields(InvoiceExtraction) if f.name != "line_items"}
+    line = {f.name: citizen_id for f in fields(LineItem)}
+    stored = {
+        "extraction": {**head, "line_items": [line]},
+        "findings": [],
+        "verification": {"status": "UNAVAILABLE", "mismatched_fields": []},
+        "field_confidence": {},
+        "confidence_table": None,
+        "review_required": True,
+        "review_reasons": [],
+    }
+    view = JobView(
+        id=uuid4(), status=JobStatus.SUCCEEDED, created_at=_NOW, completed_at=_NOW, failure_reason=None,
+        purged_at=None, result=stored, extractor=None, data_class=DataClass.SYNTHETIC,
+    )  # fmt: skip
+
+    out = OcrJobOut.from_view(view).result
+
+    assert out is not None
+    public_line = cast(list[dict[str, Any]], out.extraction["line_items"])[0]
+    public = {k: v for k, v in out.extraction.items() if k != "line_items"} | public_line
+    assert {name for name, value in public.items() if value == citizen_id} == as_printed
+    assert (head | line).keys() - public.keys() == {"buyer_citizen_id"}
 
 
 def test_masking_keeps_invoice_identity_and_large_amounts() -> None:

@@ -14,6 +14,7 @@ uv run uvicorn insurbank_ai.main:app --reload --port 8083
 ```text
 src/insurbank_ai/
 ├── domain/            # plain dataclasses: Invoice, Claim, FraudSignal (deterministic scoring rules)
+│   └── pii/           # masking before text goes to an LLM or leaves the service
 ├── application/
 │   ├── ports/         # VisionExtractorPort, ChatLLMPort, PolicyRuleRetrieverPort, ...
 │   ├── ocr/           # Module 1
@@ -24,7 +25,6 @@ src/insurbank_ai/
 │   ├── vectorstore/   # clause store, lexical / vector retrievers, embedding store
 │   ├── persistence/   # SQLAlchemy 2.0 async
 │   ├── messaging/     # empty, reserved for Module 3
-│   ├── pii/           # masking before anything is sent to an LLM
 │   └── fakes/         # fake adapters for tests/CI
 ├── api/v1/            # routers + Pydantic schemas (HTTP boundary only)
 ├── core/              # config, logging
@@ -48,7 +48,7 @@ design: [ADR-0016](../../docs/adr/0016-vision-ocr-fallback-and-async.md). The
 | Call | Result |
 | --- | --- |
 | `POST /v1/ocr/invoices` (multipart `image` PNG/JPEG ≤ 5 MB, `invoiceType`) | `202 {jobId, status}`, `Location: /v1/ocr/jobs/{jobId}`, `Retry-After: 5`; the same image from the same owner returns the existing job |
-| `GET /v1/ocr/jobs/{jobId}` | `200 {status, result, extractor, ...}`; another owner's job is `404` (no existence leak). The buyer's citizen ID number is never returned: the field is dropped, and runs of nine or more digits, phone numbers and emails in the buyer name, diagnosis, notes and line descriptions are masked. An ID printed with spaces inside free text is not recognised |
+| `GET /v1/ocr/jobs/{jobId}` | `200 {status, result, extractor, ...}`; another owner's job is `404` (no existence leak). The buyer's citizen ID number is not returned: the field is dropped, and every text field is masked except the seller, invoice and money fields Policy needs. Masking covers the number the model read, however it is spaced, and other ID-like numbers, phone numbers and emails. An ID the model did not read into its own field and that is printed in an unusual layout can still slip through |
 | Errors | RFC 9457 `application/problem+json`: `400` (malformed multipart), `401`, `404`, `411` (no `Content-Length`), `413`, `415`, `422` |
 
 - **Auth:** JWT bearer verified against the issuer's JWKS (`JWT_ISSUER_URI`, signature + `iss` + `exp`).
@@ -200,7 +200,7 @@ Vectors fix paraphrased questions; lexical search keeps clause codes and questio
 - **Acceptance test**: all 12 golden cases match the expected decision, amounts, Fraud Score and cited clauses, using a fake LLM that returns the answer key. This tests the code, not the LLM; the real LLM is measured separately.
 
 - **LLM adapter** (`LlmClaimAuditor` over a `ChatLLMPort`: Ollama locally, Gemini only for synthetic data):
-  - free text is PII-masked (`infrastructure/pii/masking.py`);
+  - free text is PII-masked (`domain/pii/masking.py`);
   - invoice data is sent as JSON inside `<untrusted_invoice_data>`, with `<` and `>` escaped so invoice text cannot close the tag;
   - the output JSON Schema is built per claim: exact line count, closed lists as enums, points 0 to 10, no amount field;
   - the insured vehicle from the policy (make, model, year; not the plate) helps classify handwritten repair slips;
@@ -222,7 +222,7 @@ Vectors fix paraphrased questions; lexical search keeps clause codes and questio
 - **Inputs from the OCR job, not the client**: the invoice, findings, e-invoice status, measured confidence and the `SYNTHETIC` label are read from the caller's own OCR job. A client cannot declare its own confidence or claim its data is synthetic (the label decides whether Gemini may see it).
 - **Idempotency** like the Payment Service: the request hash covers the parsed, normalised body (`"0"` and `"0.00"`, or the same instant in another time zone, hash the same). Two concurrent requests with one key may both run the LLM, but the unique key `(client_id, subject, idempotency_key)` keeps one record and the loser returns it. An assessment moves no money, so a second LLM call costs time, not correctness.
 - **No LLM call inside a transaction**: read the OCR job, retrieve clauses, call the LLM, then insert, each in its own short transaction.
-- **Stored** in `ai_db.claim_assessments` (Alembic `0003`): decision, the three amounts as `NUMERIC(19,2)`, Fraud Score, model and prompt version as columns; reasons, lines, adjustments, signals, the customer letter and the audit trail as JSONB. CHECK constraints repeat the money invariant `0 <= approved <= covered <= claimed`. Kept as an audit record (not purged like OCR results); it holds no image, buyer name, ID number or tax code.
+- **Stored** in `ai_db.claim_assessments` (Alembic `0003`): decision, the three amounts as `NUMERIC(19,2)`, Fraud Score, model and prompt version as columns; reasons, lines, adjustments, signals, the customer letter and the audit trail as JSONB. CHECK constraints repeat the money invariant `0 <= approved <= covered <= claimed`. Kept as an audit record (not purged like OCR results); it holds no image, buyer name or tax code, and the buyer's ID number is masked in the line descriptions it quotes.
 - `CHAT_PROVIDER=fake` never calls an LLM: every claim that needs line classification goes to a person, so a test or dev setup can never produce an "approved" amount.
 
 Design: [`docs/plans/2026-12-15-claim-assessment-week8-design.md`](../../docs/plans/2026-12-15-claim-assessment-week8-design.md) (section 12 for the API).
