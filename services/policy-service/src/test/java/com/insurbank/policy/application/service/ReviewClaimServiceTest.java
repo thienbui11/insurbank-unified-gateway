@@ -148,6 +148,24 @@ class ReviewClaimServiceTest {
     }
 
     @Test
+    @DisplayName("Người nộp duyệt hay từ chối hồ sơ của chính mình: SelfReview, không ghi gì; người khác vẫn duyệt được")
+    void shouldRefuseSubmitterAndWriteNothing() {
+        ClaimSubmission s = awaiting(h5());
+        ReviewClaimCommand approveOwn = new ReviewClaimCommand(s.claimId(), Decision.APPROVE, vnd("50000000"), null,
+                "officer", new RequestKey("insurbank-web", "review-key-01", HASH_A));
+        ReviewClaimCommand rejectOwn = new ReviewClaimCommand(s.claimId(), Decision.REJECT, null, null,
+                "officer", new RequestKey("insurbank-web", "review-key-02", HASH_B));
+
+        assertThat(service.review(approveOwn)).isEqualTo(new ReviewClaimResult.SelfReview());
+        assertThat(service.review(rejectOwn)).isEqualTo(new ReviewClaimResult.SelfReview());
+
+        assertThat(stored().status()).isEqualTo(ClaimSubmissionStatus.AWAITING_REVIEW);
+        assertThat(store.writes).isEmpty();
+        assertThat(service.review(approve(s.claimId(), "50000000", "review-key-03", HASH_A)))
+                .isInstanceOf(ReviewClaimResult.Decided.class);
+    }
+
+    @Test
     void shouldRefuseSiuReferral() {
         ClaimSubmission s = awaiting(assessment(AssessmentDecision.SIU_REFERRAL, "30000000", "30000000", null, 75));
 

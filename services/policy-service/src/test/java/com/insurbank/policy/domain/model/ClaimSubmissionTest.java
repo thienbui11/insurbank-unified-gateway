@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class ClaimSubmissionTest {
@@ -109,6 +110,21 @@ class ClaimSubmissionTest {
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> approved.reject(SubmissionRejection.REVIEWER_REJECTED, "reviewer", KEY, NOW))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("Bốn mắt (ADR-0022): người nộp không duyệt, cũng không từ chối được hồ sơ của chính mình")
+    void shouldNotLetSubmitterDecideOwnClaim() {
+        ClaimSubmission awaiting = submitted().assessed(approveAssessment(), BehaviorStatus.PROVIDED, NOW);
+
+        assertThat(awaiting.canBeDecidedBy("officer")).isFalse();
+        assertThat(awaiting.canBeDecidedBy("reviewer")).isTrue();
+        assertThatThrownBy(() -> awaiting.approve("officer", KEY, NOW))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("chính người nộp");
+        assertThatThrownBy(() -> awaiting.reject(SubmissionRejection.REVIEWER_REJECTED, "officer", KEY, NOW))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("chính người nộp");
     }
 
     @Test

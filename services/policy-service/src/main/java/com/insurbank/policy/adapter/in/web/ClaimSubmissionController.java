@@ -221,6 +221,8 @@ class ClaimSubmissionController {
                 problem.setProperty("status", n.status().name());
                 yield ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
             }
+            case ReviewClaimResult.SelfReview s -> problem(HttpStatus.FORBIDDEN, "CLAIM_SELF_REVIEW",
+                    "Không tự duyệt hồ sơ của mình", "Bạn là người nộp hồ sơ này: phải có người khác duyệt hoặc từ chối");
             case ReviewClaimResult.KeyReused k -> keyReused();
             case ReviewClaimResult.Refused r -> problem(HttpStatus.UNPROCESSABLE_ENTITY,
                     REVIEW_CODES.get(r.refusal()), "Không duyệt được hồ sơ", reviewDetail(r.refusal()));

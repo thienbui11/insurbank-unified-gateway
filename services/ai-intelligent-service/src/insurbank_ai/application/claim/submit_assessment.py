@@ -150,7 +150,7 @@ class SubmitClaimAssessment:
                 audit_status=assessed.audit.status.value,
                 model=assessed.audit.model,
                 prompt_version=assessed.audit.prompt_version,
-                result=assessment_record(assessed),
+                result=assessment_record(assessed, command.invoice.buyer_citizen_id),
             )
         )
         if saved.created:
