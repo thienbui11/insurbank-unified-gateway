@@ -1,8 +1,9 @@
 # Chi lại khi lệnh chi bồi thường thất bại
 
 - **Ngày:** 29/12/2026
-- **Trạng thái:** Thien chọn cách A ngày 29/12/2026. Tài liệu này **chờ Thien duyệt**; các mục *Claude chọn* và mục 8 chưa được xác nhận.
-- **Đầu vào:** [thiết kế chi tiền tuần 9](2026-12-18-claim-payout-week9-design.md) (mục 5, và "ngoài phạm vi" ở mục 8), [ADR-0006](../adr/0006-idempotency-and-locking.md), [ADR-0007](../adr/0007-auto-debit-two-short-transactions.md), [ADR-0012](../adr/0012-payment-reconciliation.md), [ADR-0013](../adr/0013-manual-api-recollects-failed-installments.md), [ADR-0021](../adr/0021-stateless-services-on-kubernetes.md).
+- **Trạng thái:** Thien chọn cách A và **duyệt thiết kế này ngày 29/12/2026**, gồm cả ba điểm ở mục 8. Kế hoạch: [2026-12-29-payout-retry-plan.md](2026-12-29-payout-retry-plan.md).
+- **Sửa sau khi duyệt** (cùng ngày, không đổi quyết định nào): thử `V11` trên PostgreSQL 16 nên có thêm `ix_disbursement_claim` và mục 7.1; 202 trả cho cả `PROCESSING`; số ADR thành 0023 vì 0022 đã dùng cho luật bốn mắt.
+- **Đầu vào:** [thiết kế chi tiền tuần 9](2026-12-18-claim-payout-week9-design.md) (mục 5, và "ngoài phạm vi" ở mục 8), [ADR-0006](../adr/0006-idempotency-and-locking.md), [ADR-0007](../adr/0007-auto-debit-two-short-transactions.md), [ADR-0012](../adr/0012-payment-reconciliation.md), [ADR-0013](../adr/0013-manual-api-recollects-failed-installments.md), [ADR-0021](../adr/0021-stateless-services-on-kubernetes.md), [ADR-0022](../adr/0022-submitter-never-decides-own-claim.md).
 
 ## 1. Vấn đề
 
@@ -61,7 +62,8 @@ ALTER TABLE payment.disbursement
     ADD CONSTRAINT ck_disbursement_requested_by CHECK ((retry_of IS NULL) = (requested_by IS NULL));
 
 CREATE UNIQUE INDEX uq_disbursement_active_per_claim ON payment.disbursement (claim_id) WHERE status <> 'FAILED';
-CREATE INDEX ix_disbursement_failed ON payment.disbursement (id) WHERE status = 'FAILED';
+CREATE INDEX ix_disbursement_failed ON payment.disbursement (id) WHERE status = 'FAILED';  -- gauge ở mục 4.5
+CREATE INDEX ix_disbursement_claim ON payment.disbursement (claim_id);                    -- GET ?claimId=
 ```
 
 Hai ràng buộc chống chi trùng, mỗi cái chặn một kiểu lỗi:
@@ -73,7 +75,7 @@ Hai ràng buộc chống chi trùng, mỗi cái chặn một kiểu lỗi:
 
 Ràng buộc thứ hai cùng vai trò với `uq_payment_active_per_installment` của thu phí. Điều kiện viết là "khác `FAILED`" chứ không liệt kê trạng thái, để trạng thái thêm sau này mặc định bị chặn.
 
-Quy tắc cũ "mỗi hồ sơ một lệnh chi" thành "mỗi hồ sơ một lệnh chi còn hiệu lực": ghi ở **ADR-0022**.
+Quy tắc cũ "mỗi hồ sơ một lệnh chi" thành "mỗi hồ sơ một lệnh chi còn hiệu lực": ghi ở **ADR-0023**.
 
 **Câu `INSERT` phải đổi.** Hiện là `ON CONFLICT (idempotency_key) DO NOTHING`, chỉ bỏ qua xung đột trên đúng index đó. Có thêm unique index thứ hai, hai luồng chèn cùng lúc có thể đụng ở index mới và nhận lỗi, làm hỏng cả TX1. Đổi thành `ON CONFLICT DO NOTHING` (không nêu cột thì PostgreSQL xét mọi unique index), rồi đọc lại theo khóa; không thấy thì ném lỗi, để xung đột lạ không bị nuốt.
 
@@ -100,7 +102,7 @@ TX2    SUCCEEDED / FAILED / UNKNOWN.
 | Mã | Khi nào |
 | --- | --- |
 | 201 | Đã có kết quả cuối: `SUCCEEDED`, hoặc lại `FAILED` |
-| 202 | `UNKNOWN`: chờ đối soát |
+| 202 | Chưa có kết quả: `UNKNOWN` chờ đối soát, hoặc `PROCESSING` khi người khác vừa bấm trước và lệnh của họ đang chạy |
 | 403 | Thiếu scope |
 | 404 | `DISBURSEMENT_NOT_FOUND` |
 | 409 | `CLAIM_ALREADY_PAID`, `PAYOUT_IN_PROGRESS` |
@@ -157,7 +159,20 @@ Trước khi có nút, người duyệt vẫn gọi được API.
 
 ## 7. Kiểm chứng
 
-**Chưa thử trên PostgreSQL** (Docker đang tắt lúc viết). Việc đầu tiên khi hiện thực là chạy `V11` và ca hai luồng chèn cùng lúc trên database thật, trước khi viết phần còn lại.
+### 7.1 Đã thử trên PostgreSQL 16 (29/12/2026)
+
+Chạy V1-V8 rồi `V11` trên một container tạm, chưa có code Java:
+
+| Thử | Kết quả |
+| --- | --- |
+| Câu `INSERT` cũ, 10 đến 50 kết nối cùng chèn một hồ sơ | 40-48% số hồ sơ có ít nhất một kết nối nhận lỗi trùng khóa ở index mới. Mỗi hồ sơ vẫn chỉ có một lệnh |
+| Câu `INSERT` mới (`ON CONFLICT DO NOTHING`), 40 kết nối | 31.462 lần chèn, không lỗi, 976 hồ sơ có đúng một lệnh |
+| 40 kết nối cùng chi lại một lệnh, 200 lần | Đúng một lệnh mới |
+| Câu SQL chi tay | Lần đầu một dòng; chạy lại bị từ chối; sau đó chèn lệnh chi lại được 0 dòng |
+| Đọc số lệnh thất bại chưa xử lý, 200.000 lệnh | 1,4 ms |
+| Đọc mọi lần chi của một hồ sơ, 200.000 lệnh | 36 ms khi chưa có index theo `claim_id`, 0,3 ms khi có. Vì vậy thêm `ix_disbursement_claim` |
+
+### 7.2 Test sẽ viết
 
 | Mức | Nội dung |
 | --- | --- |
@@ -172,16 +187,16 @@ Trước khi có nút, người duyệt vẫn gọi được API.
 
 Bỏ thử từng unique index để chắc test tương ứng đỏ.
 
-**Chia PR:** PR 1 là Payment, cảnh báo, ADR-0022 và tài liệu. PR 2 là nút trên trang web, sau khi frontend mới đã vào `main`.
+**Chia PR:** PR 1 là Payment, cảnh báo, ADR-0023 và tài liệu. PR 2 là nút trên trang web, sau khi frontend mới đã vào `main`.
 
 Tài liệu cần sửa ở PR 1: `docs/adr/README.md`, OpenAPI (cả câu mở đầu "mọi lệnh tạo giao dịch bắt buộc `Idempotency-Key`"), `docs/architecture.md`, `docs/database-schema.md`, runbook, README gốc và README Payment (tiếng Anh), `CLAUDE.md` gốc (số migration tiếp theo, mục 8.1) và `CLAUDE.md` của Payment, Javadoc đang ghi "mỗi claim tối đa một lệnh chi".
 
-## 8. Điểm cần Thien duyệt
+## 8. Điểm Thien đã duyệt (29/12/2026)
 
 1. **Endpoint này không nhận `Idempotency-Key`: ngoại lệ với quy tắc trong `CLAUDE.md`.** `id` của lệnh thất bại nằm sẵn trong đường dẫn và đã là khóa. Nó chặn được cả hai người khác nhau cùng bấm, điều mà khóa do từng client sinh không làm được.
    - *Nếu giữ header:* làm như ADR-0013, dùng thêm bảng `idempotency_key` và lease 30 giây. API đồng nhất hơn, nhưng phải mở rộng phần lưu response (đang chỉ dành cho payment) mà không an toàn hơn.
-   - Nếu duyệt, `CLAUDE.md` và OpenAPI ghi rõ ngoại lệ và lý do.
-2. **Người có quyền duyệt hồ sơ được bấm chi lại** (*Claude chọn*), kể cả chính người đã duyệt, vì họ không đổi được số tiền hay nơi nhận. Tách vai trò riêng thì an toàn hơn về phân quyền nhưng thêm role ở Keycloak và một tài khoản demo.
+   - `CLAUDE.md` và OpenAPI ghi rõ ngoại lệ và lý do.
+2. **Người có quyền duyệt hồ sơ được bấm chi lại** (*Claude chọn*), kể cả chính người đã duyệt, vì họ không đổi được số tiền hay nơi nhận. Luật bốn mắt (ADR-0022) vẫn nguyên: chi lại không quyết định gì mới, chỉ làm nốt quyết định mà hai người đã đưa ra. Tách vai trò riêng thì an toàn hơn về phân quyền nhưng thêm role ở Keycloak và một tài khoản demo.
 3. **Chi tay thì ghi nhận bằng câu SQL trong runbook** (*Claude chọn*), không làm màn hình riêng.
 
 ## 9. Ghi chú phỏng vấn
