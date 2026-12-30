@@ -7,6 +7,8 @@ import com.insurbank.gateway.support.Browser;
 import com.insurbank.gateway.support.DownstreamStub;
 import com.insurbank.gateway.support.DownstreamStub.Received;
 import com.insurbank.gateway.support.FakeKeycloak;
+import java.io.IOException;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
@@ -273,6 +275,26 @@ class GatewayBffIT {
 
         assertThat(response.statusCode()).isEqualTo(202);
         assertThat(POLICY.received().getFirst().headers()).containsEntry("Authorization", "Bearer " + token);
+    }
+
+    @Test
+    @DisplayName("Upgrade: websocket được chuyển như HTTP thường: hệ thống không có WebSocket (ADR-0024)")
+    void shouldTreatWebSocketUpgradeAsPlainHttp() throws IOException {
+        String token = KEYCLOAK.serviceToken("claims-batch", "claims:approve");
+        String request = "GET /api/payment/v1/disbursements?claimId=CLM-2026-0000000000AB HTTP/1.1\r\n"
+                + "Host: localhost\r\nAuthorization: Bearer " + token + "\r\nUpgrade: websocket\r\nConnection: close\r\n\r\n";
+
+        // HttpClient của JDK không cho đặt header Upgrade
+        String response;
+        try (Socket socket = new Socket("localhost", port)) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+            response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        assertThat(response).startsWith("HTTP/1.1 200").doesNotContain(token);
+        assertThat(PAYMENT.received()).singleElement()
+                .satisfies(received -> assertThat(received.headers()).containsEntry("Authorization", "Bearer " + token));
     }
 
     @Test

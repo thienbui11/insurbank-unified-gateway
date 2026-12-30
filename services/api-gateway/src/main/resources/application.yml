@@ -41,6 +41,11 @@ spring:
     gateway:
       server:
         webflux:
+          global-filter:
+            websocket-routing:
+              # Mặc định bật cho mọi route: chỉ cần header Upgrade là Gateway tự bắt tay WebSocket, và lỗi bắt tay chép
+              # cả header (có token vừa gắn) vào thông báo (CVE-2026-47893). Hệ thống không có WebSocket
+              enabled: false
           default-filters:
             # Cookie phiên và CSRF chỉ có nghĩa ở Gateway: không chuyển xuống service (không lộ phiên vào log phía sau)
             - RemoveRequestHeader=Cookie
