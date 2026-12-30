@@ -50,6 +50,9 @@ make image-smoke SERVICE=payment-service        # build image một service rồ
 make k8s-up k8s-images k8s-deploy k8s-check     # bốn service trên k3d (cần k3d, kubectl; không chạy cùng make infra-up; ~4 GB RAM)
 make k8s-scenarios                              # bốn kịch bản về tiền, cần deploy với K8S_OVERLAY=ci (~5,5 GB RAM, ~8 phút)
 make k8s-test                                   # test các script Kubernetes, không cần cụm
+make web-test                                   # test JavaScript của trang web (Node 22+, không cần Docker)
+make web-preview                                # mở trang web với hồ sơ mẫu ở 127.0.0.1:8099, không cần Docker
+make web-check                                  # kiểm trang bằng Chromium, chụp mọi trạng thái (nhóm datagen của AI Service)
 mvn -B -f services/payment-service/pom.xml test     # unit + ArchUnit, không cần Docker
 mvn -B -f services/payment-service/pom.xml verify   # + *IT Testcontainers, cần Docker (CI chạy lệnh này)
 mvn -f services/payment-service/pom.xml spring-boot:run -Dspring-boot.run.profiles=local

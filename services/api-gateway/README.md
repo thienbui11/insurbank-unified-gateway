@@ -15,9 +15,22 @@ Spring Cloud Gateway (WebFlux) on port 8080, with health and metrics on a separa
 | Upload size | `POST` claim bodies above 6 MB get `413` before reaching Policy |
 | Headers | `Cookie` and `X-XSRF-TOKEN` are removed before forwarding; responses carry a strict Content Security Policy (`script-src 'self'`, no inline script or style, `frame-ancestors 'none'`) |
 | Metrics | `/actuator/health`, `/actuator/info` and `/actuator/prometheus` are served on port 8084 only. They need no token, so they stay off the public port; API routes do not answer on 8084 |
-| Web page | Static HTML + vanilla JavaScript in `src/main/resources/static/`: submit an invoice image, follow OCR, invoice check, assessment, Fraud Score, behaviour signals and payout, and approve or reject as a reviewer |
+| Web page | Static HTML, CSS and JavaScript modules, no build step and no library. See [The claim page](#the-claim-page) |
 
-`GET /api/me` returns the user name and granted scopes for the page (to show the reviewer buttons); it never returns a token. Policy still checks the scopes on every call.
+`GET /api/me` returns the user name, the user id (`sub`) and the granted scopes; it never returns a token. The page uses them to hide the decision buttons from people without the scope and from whoever submitted the claim. Policy still checks both on every call.
+
+## The claim page
+
+Two screens share one page: submit a claim (`#nop`) and follow or decide one (`#CLM-...`). A claim opens with one sentence saying where the money is, above a ribbon of 40 strands that stands for the invoice total. Strands leave the ribbon where money is cut (a wrong total, an excluded line, the customer's share, a used-up limit), the ribbon stops at a gate while a reviewer is needed, and it runs to the edge once the bank confirms the payout. Every amount is also plain text: the canvas is hidden from screen readers.
+
+| File in `src/main/resources/static/` | Role |
+| --- | --- |
+| `claim-view.js` | Pure functions from the three API responses to everything the page says: headline, five steps, money table, fraud signals, which buttons are allowed. Amounts are `BigInt`, never floating point |
+| `app.js` | DOM, polling and forms. It redraws only what changed, so polling never wipes an amount being typed, and it drops late answers for a claim that is no longer open |
+| `api.js` | `fetch` with the CSRF header, RFC 9457 errors, and idempotency keys that survive a lost connection |
+| `ribbon.js` | The canvas. While the AI works it repaints a few dots, not the whole ribbon, because the model runs on the same CPU. It stands still for `prefers-reduced-motion` |
+
+Invoice text and AI output are untrusted, so they reach the page only through `textContent`. Fonts are served from the Gateway because the Content Security Policy allows no other origin.
 
 ## Routes
 
@@ -48,9 +61,13 @@ mvn -B verify                       # unit tests + GatewayBffIT (needs Docker fo
 java -jar target/api-gateway-0.1.0-SNAPSHOT.jar
 ```
 
+To work on the page alone, `make web-preview` (from the repo root, needs only Node) serves it on <http://127.0.0.1:8099> with recorded claims in every state, under the same Content Security Policy as the Gateway.
+
 Keycloak must be running (`make infra-up` from the repo root) before the Gateway starts, because the login client reads the realm's discovery document at startup. The full demo setup is in the [claim demo runbook](../../docs/demo/README.md).
 
 ## Tests
 
 - `KeycloakRealmTest` (unit) reads `infra/keycloak/insurbank-realm.json`: scopes are granted only through roles, the web client uses Authorization Code + PKCE with a single redirect URI, `policy-service` has only the behaviour scope, `sub` is mapped, and secrets are placeholders.
-- `GatewayBffIT` runs the Gateway against a fake OpenID provider (JDK `HttpServer` that checks PKCE and client authentication) and Redis in Testcontainers: redirect to login, `401` for APIs without a session, PKCE login, session rotation and cookie flags, CSRF, token relay with stripped headers and prefix, logout at Keycloak, Bearer passthrough, expired and forged tokens, `413`, per-user `429`, and no route to the AI service.
+- `GatewayBffIT` runs the Gateway against a fake OpenID provider (JDK `HttpServer` that checks PKCE and client authentication) and Redis in Testcontainers: redirect to login, `401` for APIs without a session, PKCE login, session rotation and cookie flags, CSRF, token relay with stripped headers and prefix, logout at Keycloak, Bearer passthrough, expired and forged tokens, `413`, per-user `429`, page modules and fonts served byte for byte with the right content type, and no route to the AI service.
+- `make web-test` (Node, runs in CI): the wording and money rules of `claim-view.js` against recorded API responses, error handling and idempotency keys, and static rules such as no `innerHTML`, no inline script or style, no external URL.
+- `make web-check` (Chromium through the AI service's Playwright, run locally): every recorded state at seven widths from 320 to 1920 px, contrast, keyboard use, typing during polling, lost connections, reduced motion, and CPU use while waiting. Screenshots go to `target/web-shots/`.

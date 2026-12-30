@@ -37,17 +37,25 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 
 ## Trang web (`src/main/resources/static/`)
 
-- HTML + JavaScript thuần, không build, không thư viện ngoài. Mọi dữ liệu từ server đi qua `textContent` (không `innerHTML`).
-- `api()` thêm `X-XSRF-TOKEN` cho request khác GET; 401 thì chuyển về `/`. Mỗi lần bấm nộp/duyệt sinh `Idempotency-Key` mới bằng `crypto.randomUUID()`; gửi lại do lỗi mạng thì giữ khóa cũ.
+Thiết kế: [`docs/plans/2026-12-29-claim-page-design.md`](../../docs/plans/2026-12-29-claim-page-design.md) (mục 14 là điều chỉnh sau PR 64, 65).
+
+- HTML, CSS, ES module cùng nguồn. Không build, không `package.json`, không thư viện hay CDN, không script/style inline. Mọi dữ liệu từ server đi qua `textContent`. `static-files.test.mjs` kiểm các luật này.
+- **Câu chữ và luật hiển thị nằm ở `claim-view.js`** (hàm thuần, có test), `app.js` chỉ dựng DOM và hỏi API. Thêm trạng thái, mã tín hiệu, mã từ chối thì thêm vào bảng tên ở đó cùng test; mã lạ hiện nguyên mã, trang không hỏng.
+- Tiền là `BigInt` theo 1/100 đồng (`cents`, `vnd`), không `Number`.
+- `app.js`: mỗi phần chỉ vẽ lại khi dữ liệu của nó đổi (`part`), để lượt hỏi API không xóa chữ đang gõ. Mỗi lần đổi màn hình tăng `turn`; mọi `await` phải kiểm `current()` rồi mới ghi vào trang, không thì số tiền của hồ sơ này hiện dưới tên hồ sơ kia.
+- Hỏi hồ sơ mỗi 2 s tới trạng thái cuối, hỏi OCR mỗi 10 s tới khi có kết quả; 404 thì dừng, lỗi tạm thời thì hỏi tiếp.
+- `Idempotency-Key` (`requestKeys` trong `api.js`): cùng nội dung mà chưa có câu trả lời rõ ràng (mất mạng, 5xx, 409) thì giữ khóa, đổi nội dung hoặc đã có câu trả lời thì khóa mới.
+- Nút Duyệt chỉ là giao diện: Policy kiểm lại scope, người duyệt khác người nộp (403 `CLAIM_SELF_REVIEW`, ADR-0022), trạng thái, trần số tiền và trùng hóa đơn. Trang giấu nút với người nộp nhờ `subject` của `/api/me`, và chỉ cho từ chối khi SIU, trùng hóa đơn hoặc thiếu căn cứ (`review.blocker`).
 - Nộp đồng thời 2 hồ sơ: hai ảnh thì mỗi hồ sơ một ảnh (demo hạn mức E2), một ảnh thì dùng chung (demo trùng hóa đơn). Nộp một hồ sơ chỉ nhận một ảnh.
-- Poll `GET /api/policy/v1/claims/{id}` mỗi 2 s, chỉ dừng ở trạng thái cuối hoặc 404 (lỗi 5xx tạm thời thì poll tiếp).
-- Nút Duyệt chỉ là giao diện: Policy kiểm lại scope, người duyệt khác người nộp (403 `CLAIM_SELF_REVIEW`, ADR-0022), trạng thái, trần số tiền và trùng hóa đơn. Nút khóa khi SIU hoặc khi `invoice.duplicateOfClaimId` có giá trị (`state.approveLocked`).
-- Kiểm cú pháp: `node --check src/main/resources/static/app.js` (nếu có Node).
+- `ribbon.js`: khi chờ chỉ vẽ lại vài chấm sáng vì AI chạy bằng CPU của cùng máy (`make web-check` đo dưới 10% một nhân). Đừng đổi thành vẽ lại cả dải mỗi khung hình.
+- Phông trong `fonts/` phải kèm giấy phép OFL; `.gitattributes` đánh dấu `*.woff2` là nhị phân.
 
 ## Test
 
 - `KeycloakRealmTest` (unit): đọc `infra/keycloak/insurbank-realm.json`. Sửa realm thì chạy test này; CI Gateway chạy cả khi đổi `infra/keycloak/**`.
 - `GatewayBffIT` (`mvn verify`, cần Docker cho Redis): `support/FakeKeycloak` (JDK `HttpServer`: discovery, JWKS, `/auth`, `/token` kiểm PKCE S256 và Basic auth, `/userinfo`, `/logout`), `support/DownstreamStub` ghi lại request xuống service, `support/Browser` (cookie, không tự theo redirect).
+- `make web-test` (Node, CI chạy): hồ sơ mẫu ở `src/test/web/fixtures/` là phản hồi API thật của lượt demo 28/12/2026. Đổi hợp đồng của `GET /v1/claims/{id}`, `/ocr` hay `/v1/disbursements` thì sửa mẫu và `claim-view.js` cùng PR.
+- `make web-check` (Playwright, chỉ chạy ở máy): sửa giao diện thì chạy và xem ảnh ở `target/web-shots/`. `preview.mjs` đọc CSP thẳng từ `SecurityConfig.contentSecurityPolicy`; đổi cách viết hàm đó thì `preview.test.mjs` báo.
 - Netty ghi cờ cookie là `HTTPOnly`: so sánh không phân biệt hoa thường.
 
 ## Keycloak (`infra/keycloak/insurbank-realm.json`)
