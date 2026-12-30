@@ -6,7 +6,7 @@ PROMTOOL = $(COMPOSE) run --rm --no-deps -T --entrypoint promtool prometheus
 PYTHON ?= python
 
 .PHONY: help infra-up infra-up-llm infra-up-obs infra-down infra-reset infra-ps infra-logs observability-test \
-        contracts-test image-smoke image-smoke-logs image-smoke-down k8s-test k8s-up k8s-images \
+        contracts-test security-scan image-smoke image-smoke-logs image-smoke-down k8s-test k8s-up k8s-images \
         k8s-deploy k8s-check k8s-scenarios k8s-logs k8s-down \
         build-payment build-policy build-gateway e2e test-ai lint-ai seed-local
 
@@ -44,6 +44,20 @@ observability-test: ## Test rule cảnh báo, kiểm dashboard và runbook (cầ
 contracts-test: ## So hợp đồng sự kiện với origin/main (không cần Docker)
 	$(PYTHON) -m unittest discover -s contracts
 	$(PYTHON) contracts/check.py
+
+# Ghim bằng digest: tag của image đổi được, digest thì không.
+# MSYS_NO_PATHCONV: Git Bash trên Windows không đổi /src thành đường dẫn Windows; đặt cho cả mvn thì mvn hỏng
+OSV_SCANNER = MSYS_NO_PATHCONV=1 docker run --rm -v "$(CURDIR)":/src -w /src \
+  ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
+JAVA_SERVICES = payment-service policy-service api-gateway
+
+security-scan: ## Quét lỗ hổng thư viện của ba jar và uv.lock (cần Docker và mạng)
+	@# Xóa SBOM cũ trước: Maven chạy offline thì plugin chỉ cảnh báo rồi bỏ qua, và bước quét sẽ xanh trên danh sách cũ
+	@for s in $(JAVA_SERVICES); do rm -f services/$$s/target/classes/META-INF/sbom/application.cdx.json; \
+	  mvn -B -q -f services/$$s/pom.xml generate-resources || exit 1; done
+	$(OSV_SCANNER) scan source --config=infra/security/osv-scanner.toml \
+	  $(foreach s,$(JAVA_SERVICES),--lockfile=services/$(s)/target/classes/META-INF/sbom/application.cdx.json) \
+	  --lockfile=services/ai-intelligent-service/uv.lock
 
 SMOKE = docker compose -p insurbank-smoke -f infra/docker/docker-compose.yml \
         -f infra/docker/docker-compose.smoke.yml --env-file .env.example

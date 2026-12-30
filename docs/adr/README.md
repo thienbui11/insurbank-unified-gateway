@@ -27,3 +27,4 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0021](0021-stateless-services-on-kubernetes.md) | Only the four stateless services run on Kubernetes; every deployment registers schemas, migrates, then replaces pods | Accepted | 2026-12-25 |
 | [0022](0022-submitter-never-decides-own-claim.md) | The person who submits a claim never decides it, and reviewers cannot approve claims they describe themselves | Accepted | 2026-12-29 |
 | [0023](0023-retry-failed-claim-payouts.md) | A failed claim payout is retried as a new instruction; each claim has at most one payout that has not failed | Accepted; amends ADR-0006 (one endpoint without `Idempotency-Key`) | 2026-12-29 |
+| [0024](0024-patch-within-boot-3-5-and-gate-known-vulnerabilities.md) | Patch within Spring Boot 3.5; CI blocks known vulnerabilities nobody has reviewed | Accepted | 2026-12-29 |

@@ -58,8 +58,9 @@ A claim starts with a photo of an invoice. The model reads it and sorts its line
 | Can the LLM approve a claim? | No. It returns no amount and no decision, and its own opinion adds at most 10 of 100 fraud points. Automatic approval also needs an invoice that matches the e-invoice registry | [0010](docs/adr/0010-deterministic-fraud-score.md) |
 | How do events change safely? | CI blocks changes the Schema Registry accepts, such as dropping the decimals of an amount: an old consumer would read 500,000 VND as 5,000 | [0019](docs/adr/0019-two-way-event-compatibility.md), [0020](docs/adr/0020-producers-write-with-their-own-schema.md) |
 | How is a bad release rolled back? | Only the pods go back. Every migration must work with the previous version of the code, so the database stays | [0021](docs/adr/0021-stateless-services-on-kubernetes.md) |
+| What about vulnerable libraries? | CI scans the libraries inside each jar when they change, and every week. A finding is patched, or accepted in writing with a reason and an expiry date | [0024](docs/adr/0024-patch-within-boot-3-5-and-gate-known-vulnerabilities.md) |
 
-All [23 decision records](docs/adr/README.md) and the other design documents are in Vietnamese.
+All [24 decision records](docs/adr/README.md) and the other design documents are in Vietnamese.
 
 ## What this is not
 
