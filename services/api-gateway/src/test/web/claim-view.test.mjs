@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { all } from './fixtures.mjs';
-import { claimView, ocrView, reviewAmount, safeOcr, signalName } from '../../main/resources/static/claim-view.js';
+import { claimStatus, claimView, ocrView, reviewAmount, safeOcr, signalName } from '../../main/resources/static/claim-view.js';
 
 const REVIEWER = '5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02';
 const OFFICER = '5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a01';
@@ -266,6 +266,57 @@ test('AI giữ số tiền thì để trống là lỗi: phải có người nh�
   assert.equal(reviewAmount('55.200.000', review).amount, 5520000000n);
 });
 
+test('cột quyết định khi không có nút: ai chốt, lúc nào, tiền tới lúc nào', () => {
+  const paid = view('e3').verdict;
+  assert.deepEqual([paid.title, plain(paid.amount)], ['Đã chi cho khách', '960.000 ₫']);
+  assert.deepEqual(paid.facts, [
+    ['Người chốt', 'Người duyệt'],
+    ['Chốt lúc', '10:19:27 ngày 28/12/2026'],
+    ['Tiền vào tài khoản lúc', '10:19:29 ngày 28/12/2026'],
+    ['Mã giao dịch ngân hàng', all.e3.payout.bankReference],
+  ]);
+  assert.equal(view('e3AutoApproved').verdict.facts[0][1], 'Hệ thống tự duyệt');
+  assert.equal(view('e3Unknown').verdict.title, 'Số tiền đã duyệt');
+  assert.equal(view('e3Unknown').verdict.facts.length, 2, 'chưa có xác nhận thì không ghi giờ tiền tới');
+  assert.match(view('e3Reading').verdict.text, /Chưa cần bạn làm gì/);
+  assert.equal(view('m4').verdict.title, 'Không chi khoản nào');
+  assert.match(view('e3Failed').verdict.text, /nộp lại/i);
+  assert.match(view('e3Awaiting', { me: OFFICER }).verdict.text, /Bạn là người nộp/);
+  assert.equal(view('e3Awaiting').verdict, null, 'có nút bấm thì không có câu kết');
+});
+
+test('hạn mức cắt bớt thì ghi rõ người duyệt chốt bao nhiêu và hạn mức đủ bao nhiêu', () => {
+  assert.equal(plain(view('e3LimitCut').note), 'Người duyệt chốt 900.000 ₫ nhưng hạn mức còn lại chỉ đủ 700.000 ₫.');
+  assert.equal(plain(view('e3').note), 'Người duyệt đã chốt số tiền này.');
+});
+
+test('chưa có dữ liệu thì nói đúng việc sắp xảy ra, hồ sơ hỏng thì không hứa', () => {
+  assert.deepEqual(view('e3Reading').pending, {
+    invoice: 'Nội dung hiện ra khi AI đọc xong.',
+    sums: 'Khi thẩm định xong, số tiền được chi và mức nghi ngờ gian lận hiện ở đây.',
+  });
+  assert.deepEqual(view('e3Failed').pending, {
+    invoice: 'Không có nội dung đọc được từ ảnh.',
+    sums: 'Hồ sơ dừng trước khi thẩm định xong, nên không có số tiền và mức nghi ngờ gian lận.',
+  });
+});
+
+test('mã lạ giữ nguyên chữ hoa, AI không đề xuất thì tiêu đề nói là mức tối đa', () => {
+  assert.equal(view('e3NewCodes').steps[2].detail, 'NEW_CAP');
+  assert.equal(plain(view('h5Awaiting').sums.title), 'Vì sao tối đa 55.200.000 ₫');
+  assert.equal(plain(view('h5ReviewerLower').sums.title), 'Vì sao là 50.000.000 ₫');
+});
+
+test('nhãn ngắn cho danh sách hồ sơ gần đây', () => {
+  const label = (name) => { const { text, tone } = claimStatus(all[name].claim); return [plain(text), tone]; };
+  assert.deepEqual(label('e3Reading'), ['AI đang xử lý', 'work']);
+  assert.deepEqual(label('e3Awaiting'), ['Chờ người duyệt', 'wait']);
+  assert.deepEqual(label('e3'), ['Đã duyệt 960.000 ₫', 'paid']);
+  assert.deepEqual(label('m4'), ['Đã từ chối', 'stop']);
+  assert.deepEqual(label('e3Failed'), ['Lỗi xử lý', 'stop']);
+  assert.equal(claimStatus({ status: 'NEW_STATUS' }).text, 'NEW_STATUS');
+});
+
 /* ---------- Ba cột nội dung ---------- */
 
 test('hóa đơn hiện ngay khi AI đọc xong, trước khi thẩm định', () => {
@@ -424,7 +475,7 @@ test('mọi hồ sơ, mọi người xem: không lộ undefined, NaN, null, mã 
       const { technical, ribbon, ...shown } = view(name, ocrState ? { ocr: { state: ocrState, job: null } } : who);
       const text = json({ ...shown, note2: ribbon.strandValue });
       assert.doesNotMatch(text, /undefined|NaN|null ₫|null\u00a0₫|\[object/, name);
-      const words = json([shown.headline, shown.note, shown.steps, shown.sums, shown.bank, shown.review.message]);
+      const words = json([shown.headline, shown.note, shown.steps, shown.sums, shown.bank, shown.verdict, shown.review.message]);
       if (name !== 'e3NewCodes') assert.doesNotMatch(words, /\b[A-Z]{3,}_[A-Z_]+\b/, name);
     }
   }

@@ -208,7 +208,8 @@ export function safeOcr(job) {
 const num = (value) => vnd(value).replace('\u00a0₫', '');
 /** "2026-11-12" → "12/11/2026"; không đổi múi giờ vì đây là ngày nghiệp vụ. */
 const day = (date) => (/^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date.split('-').reverse().join('/') : null);
-const lowerFirst = (text) => text[0].toLowerCase() + text.slice(1);
+/** Ghép tên vào giữa câu. Mã chưa có tên tiếng Việt (VD NEW_CAP) thì giữ nguyên. */
+const lowerFirst = (text) => (/^[A-Z0-9_]+$/.test(text) ? text : text[0].toLowerCase() + text.slice(1));
 const sentences = (...parts) => parts.filter(Boolean).join(' ');
 const withClause = (detail, clause) => [detail, clause && `Điều khoản ${clause}`].filter(Boolean).join('. ') || null;
 
@@ -325,9 +326,14 @@ function awaitingHeadline(claim, review) {
 }
 
 function approvedHeadline(claim, payout) {
-  const amount = vnd(cents(claim.decision?.approvedAmount?.amount));
-  const by = claim.reviewedBy === 'system:auto'
-    ? 'Hệ thống tự duyệt vì mức nghi ngờ thấp và hóa đơn đã được xác nhận.' : 'Người duyệt đã chốt số tiền này.';
+  const approved = cents(claim.decision?.approvedAmount?.amount);
+  const proposed = cents(claim.decision?.proposedAmount?.amount);
+  const amount = vnd(approved);
+  const auto = claim.reviewedBy === 'system:auto';
+  let by = auto ? 'Hệ thống tự duyệt vì mức nghi ngờ thấp và hóa đơn đã được xác nhận.' : 'Người duyệt đã chốt số tiền này.';
+  if (approved !== null && proposed > approved) {
+    by = `${auto ? 'Hệ thống tự duyệt' : 'Người duyệt chốt'} ${vnd(proposed)} nhưng hạn mức còn lại chỉ đủ ${amount}.`;
+  }
   if (payout?.error) {
     return headline(`Đã duyệt ${amount}`, `${by} Chưa hỏi được lệnh chi, trang sẽ tự hỏi lại.`, 'work', true);
   }
@@ -597,7 +603,8 @@ function sumsOf(claim, path, review) {
   else if (review.mode !== 'none' && !review.blocker) result = review.suggested === null ? 'Phần được bảo hiểm' : 'AI đề xuất chi';
   rows.push(row(result, null, num(path.left), 'result'));
 
-  let title = `Vì sao là ${vnd(path.left)}`;
+  const ceiling = review.mode !== 'none' && !review.blocker && review.suggested === null;
+  let title = `Vì sao ${ceiling ? 'tối đa' : 'là'} ${vnd(path.left)}`;
   if (suspected) title = 'Vì sao không đề xuất chi';
   else if (path.left === 0n) title = 'Vì sao không được chi';
   return { title, rows, reasons: [] };
@@ -620,6 +627,54 @@ function bankOf(claim) {
   return (claim.assessment?.report?.fraud?.signals ?? []).some((signal) => signal.code === 'BEHAVIOR_ANOMALY')
     ? 'Dữ liệu tài khoản từ ngân hàng có dấu hiệu bất thường, đã cộng vào điểm ở trên.'
     : 'Dữ liệu tài khoản từ ngân hàng không có dấu hiệu bất thường.';
+}
+
+/* ---------- Cột quyết định khi không có nút ---------- */
+
+/** Giờ Việt Nam, bất kể máy người xem đặt múi giờ nào: khớp với sao kê và log nghiệp vụ. */
+function moment(iso) {
+  if (!iso) return null;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium',
+  }).formatToParts(new Date(iso)).map(({ type, value }) => [type, value]));
+  return `${parts.hour}:${parts.minute}:${parts.second} ngày ${parts.day}/${parts.month}/${parts.year}`;
+}
+
+function verdictOf(claim, payout, review) {
+  const verdict = (title, { amount = null, text = null, facts = [] }) => ({ title, amount, text, facts: facts.filter(([, value]) => value) });
+  if (review.mode === 'waiting') return verdict('Đang chờ người duyệt', { text: review.message });
+  if (review.mode !== 'none') return null;
+  switch (claim.status) {
+    case 'APPROVED':
+      return verdict(payout?.status === 'SUCCEEDED' ? 'Đã chi cho khách' : 'Số tiền đã duyệt', {
+        amount: vnd(cents(claim.decision?.approvedAmount?.amount)),
+        facts: [
+          ['Người chốt', claim.reviewedBy === 'system:auto' ? 'Hệ thống tự duyệt' : 'Người duyệt'],
+          ['Chốt lúc', moment(claim.decidedAt)],
+          ['Tiền vào tài khoản lúc', payout?.status === 'SUCCEEDED' && moment(payout.completedAt)],
+          ['Mã giao dịch ngân hàng', payout?.bankReference],
+        ],
+      });
+    case 'REJECTED':
+      return verdict('Không chi khoản nào', { text: 'Hồ sơ đã đóng.', facts: [['Từ chối lúc', moment(claim.decidedAt)]] });
+    case 'FAILED':
+      return verdict('Chưa có quyết định', { text: 'Hồ sơ dừng trước khi thẩm định xong. Nộp lại để hệ thống xử lý từ đầu.' });
+    default:
+      return verdict('Quyết định', { text: 'Chưa cần bạn làm gì. Khi hồ sơ cần người duyệt, phần này sẽ mở.' });
+  }
+}
+
+/** Nhãn ngắn cho danh sách hồ sơ gần đây. */
+export function claimStatus(claim) {
+  const label = (text, tone) => ({ text, tone });
+  switch (claim.status) {
+    case 'OCR_PENDING': case 'ASSESSING': return label('AI đang xử lý', 'work');
+    case 'AWAITING_REVIEW': return label('Chờ người duyệt', 'wait');
+    case 'APPROVED': return label(`Đã duyệt ${vnd(cents(claim.decision?.approvedAmount?.amount))}`, 'paid');
+    case 'REJECTED': return label('Đã từ chối', 'stop');
+    case 'FAILED': return label('Lỗi xử lý', 'stop');
+    default: return label(claim.status, 'work');
+  }
 }
 
 /* ---------- Chi tiết kỹ thuật ---------- */
@@ -682,6 +737,14 @@ export function claimView({ claim, ocr, payout = null, canApprove, me = null, no
     fraud: fraudOf(claim),
     bank: bankOf(claim),
     review,
+    verdict: verdictOf(claim, payout, review),
+    pending: claim.status === 'FAILED' ? {
+      invoice: 'Không có nội dung đọc được từ ảnh.',
+      sums: 'Hồ sơ dừng trước khi thẩm định xong, nên không có số tiền và mức nghi ngờ gian lận.',
+    } : {
+      invoice: 'Nội dung hiện ra khi AI đọc xong.',
+      sums: 'Khi thẩm định xong, số tiền được chi và mức nghi ngờ gian lận hiện ở đây.',
+    },
     technical: technicalOf(claim, ocr, payout),
   };
 }
