@@ -152,6 +152,63 @@ tests:
               summary: A claim payout has waited 31m 40s for reconciliation
               runbook: docs/runbook-alerts.md#paymentreconciliationlate
 
+  # ---------------------------------------------------------------- ClaimPayoutFailed
+  - name: hai khoản chi thất bại, hai pod cùng báo thì vẫn một cảnh báo
+    interval: 15s
+    input_series:
+      - series: 'payment_disbursement_failed_unresolved{job="payment-service", instance="pod-1"}'
+        values: '0x4 2x20'
+      - series: 'payment_disbursement_failed_unresolved{job="payment-service", instance="pod-2"}'
+        values: '0x4 2x20'
+    alert_rule_test:
+      - { eval_time: 2m, alertname: ClaimPayoutFailed, exp_alerts: [] }
+      - eval_time: 2m30s
+        alertname: ClaimPayoutFailed
+        exp_alerts:
+          - exp_labels: { severity: warning, job: payment-service }
+            exp_annotations:
+              summary: "Failed claim payouts that nobody has handled yet: 2"
+              runbook: docs/runbook-alerts.md#claimpayoutfailed
+
+  - name: xử lý xong trong chưa tới 1 phút thì không báo
+    interval: 15s
+    input_series:
+      - series: 'payment_disbursement_failed_unresolved{job="payment-service", instance="pod-1"}'
+        values: '0 1 1 0x20'
+    alert_rule_test:
+      - { eval_time: 1m, alertname: ClaimPayoutFailed, exp_alerts: [] }
+      - { eval_time: 3m, alertname: ClaimPayoutFailed, exp_alerts: [] }
+
+  - name: đang báo mà chi lại thành công thì tắt
+    interval: 15s
+    input_series:
+      - series: 'payment_disbursement_failed_unresolved{job="payment-service", instance="pod-1"}'
+        values: '0 1x9 0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ClaimPayoutFailed
+        exp_alerts:
+          - exp_labels: { severity: warning, job: payment-service }
+            exp_annotations:
+              summary: "Failed claim payouts that nobody has handled yet: 1"
+              runbook: docs/runbook-alerts.md#claimpayoutfailed
+      - { eval_time: 3m, alertname: ClaimPayoutFailed, exp_alerts: [] }
+
+  - name: DB của Payment treo nên không đếm được khoản chi thất bại
+    interval: 15s
+    input_series:
+      - series: 'payment_disbursement_failed_unresolved{job="payment-service", instance="pod-1"}'
+        values: '0 0 0 0 NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - { eval_time: 4m, alertname: ClaimPayoutFailed, exp_alerts: [] }
+      - eval_time: 4m
+        alertname: BusinessMetricUnreadable
+        exp_alerts:
+          - exp_labels: { severity: warning, job: payment-service }
+            exp_annotations:
+              summary: payment-service is up but its business metrics cannot be read
+              runbook: docs/runbook-alerts.md#businessmetricunreadable
+
   # ---------------------------------------------------------------- KafkaPartitionStalled
   - name: một message bị thử lại mãi, offset đã commit đứng yên
     interval: 15s

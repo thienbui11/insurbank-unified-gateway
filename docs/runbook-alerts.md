@@ -80,6 +80,53 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 - **Làm gì:** kiểm tra API tra cứu của ngân hàng và Redis (Redis chết thì job cố ý không chốt gì). Khi ngân hàng trả lời lại, job tự chốt. Nếu ngân hàng xác nhận bằng kênh khác, ghi lại và chờ job, đừng sửa trạng thái tay.
 - **Không được làm gì:** **không gửi lại lệnh trừ tiền hay lệnh chi**, và không tự đổi `UNKNOWN` thành `FAILED`. Ngân hàng có thể đã thực hiện lệnh đó rồi; đổi thành `FAILED` sẽ mở đường cho lần thu thứ hai.
 
+## ClaimPayoutFailed
+
+- **Nghĩa là gì:** có khoản bồi thường đã duyệt nhưng ngân hàng không chi được, và chưa ai xử lý trong 1 phút. Khách **chưa nhận được tiền**, hệ thống không tự chi lại (ADR-0023). Số trong cảnh báo là số hồ sơ còn dở. Khác với các cảnh báo đếm sự kiện, cảnh báo này đo trong DB nên chỉ tắt khi mọi khoản đã được chi lại hoặc chi tay.
+- **Xem ở đâu:** ô *Failed payouts to handle* của dashboard Money flow, và:
+
+  ```sql
+  SELECT f.id, f.claim_id, f.failure_code, f.amount, f.currency, f.completed_at
+  FROM payment.disbursement f
+  WHERE f.status = 'FAILED'
+    AND NOT EXISTS (SELECT 1 FROM payment.disbursement r WHERE r.idempotency_key = 'retry:' || f.id)
+  ORDER BY f.completed_at;
+  ```
+
+- **Làm gì:** theo `failure_code`:
+
+  | `failure_code` | Đã xảy ra gì | Việc phải làm |
+  | --- | --- | --- |
+  | `ACCOUNT_BLOCKED` | Tài khoản nhận đang bị khóa | Liên hệ khách. Chi lại khi khách xác nhận tài khoản đã mở; chi lại sớm hơn chỉ thất bại thêm một lần, không mất tiền |
+  | `ACCOUNT_NOT_FOUND`, `CURRENCY_MISMATCH` | Tài khoản trên hồ sơ không nhận được tiền | Chi lại sẽ lại thất bại vì tài khoản không đổi được. Xác minh tài khoản khác với khách rồi **chi tay** |
+  | `BANK_NOT_RECEIVED`, `INSTRUCTION_EXPIRED` | Ngân hàng không nhận được lệnh, hoặc nhận khi lệnh đã hết hạn 2 phút. Tiền chưa đi | Chi lại ngay |
+
+  **Chi lại:** người có vai trò duyệt hồ sơ gọi `POST /api/payment/v1/disbursements/{id}/retry` qua Gateway, `id` lấy từ câu SQL trên. Nhiều người cùng gọi vẫn chỉ chi một lần. Trả về 202 nghĩa là chưa biết kết quả: chờ job đối soát, đừng làm gì thêm.
+
+  **Chi tay:** ghi vào DB **trước**, chuyển tiền **sau**. Mở `psql` vào `payment_db`, điền ba dòng đầu rồi dán cả khối:
+
+  ```sql
+  \set failed_id '<id của lần chi FAILED>'
+  \set voucher '<số phiếu chi>'
+  \set operator '<mã nhân viên>'
+  WITH paid AS (
+    INSERT INTO payment.disbursement
+        (id, claim_id, idempotency_key, policy_id, source_event_id, payout_account_ref, amount, currency,
+         status, bank_reference, retry_of, requested_by, created_at, updated_at, completed_at)
+    SELECT gen_random_uuid(), claim_id, 'retry:' || id, policy_id, source_event_id, payout_account_ref, amount, currency,
+           'SUCCEEDED', :'voucher', id, :'operator', now(), now(), now()
+    FROM payment.disbursement WHERE id = :'failed_id'::uuid AND status = 'FAILED'
+    RETURNING id, claim_id, amount, currency
+  ), logged AS (
+    INSERT INTO payment.disbursement_status_history (disbursement_id, from_status, to_status, detail, changed_at)
+    SELECT id, NULL, 'SUCCEEDED', jsonb_build_object('manualVoucher', :'voucher'), now() FROM paid
+  )
+  SELECT claim_id, amount, currency FROM paid;
+  ```
+
+  **Chỉ chuyển tiền khi câu này trả đúng một dòng, và chuyển đúng số tiền nó in ra.** Báo trùng khóa hoặc trả 0 dòng nghĩa là đã có người xử lý khoản này: dừng lại, chạy lại câu SQL đầu tiên để xem còn gì phải làm. Chuyển tiền tay bị lỗi thì giữ nguyên dòng vừa ghi và chuyển tay lại: hồ sơ đã được đánh dấu là chi tay, không chi lại qua API được nữa.
+- **Không được làm gì:** không chuyển tiền trước rồi mới ghi: trong lúc đó người khác vẫn bấm chi lại được, khách nhận hai lần. Không đổi `FAILED` thành trạng thái khác, không xóa dòng nào: chúng là bằng chứng từng lần chi. Lệnh đang `UNKNOWN` hoặc `PROCESSING` thì không chi tay, tiền có thể đã đi (`PaymentReconciliationLate`).
+
 ## KafkaPartitionStalled
 
 - **Nghĩa là gì:** còn message chờ nhưng offset đã commit đứng yên. Hoặc một message bị thử lại mãi, hoặc không còn consumer nào. Mọi message phía sau trong partition đó cũng phải chờ. Báo sau khoảng 5 phút kể từ lúc partition đứng lại.
@@ -171,8 +218,8 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 ## BusinessMetricUnreadable
 
 - **Nghĩa là gì:** nơi cung cấp số liệu còn sống nhưng không đọc được số liệu nghiệp vụ trong 2 phút. Không có cảnh báo nào khác lúc này **không có nghĩa là mọi thứ ổn**:
-  - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck`, `PaymentReconciliationLate` và `ClaimSubmissionWaiting` của service đó không thể bật.
+  - `job` là một service: gần như luôn do DB của nó tắt hoặc treo. `OutboxStuck`, `PaymentReconciliationLate`, `ClaimPayoutFailed` và `ClaimSubmissionWaiting` của service đó không thể bật.
   - `job="kafka"`: kafka-exporter trả lời nhưng không có số liệu lag của group nào. `KafkaPartitionStalled` không thể bật. Kafka vừa tạo mới mà chưa service nào chạy thì cũng báo.
 - **Xem ở đâu:** nhãn `job`; `/actuator/health`; log có lỗi lấy kết nối từ pool.
-- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims & AI, vì tuổi thật có thể đã vượt ngưỡng trong lúc không đo được.
+- **Làm gì:** khôi phục DB (hoặc Kafka). Sau đó xem lại các ô *Oldest...* trên dashboard Money flow và Claims & AI, cùng ô *Failed payouts to handle*, vì số thật có thể đã vượt ngưỡng trong lúc không đo được.
 - **Không được làm gì:** không coi đây là lỗi của phần giám sát rồi bỏ qua.

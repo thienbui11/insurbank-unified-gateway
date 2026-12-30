@@ -1,6 +1,6 @@
 # Monitoring
 
-`make infra-up-obs` adds Prometheus, Grafana and kafka-exporter. Eleven alerts watch the promises this system makes about money: an event stuck in the outbox, a message that blocks its Kafka partition, a payment whose result the bank never confirmed, a payment that needs a person. One of them covers claims the system gave up on, for example because every AI model was down; an unreadable photo does not raise it. Each alert has unit tests that run in CI and one entry in the [runbook](../../docs/runbook-alerts.md). `ServiceDown` also fires for a service you have not started. With Docker on Linux, start the AI Service with `--host 0.0.0.0`, otherwise Prometheus cannot reach it.
+`make infra-up-obs` adds Prometheus, Grafana and kafka-exporter. Twelve alerts watch the promises this system makes about money: an event stuck in the outbox, a message that blocks its Kafka partition, a payment whose result the bank never confirmed, a payment that needs a person, a claim payout that failed and that nobody has retried. One of them covers claims the system gave up on, for example because every AI model was down; an unreadable photo does not raise it. Each alert has unit tests that run in CI and one entry in the [runbook](../../docs/runbook-alerts.md). `ServiceDown` also fires for a service you have not started. With Docker on Linux, start the AI Service with `--host 0.0.0.0`, otherwise Prometheus cannot reach it.
 
 ![Money flow dashboard while faults were injected](../../docs/images/dashboard-money-flow.png)
 
