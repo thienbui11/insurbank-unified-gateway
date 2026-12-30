@@ -185,7 +185,7 @@ class GatewayBffIT {
     }
 
     @Test
-    @DisplayName("/api/me trả tên và scope của phiên, không trả token")
+    @DisplayName("/api/me trả tên, mã người dùng và scope của phiên, không trả token")
     void shouldDescribeSessionWithoutExposingTokens() {
         Browser reviewer = login("reviewer-me", "claims:submit", "claims:approve").browser();
 
@@ -194,6 +194,7 @@ class GatewayBffIT {
         assertThat(me.statusCode()).isEqualTo(200);
         assertThat(me.body())
                 .contains("\"username\":\"reviewer-me\"")
+                .contains("\"subject\":\"sub-reviewer-me\"")
                 .contains("claims:approve")
                 .contains("claims:submit")
                 .doesNotContain(KEYCLOAK.accessTokenOf("reviewer-me"));

@@ -3,7 +3,7 @@
 - **Ngày:** 29/12/2026
 - **Trạng thái:** Thien chọn phạm vi "trang hồ sơ trước" và duyệt bản thiết kế này ngày 29/12/2026, gồm việc tải 6 tệp phông ở mục 8.
 - **Kế hoạch:** [2026-12-29-claim-page-plan.md](2026-12-29-claim-page-plan.md)
-- **Phạm vi:** `services/api-gateway/src/main/resources/static`, test của nó, README liên quan. Không đổi API, không đổi service nào khác.
+- **Phạm vi:** `services/api-gateway/src/main/resources/static`, test của nó, README liên quan. Không đổi API của service nào khác. `/api/me` của Gateway thêm một trường, xem mục 14.
 
 ## 1. Vấn đề
 
@@ -207,3 +207,15 @@ Bước 2 và 5 cần Docker Desktop. Riêng đọc ảnh ở bước 5 mất kh
 ## 13. Ghi nhận ngoài phạm vi
 
 `GET /v1/claims/{id}/ocr` trả nguyên `buyer_citizen_id` cho mọi người có quyền nộp hoặc duyệt. Hợp đồng OpenAPI chỉ nhắc tên người mua và địa chỉ. Dữ liệu demo là giả lập và trang mới che trường này, nhưng nơi chặn đúng là Policy. Việc riêng, không làm ở đây.
+
+## 14. Điều chỉnh ngày 31/12/2026, sau PR 64 và 65
+
+Hai PR về lỗ hổng vào `main` trước trang này, nên thiết kế đổi ba chỗ:
+
+| Thay đổi trên `main` | Trang làm gì |
+| --- | --- |
+| Người nộp không quyết định được hồ sơ của mình, cả duyệt lẫn từ chối (ADR-0022, 403 `CLAIM_SELF_REVIEW`) | Người nộp có quyền duyệt cũng thấy "chờ người duyệt", kèm câu "Bạn là người nộp hồ sơ này, nên phải có người khác duyệt hoặc từ chối", và không có nút |
+| Để biết điều đó trước khi bấm, trang cần `sub` của người đang xem | `/api/me` trả thêm `subject`. Đây là mã của chính người đang đăng nhập, không phải token |
+| AI Service không trả `buyer_citizen_id` ra ngoài nữa, nên mục 13 đã xong | Hồ sơ mẫu bỏ khóa này. Trang vẫn xóa nó nếu gặp AI Service bản cũ |
+
+Thêm một lỗi có sẵn được sửa cùng lúc: mọi 403 từng hiện "không có quyền", kể cả khi máy chủ đã nêu lý do cụ thể. Nay 403 có thân thì hiện nguyên câu của máy chủ.

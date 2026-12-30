@@ -1,7 +1,7 @@
 /*
  * Hồ sơ mẫu của trang web.
  * real: phản hồi nguyên văn của Policy, AI Service (qua Policy) và Payment trong lượt demo 28/12/2026 trên dữ liệu giả lập;
- *       chỉ xóa buyer_citizen_id.
+ *       chỉ bỏ buyer_citizen_id, khóa mà AI Service từ PR 65 cũng không trả ra nữa.
  * derived: trạng thái khó tạo lại, đổi ít trường nhất từ một hồ sơ thật và ghi rõ vì sao.
  */
 import { readFileSync } from 'node:fs';

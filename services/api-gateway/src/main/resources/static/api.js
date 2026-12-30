@@ -48,11 +48,12 @@ export function requestKeys(newKey) {
 
 /** Câu báo lỗi cho người dùng. Lỗi RFC 9457 thì giữ nguyên câu của máy chủ, kèm mã để tra. */
 export async function problemText(response) {
-  if (response.status === 403) return 'Tài khoản này không có quyền làm thao tác đó (403)';
   if (response.status === 413) return 'Ảnh quá lớn, tối đa 5 MB (413)';
   if (response.status === 429) return 'Bạn bấm quá nhanh, thử lại sau vài giây (429)';
   const problem = await response.json().catch(() => null);
   const text = problem?.detail || problem?.title;
+  // 403 vì thiếu scope không có thân; 403 có thân là luật nghiệp vụ, VD người nộp tự duyệt hồ sơ của mình
+  if (!text && response.status === 403) return 'Tài khoản này không có quyền làm thao tác đó (403)';
   if (!text) return `Hệ thống chưa trả lời được, thử lại sau (${response.status})`;
   return `${text} (${[response.status, problem.code].filter(Boolean).join(', ')})`;
 }

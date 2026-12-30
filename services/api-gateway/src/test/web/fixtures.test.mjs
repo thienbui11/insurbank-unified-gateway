@@ -9,7 +9,7 @@ const cases = Object.fromEntries((Array.isArray(golden) ? golden : golden.cases)
 test('hồ sơ mẫu không chứa số CCCD, token hay cookie', () => {
   for (const [name, fixture] of Object.entries(all)) {
     const text = JSON.stringify(fixture);
-    assert.doesNotMatch(text, /"buyer_citizen_id":"/, name);
+    assert.doesNotMatch(text, /buyer_citizen_id/, name); // AI Service không trả khóa này ra ngoài nữa
     assert.doesNotMatch(text, /(?<![0-9a-f-])\d{12}(?![0-9a-f-])/i, name); // 12 số đứng riêng, không phải đuôi của UUID
     assert.doesNotMatch(text, /eyJ|SESSION|Bearer/, name);
   }

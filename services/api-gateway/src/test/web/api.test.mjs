@@ -105,6 +105,13 @@ test('đổi nội dung là yêu cầu mới, khóa mới', () => {
   assert.notEqual(keys.keyFor('duyệt 960.000'), keys.keyFor('duyệt 900.000'));
 });
 
+test('403 có mã của Policy thì hiện đúng lý do, không nói chung chung là thiếu quyền', async () => {
+  const body = JSON.stringify({ code: 'CLAIM_SELF_REVIEW', detail: 'Bạn là người nộp hồ sơ này: phải có người khác duyệt hoặc từ chối' });
+
+  assert.equal(await problemText(new Response(body, { status: 403 })),
+    'Bạn là người nộp hồ sơ này: phải có người khác duyệt hoặc từ chối (403, CLAIM_SELF_REVIEW)');
+});
+
 test('câu lỗi tiếng Việt cho quyền, dung lượng và nhịp bấm', async () => {
   assert.match(await problemText(new Response('', { status: 403 })), /không có quyền/);
   assert.match(await problemText(new Response('', { status: 413 })), /5 MB/);

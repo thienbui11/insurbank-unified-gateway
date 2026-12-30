@@ -40,6 +40,7 @@
 | --- | --- |
 | Không hiện tên người duyệt. Thân trang ghi "Người duyệt đã chốt", mã `sub` nằm ở phần chi tiết kỹ thuật | `/api/me` chỉ trả tên đăng nhập và scope, không trả `sub`, nên trang không ghép được. Đã sửa trong bản thiết kế |
 | Phần hạn mức cắt có tên riêng, "Vượt hạn mức còn lại", tách khỏi phần người duyệt hạ | API có đủ cả `proposedAmount` lẫn `approvedAmount`; gộp lại thì ca E2 giải thích sai |
+| `/api/me` trả thêm `subject`; `claimView` nhận thêm `me` và `now`; `ocrView(status, body)` đổi câu trả lời của API thành trạng thái | PR 64 chặn người nộp tự quyết định, trang phải biết người xem là ai. Mục 14 của thiết kế |
 | Sửa một lỗi có sẵn: nộp lại sau lỗi mạng đang dùng khóa mới | `services/api-gateway/CLAUDE.md` ghi phải giữ khóa cũ, nhưng `submitOne()` tạo khóa mỗi lần gọi |
 
 ## Cấu trúc file
