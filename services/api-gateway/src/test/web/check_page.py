@@ -109,6 +109,7 @@ class Site:
 
     def __init__(self, browser: Browser, url: str, checks: Checks) -> None:
         self.browser, self.url, self.checks = browser, url, checks
+        self.broken: list[Page] = []  # trang được cho dữ liệu hỏng, console có lỗi là đúng
 
     def open(self, where: str = "", user: str = "reviewer", **options: object) -> Page:
         context = self.browser.new_context(**{"viewport": {"width": 1360, "height": 860}, "locale": "vi-VN", **options})
@@ -121,7 +122,7 @@ class Site:
         return page
 
     def console(self, message) -> None:
-        expected = "Failed to load resource" in message.text  # 403, 410, 503 cố ý của hồ sơ mẫu
+        expected = "Failed to load resource" in message.text or message.page in self.broken  # 403, 410, 503 cố ý của hồ sơ mẫu
         self.checks.that("console không có lỗi", message.type != "error" or expected, message.text)
 
 
@@ -418,9 +419,45 @@ def untrusted_text_stays_text(site: Site, views: dict) -> None:
     page.context.close()
 
 
+def bad_address_and_bad_data(site: Site, views: dict) -> None:
+    page = site.open("%E0%A4%A")
+    expect(page.locator("#submit-view")).to_be_visible()
+    expect(page.locator("#notice")).to_contain_text("Mã hồ sơ có dạng")
+    page.context.close()
+
+    # Dữ liệu lạ tới mức không vẽ được: phải nói là trang hỏng, đừng đổ cho mạng
+    page = site.open()
+    site.broken.append(page)
+    bad = {"fraudScore": 1, "report": {"fraud": {"signals": 7}}}
+    page.route(re.compile(r"/v1/claims/[^/]+$"), lambda route: route.fulfill(json={**route.fetch().json(), "assessment": bad}))
+    page.evaluate("(id) => { location.hash = id; }", views["e3"]["id"])
+    expect(page.locator("#notice")).to_contain_text("Trang không hiện được hồ sơ này")
+    page.context.close()
+
+
+def submit_does_not_steal_the_screen(site: Site, views: dict) -> None:
+    page = site.open("nop")
+    page.set_input_files("#image", [image()])
+
+    def slow(route) -> None:
+        time.sleep(0.8)
+        route.continue_()
+
+    page.route("**/api/policy/v1/claims", slow)
+    page.click("#submit-one")
+    page.evaluate("(id) => { location.hash = id; }", views["m4"]["id"])
+    expect(page.locator("h1")).to_have_text(views["m4"]["headline"])
+    page.wait_for_timeout(1500)
+    site.checks.that("nộp xong muộn không kéo người dùng khỏi hồ sơ đang xem", views["m4"]["id"] in page.url, page.url)
+    page.click("#nav-submit")
+    expect(page.locator("#recent a")).to_have_count(1)
+    page.context.close()
+
+
 ALONE = (waiting_is_cheap,)  # đo CPU nên không chạy cùng phần khác
 TOGETHER = (every_state, submit_screen, money_arrives_then_rests, typing_survives_polling, late_answer_is_dropped, reduced_motion,
-            focus_is_visible, approve_with_keyboard, amount_rules, submitter_cannot_decide, untrusted_text_stays_text)
+            focus_is_visible, approve_with_keyboard, amount_rules, submitter_cannot_decide, untrusted_text_stays_text,
+            bad_address_and_bad_data, submit_does_not_steal_the_screen)
 
 
 def run(check, views: dict) -> Checks:

@@ -78,7 +78,7 @@ function part(name, data, draw) {
 /* ---------- Đổi màn hình ---------- */
 
 function route() {
-  const target = decodeURIComponent(location.hash.slice(1));
+  const target = location.hash.slice(1);
   const id = target.toUpperCase();
   turn += 1;
   shown = null;
@@ -94,7 +94,11 @@ function route() {
   if (claim) {
     $('nav-claim').hidden = false;
     $('nav-claim').href = `#${id}`;
-    openClaim(id, turn);
+    openClaim(id, turn).catch((error) => {
+      console.error(error);
+      heading('Không hiện được hồ sơ này', 'Tiền và quyết định của hồ sơ không bị ảnh hưởng.');
+      notice('Trang không hiện được hồ sơ này vì dữ liệu khác dự kiến. Lỗi nằm trong bảng điều khiển của trình duyệt.');
+    });
   } else {
     openSubmit(turn);
     if (target && target !== 'nop') notice('Mã hồ sơ có dạng CLM-2026-0123456789AB');
@@ -119,6 +123,7 @@ async function openClaim(id, mine) {
 
   while (current()) {
     let again = true;
+    let answer = null;
     try {
       const response = await api.get(path);
       if (!current()) return;
@@ -134,12 +139,7 @@ async function openClaim(id, mine) {
           ocr = reading;
           ocrAt = performance.now();
         }
-        const view = claimView({
-          claim, ocr, payout, me: me.subject, canApprove: me.scopes.includes('claims:approve'), now: Date.now(),
-        });
-        notice(null);
-        showClaim(view, ocr);
-        again = view.live || ['waiting', 'unavailable'].includes(ocr.state);
+        answer = { claim, payout };
       } else {
         notice(await problemText(response));
         if (!current()) return;
@@ -148,9 +148,15 @@ async function openClaim(id, mine) {
           again = false;
         }
       }
-    } catch {
+    } catch (error) {
       if (!current()) return;
-      notice('Mất kết nối tới máy chủ, trang đang tự thử lại.');
+      notice(error instanceof TypeError ? 'Mất kết nối tới máy chủ, trang đang tự thử lại.' : error.message);
+    }
+    if (answer) {   // ngoài try: lỗi của trang không được báo thành lỗi mạng
+      const view = claimView({ ...answer, ocr, me: me.subject, canApprove: me.scopes.includes('claims:approve'), now: Date.now() });
+      notice(null);
+      showClaim(view, ocr);
+      again = view.live || ['waiting', 'unavailable'].includes(ocr.state);
     }
     if (!again) return;
     await Promise.race([wait(POLL_MS), new Promise((resolve) => { nudge = resolve; })]);
@@ -458,6 +464,7 @@ async function submit(count) {
     return;
   }
   const label = $('demo-case').value;
+  const mine = turn;
   $('submit-one').disabled = $('submit-two').disabled = true;
   result.replaceChildren(el('p', {}, count > 1 ? `Đang nộp ${count} hồ sơ cùng lúc` : 'Đang nộp hồ sơ'));
   const outcomes = await Promise.all(Array.from({ length: count }, (_, index) => submitOne(images[index] ?? images[0], index)));
@@ -467,7 +474,7 @@ async function submit(count) {
   accepted.forEach((claimId, index) => remember({ claimId, label, pair: accepted[1 - index] }));
   if (accepted.length === count) {
     result.replaceChildren();
-    location.hash = accepted[0];
+    if (mine === turn) location.hash = accepted[0];   // đã mở hồ sơ khác trong lúc chờ thì để yên
     return;
   }
   drawRecent(recentClaims(), {});
