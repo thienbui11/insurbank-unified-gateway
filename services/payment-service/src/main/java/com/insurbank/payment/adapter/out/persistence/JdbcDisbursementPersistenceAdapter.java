@@ -55,13 +55,17 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
             LIMIT ?
             """;
 
-    /** Chỉ bỏ qua đúng xung đột trên khóa idempotency; xung đột khác (VD trùng id) vẫn là lỗi. */
+    /**
+     * Không nêu cột sau {@code ON CONFLICT}: bảng có hai unique index (khóa idempotency, và một lệnh chưa thất bại cho mỗi
+     * claim, V11). Nêu một index thì hai luồng cùng chèn có thể đụng nhau ở index kia: lỗi trùng khóa hoặc deadlock, hỏng
+     * cả TX1. Xung đột lạ không bị nuốt: use case đọc lại theo khóa, không thấy thì ném lỗi.
+     */
     private static final String INSERT_IF_ABSENT = """
             INSERT INTO payment.disbursement
                 (id, claim_id, idempotency_key, policy_id, source_event_id, payout_account_ref, amount, currency,
                  status, version, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-            ON CONFLICT (idempotency_key) DO NOTHING
+            ON CONFLICT DO NOTHING
             """;
 
     private static final String UPDATE = """

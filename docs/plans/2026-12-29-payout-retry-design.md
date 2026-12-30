@@ -154,7 +154,7 @@ Trước khi có nút, người duyệt vẫn gọi được API.
 
 - Code cũ chèn lệnh chi với `retry_of`, `requested_by` là NULL: đạt cả hai `CHECK`.
 - Code cũ đối soát theo `id` nên chốt được cả lệnh chi lại. `GET` ở code cũ chỉ thấy lần đầu (`FAILED`): thông tin cũ, không ảnh hưởng tiền.
-- Code cũ giữ câu `INSERT` cũ, nên ca hai luồng chèn cùng lúc có thể ném lỗi trùng khóa. TX1 rollback, Kafka giao lại, lần sau thấy lệnh đã có: chậm hơn, không chi thêm.
+- Code cũ giữ câu `INSERT` cũ, nên ca hai luồng chèn cùng lúc có thể ném lỗi trùng khóa hoặc deadlock (thấy cả hai khi chạy test). TX1 rollback, Kafka giao lại, lần sau thấy lệnh đã có: chậm hơn, không chi thêm.
 - Bảng lệnh chi nhỏ (một dòng cho mỗi hồ sơ được duyệt) nên tạo index thường, không cần `CONCURRENTLY` như bảng `payment`.
 
 ## 7. Kiểm chứng
