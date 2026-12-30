@@ -21,11 +21,12 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Payment | [`V6__housekeeping_indexes.sql`](../services/payment-service/src/main/resources/db/migration/V6__housekeeping_indexes.sql) | Index cho job dọn outbox `SENT` / inbox (`CREATE INDEX CONCURRENTLY`, chạy ngoài transaction) |
 | Payment | [`V7__payment_schedule_index.sql`](../services/payment-service/src/main/resources/db/migration/V7__payment_schedule_index.sql) | `ix_payment_schedule (premium_schedule_id, created_at DESC)`: MANUAL_API tìm payment mới nhất của kỳ (ADR-0013) |
 | Payment | [`V8__disbursement.sql`](../services/payment-service/src/main/resources/db/migration/V8__disbursement.sql) | `disbursement` (lệnh chi bồi thường từ `ClaimApproved`), unique `claim:{claimId}`, lịch sử trạng thái |
+| Payment | [`V11__disbursement_retry.sql`](../services/payment-service/src/main/resources/db/migration/V11__disbursement_retry.sql) | Chi lại khoản bồi thường thất bại (ADR-0023): `retry_of`, `requested_by`, mỗi hồ sơ một lệnh chi chưa thất bại |
 | Payment (local/test) | [`V5__mock_core_bank.sql`](../services/payment-service/src/main/resources/db/migration-local/V5__mock_core_bank.sql) | Ngân hàng giả lập: tài khoản, `debit_request`, sổ cái partition theo tháng |
 | Payment (local/test) | [`V9__mock_core_bank_credit.sql`](../services/payment-service/src/main/resources/db/migration-local/V9__mock_core_bank_credit.sql) | Ngân hàng giả lập nhận lệnh ghi có: `credit_request` idempotent theo `external_ref` |
 | Payment (local/test) | [`V10__mock_core_bank_account_opened.sql`](../services/payment-service/src/main/resources/db/migration-local/V10__mock_core_bank_account_opened.sql) | `account.opened_on` (tuổi tài khoản cho đặc trưng hành vi) |
 
-`V5`, `V9`, `V10` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`. Migration production tiếp theo: Policy `V9`, Payment `V11`.
+`V5`, `V9`, `V10` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`. Migration production tiếp theo: Policy `V9`, Payment `V12`.
 
 ## Mô hình dữ liệu
 
@@ -46,7 +47,8 @@ erDiagram
     ACCOUNT ||--o{ LEDGER_ENTRY : "account_id"
     PAYMENT ||..|| DEBIT_REQUEST : "id = external_ref (logic)"
     DISBURSEMENT ||--o{ DISBURSEMENT_STATUS_HISTORY : "disbursement_id"
-    CLAIM ||..o| DISBURSEMENT : "claim_id (logic, khác DB)"
+    CLAIM ||..o{ DISBURSEMENT : "claim_id (logic, khác DB)"
+    DISBURSEMENT |o--o| DISBURSEMENT : "retry_of"
     ACCOUNT ||--o{ CREDIT_REQUEST : "account_id"
     DISBURSEMENT ||..|| CREDIT_REQUEST : "id = external_ref (logic)"
 ```
@@ -76,7 +78,9 @@ erDiagram
 | `ck_claim_manual_from_submission` (`NOT VALID`) | Người duyệt tự khai một claim qua `/approval` của pod bản cũ: claim ghi tên người duyệt phải đi từ một hồ sơ đã nộp |
 | `uq_claim_submission_request_key`, `uq_claim_submission_review_key` | Nộp một hồ sơ hai lần khi client gửi lại; một lần bấm "Duyệt" được ghi cho hai hồ sơ |
 | `ck_claim_submission_due`, `ck_claim_submission_lease`, `ck_claim_submission_assessed`, `ck_claim_submission_decided` | Hồ sơ chờ xử lý mà không có hạn (job không bao giờ nhặt); hạn giữ nửa vời; duyệt khi chưa có báo cáo thẩm định |
-| `uq_disbursement_idempotency` + `ck_disbursement_key` (`idempotency_key = 'claim:' \|\| claim_id`) | Một claim được chi hai lần, kể cả khi `ClaimApproved` bị giao lặp hoặc phát lại với `eventId` khác |
+| `uq_disbursement_idempotency` + `ck_disbursement_key` (`claim:{claim_id}` ở lần đầu, `retry:{retry_of}` khi chi lại) | Hai lần chi đầu cho một claim khi `ClaimApproved` bị giao lặp hoặc phát lại với `eventId` khác; hai lệnh chi lại cho cùng một lần thất bại khi nhiều người cùng bấm |
+| `uq_disbursement_active_per_claim` (partial unique, `WHERE status <> 'FAILED'`) | Một claim có hai lệnh chi còn hiệu lực, bất kể đi từ Kafka, API hay câu SQL chi tay |
+| `ck_disbursement_requested_by` | Lệnh chi lại không ghi ai bấm |
 | `ck_disbursement_succeeded_ref`, `ck_disbursement_failed_code`, `ck_disbursement_terminal` | Lệnh chi "thành công" không có mã giao dịch ngân hàng; lệnh `UNKNOWN` bị coi là đã chốt |
 | `debit_request` tách khỏi `ledger_entry` | UNIQUE trên bảng partition phải chứa cột partition, nên idempotency phía ngân hàng đặt ở bảng nhỏ riêng |
 
@@ -89,7 +93,7 @@ erDiagram
 | Pessimistic (`SELECT ... FOR UPDATE`) | Số dư `mock_core_bank.account` | Dòng "nóng": nhiều khoản trích cùng một tài khoản; optimistic sẽ thất bại và retry hàng loạt |
 | `FOR UPDATE SKIP LOCKED` | `DuePremiumJob`, `OutboxRelay` | Chia việc cho nhiều pod như một hàng đợi |
 | `SKIP LOCKED` + hạn giữ (`lease_token`, `lease_until`) | `ClaimSubmissionJob` | Gọi AI tới 2 phút nên không giữ transaction/khóa dòng: nhận hồ sơ bằng một câu UPDATE tự commit, ghi kết quả bằng `WHERE lease_token = ?`; pod chết thì hạn giữ hết và pod khác nhận lại |
-| `INSERT ... ON CONFLICT DO NOTHING` trên unique index | Claim được duyệt, theo hóa đơn | Hai hợp đồng khác nhau không chung dòng nào để khóa. Bên đến sau chờ ở index tới khi bên trước commit rồi nhận 0 dòng; không có exception nên transaction dùng tiếp được. Đây là điểm chờ duy nhất sau khóa `policy`: mỗi transaction chỉ ghi một claim và bên đang giữ không chờ bên kia, nên không thành vòng |
+| `INSERT ... ON CONFLICT DO NOTHING` trên unique index | Claim được duyệt, theo hóa đơn; lệnh chi, theo claim | Hai hợp đồng khác nhau không chung dòng nào để khóa. Bên đến sau chờ ở index tới khi bên trước commit rồi nhận 0 dòng; không có exception nên transaction dùng tiếp được. Đây là điểm chờ duy nhất sau khóa `policy`: mỗi transaction chỉ ghi một claim và bên đang giữ không chờ bên kia, nên không thành vòng |
 | Conditional UPDATE | `... SET balance = balance - :amt WHERE id = :id AND balance >= :amt` | Một câu lệnh, không race, khi chỉ cần kiểm tra số dư |
 | Redis lock (Redisson) | Bao quanh use case auto-debit theo `policyId` | Giảm tranh chấp giữa pod; không phải cơ chế đảm bảo đúng đắn |
 

@@ -11,7 +11,7 @@ import java.util.UUID;
  * Yêu cầu chi bồi thường, map từ sự kiện {@code ClaimApproved} (contracts/events).
  *
  * <p>{@code eventId} là {@code ClaimApproved.eventId}, dùng làm khóa inbox. Khóa chống chi trùng thật sự là
- * {@code claim:{claimId}}: một claim chỉ có một lệnh chi dù sự kiện được giao bao nhiêu lần.
+ * {@code claim:{claimId}}: một claim chỉ có một lần chi đầu dù sự kiện được giao bao nhiêu lần.
  */
 public record ExecuteDisbursementCommand(UUID eventId, ClaimPayout payout) {
 
