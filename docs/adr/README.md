@@ -26,4 +26,4 @@ Every architectural decision with long-term impact is recorded as a short ADR ba
 | [0020](0020-producers-write-with-their-own-schema.md) | Producers write events with the schema they were built with, not the latest registered one | Accepted; amends ADR-0004, closes the open point of ADR-0019 | 2026-12-25 |
 | [0021](0021-stateless-services-on-kubernetes.md) | Only the four stateless services run on Kubernetes; every deployment registers schemas, migrates, then replaces pods | Accepted | 2026-12-25 |
 | [0022](0022-submitter-never-decides-own-claim.md) | The person who submits a claim never decides it, and reviewers cannot approve claims they describe themselves | Accepted | 2026-12-29 |
-| [0023](0023-retry-failed-claim-payouts.md) | A failed claim payout is retried as a new instruction; each claim has at most one payout that has not failed | Accepted | 2026-12-29 |
+| [0023](0023-retry-failed-claim-payouts.md) | A failed claim payout is retried as a new instruction; each claim has at most one payout that has not failed | Accepted; amends ADR-0006 (one endpoint without `Idempotency-Key`) | 2026-12-29 |

@@ -25,7 +25,7 @@ Mở đường chi lại là mở thêm một đường chi hai lần, nên ph�
 4. **`POST /v1/disbursements/{id}/retry` không nhận `Idempotency-Key`**, ngoại lệ với quy tắc chung của ADR-0006. `id` của lệnh thất bại đã là khóa, và nó chặn được cả hai người khác nhau cùng bấm; khóa do từng client tự sinh thì không.
 5. **Người duyệt hồ sơ (`claims:approve`) được bấm, kể cả người đã duyệt chính hồ sơ đó.** Luật bốn mắt (ADR-0022) vẫn nguyên: chi lại không quyết định gì mới, chỉ làm nốt quyết định đã có. `requested_by` ghi lại ai bấm.
 6. **Cảnh báo `ClaimPayoutFailed` đo số khoản chưa ai xử lý**, đọc từ DB. Nó bật cho tới khi khoản cuối cùng được chi lại hay chi tay, khác với cảnh báo đếm sự kiện sẽ tự tắt sau một giờ.
-7. **Chi tay thì ghi vào hệ thống trước, chuyển tiền sau.** Câu SQL trong [runbook](../runbook-alerts.md) tạo lệnh `SUCCEEDED` trỏ về lệnh thất bại, nên hai ràng buộc trên chặn luôn nút chi lại.
+7. **Chi tay thì ghi vào hệ thống trước, chuyển tiền sau.** Câu SQL trong [runbook](../runbook-alerts.md) tạo lệnh `SUCCEEDED` trỏ về lệnh thất bại, nên hai ràng buộc trên chặn luôn nút chi lại. Khối SQL tự `BEGIN` và `COMMIT`: người trực chỉ chuyển tiền khi thấy `COMMIT`, không phụ thuộc `psql` của họ có tự commit hay không.
 
 ## Hệ quả
 
@@ -36,7 +36,7 @@ Mở đường chi lại là mở thêm một đường chi hai lần, nên ph�
   - Chi tay dựa vào người làm đúng thứ tự. Hệ thống không thấy được tiền chuyển ở ngoài, nên ai chuyển trước rồi mới ghi thì vẫn chi hai lần được.
   - `INSERT` lệnh chi phải dùng `ON CONFLICT DO NOTHING` không nêu cột. Nêu một index thì hai luồng chèn cùng lúc nhận lỗi trùng khóa hoặc deadlock ở index kia.
   - Lúc triển khai cuốn chiếu, pod bản cũ còn câu `INSERT` cũ nên có thể gặp đúng lỗi đó: transaction quay lui, Kafka giao lại, không chi thêm.
-- Việc phải làm kèm theo: nút "Chi lại" trên trang web (PR riêng). Trước đó người duyệt gọi API.
+- Việc phải làm kèm theo: nút "Chi lại" trên trang web (PR riêng). Trước đó người duyệt gọi API từ Console của trang web đã đăng nhập, theo runbook: không client nào trong realm cấp token cho người dùng ngoài đường đăng nhập web.
 
 ## Phương án đã cân nhắc
 

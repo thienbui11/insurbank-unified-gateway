@@ -1,7 +1,7 @@
 package com.insurbank.payment.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -19,24 +19,31 @@ import com.insurbank.payment.domain.model.Money;
 import com.insurbank.payment.support.AbstractPaymentIT;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.testcontainers.containers.Container.ExecResult;
+import org.testcontainers.images.builder.Transferable;
 
 /**
  * Chạy đúng các câu SQL trong mục {@code ClaimPayoutFailed} của {@code docs/runbook-alerts.md}. Người trực dán chúng vào
  * {@code psql} lúc có sự cố về tiền, nên câu SQL sai cột hay không chặn được chi trùng phải làm CI đỏ, không phải lúc đó
  * mới biết.
+ *
+ * <p>Khối ghi nhận chi tay chạy bằng chính {@code psql}, với {@code AUTOCOMMIT} tắt: người trực chuyển tiền ngay sau khi
+ * thấy kết quả, nên kết quả đó phải có nghĩa là đã commit, kể cả khi máy họ cấu hình khác mặc định.
  */
 class ManualPayoutRunbookIT extends AbstractPaymentIT {
 
@@ -57,19 +64,18 @@ class ManualPayoutRunbookIT extends AbstractPaymentIT {
 
     @Test
     @DisplayName("Chi tay theo runbook: in ra đúng số tiền, cảnh báo tắt, và nút chi lại không chi thêm được nữa")
-    void shouldRecordManualPayoutAndBlockLaterRetry() throws IOException {
+    void shouldRecordManualPayoutAndBlockLaterRetry() throws Exception {
         double before = unresolved();
         String claimId = claimId();
         DisbursementResult failed = approve(claimId, "ACCTKN-IT-CLOSED");
         assertThat(failed.failureCode()).isEqualTo("ACCOUNT_NOT_FOUND");
         assertThat(waitingClaims()).contains(claimId);
 
-        List<Map<String, Object>> toTransfer = recordManualPayout(failed.disbursementId());
+        String output = recordManualPayout(failed.disbursementId());
 
-        assertThat(toTransfer).singleElement().satisfies(row -> {
-            assertThat(row).containsEntry("claim_id", claimId).containsEntry("currency", "VND");
-            assertThat((BigDecimal) row.get("amount")).isEqualByComparingTo("8000000");
-        });
+        assertThat(output.lines()).as("in ra số tiền phải chuyển, rồi báo đã commit")
+                .contains(claimId + "|8000000.00|VND")
+                .endsWith("COMMIT");
         assertThat(unresolved()).isEqualTo(before);
         assertThat(waitingClaims()).doesNotContain(claimId);
 
@@ -90,37 +96,78 @@ class ManualPayoutRunbookIT extends AbstractPaymentIT {
 
     @Test
     @DisplayName("Người khác đã bấm chi lại trước: câu SQL báo trùng khóa, người trực biết là không được chuyển tiền")
-    void shouldRefuseManualPayoutAfterSomeoneRetried() {
+    void shouldRefuseManualPayoutAfterSomeoneRetried() throws Exception {
         String account = openAccount("0", "FROZEN");
         DisbursementResult failed = approve(claimId(), account);
         jdbc.update("UPDATE mock_core_bank.account SET status = 'ACTIVE' WHERE account_ref = ?", account);
         retry(failed.disbursementId());
 
-        assertThatThrownBy(() -> recordManualPayout(failed.disbursementId()))
-                .isInstanceOf(DuplicateKeyException.class);
+        String output = recordManualPayout(failed.disbursementId());
+
+        assertThat(output).contains("uq_disbursement_idempotency").endsWith("ROLLBACK").doesNotContain("|VND");
         assertThat(balanceOf(account)).isEqualByComparingTo("8000000");
     }
 
     @Test
     @DisplayName("Lệnh đã chi thành công: câu SQL trả 0 dòng, không ghi gì")
-    void shouldReturnNothingWhenPayoutDidNotFail() throws IOException {
+    void shouldReturnNothingWhenPayoutDidNotFail() throws Exception {
         String claimId = claimId();
         DisbursementResult paid = approve(claimId, openAccount("0", "ACTIVE"));
 
-        assertThat(recordManualPayout(paid.disbursementId())).isEmpty();
+        assertThat(recordManualPayout(paid.disbursementId())).contains("(0 rows)").doesNotContain("|VND");
         assertThat(count("SELECT count(*) FROM payment.disbursement WHERE claim_id = ?", claimId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Bấm chi lại đúng lúc câu SQL chi tay chưa commit: người bấm chờ rồi nhận phiếu chi tay, ngân hàng không chi")
+    void shouldMakeRetryWaitForManualPayoutInProgress() throws Exception {
+        String account = openAccount("0", "FROZEN");
+        DisbursementResult failed = approve(claimId(), account);
+        jdbc.update("UPDATE mock_core_bank.account SET status = 'ACTIVE' WHERE account_ref = ?", account);
+        String slow = manualPayoutBlock(failed.disbursementId()).replace("COMMIT;", "SELECT pg_sleep(2);\nCOMMIT;");
+
+        try (ExecutorService accountant = Executors.newSingleThreadExecutor()) {
+            Future<String> manual = accountant.submit(() -> psql(slow));
+            await("câu SQL đã chèn, chưa commit").atMost(Duration.ofSeconds(20)).until(() -> count(
+                            "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT pg_sleep(2)%'")
+                    == 1);
+
+            Processed retried = (Processed) retry(failed.disbursementId());
+
+            assertThat(retried.replayed()).isTrue();
+            assertThat(retried.disbursement().bankReference()).isEqualTo("PC-2026-0001");
+            assertThat(manual.get(20, TimeUnit.SECONDS)).endsWith("COMMIT");
+        }
+        verify(coreBank, times(1)).credit(any()); // chỉ lần chi đầu, đã bị từ chối
+        assertThat(balanceOf(account)).isEqualByComparingTo("0");
     }
 
     // ------------------------------------------------------------------ hỗ trợ
 
-    private List<Map<String, Object>> recordManualPayout(UUID failedId) throws IOException {
-        String sql = runbookSql("manualVoucher")
-                .replaceAll("(?m)^\\s*\\\\set .*$", "") // lệnh của psql, không phải SQL
-                .replace(":'failed_id'", "'" + failedId + "'")
-                .replace(":'voucher'", "'PC-2026-0001'")
-                .replace(":'operator'", "'NV-0042'");
-        assertThat(sql).as("còn biến psql chưa thay").doesNotContainPattern(":'\\w");
-        return jdbc.queryForList(sql);
+    private static String recordManualPayout(UUID failedId) throws IOException, InterruptedException {
+        return psql(manualPayoutBlock(failedId));
+    }
+
+    /** Khối SQL trong runbook sau khi người trực điền ba dòng {@code \\set}. */
+    private static String manualPayoutBlock(UUID failedId) throws IOException {
+        String block = runbookSql("manualVoucher")
+                .replace("<id của lần chi FAILED>", failedId.toString())
+                .replace("<số phiếu chi>", "PC-2026-0001")
+                .replace("<mã nhân viên>", "NV-0042");
+        assertThat(block).as("còn chỗ phải điền mà runbook không nói tới").doesNotContain("'<");
+        return block;
+    }
+
+    /** Mọi thứ người trực nhìn thấy khi dán {@code script}: kết quả, lỗi, và dòng COMMIT hay ROLLBACK. */
+    private static String psql(String script) throws IOException, InterruptedException {
+        String file = "/tmp/runbook-" + UUID.randomUUID() + ".sql";
+        POSTGRES.copyFileToContainer(Transferable.of(script), file);
+        ExecResult result = POSTGRES.execInContainer(
+                "sh",
+                "-c",
+                "psql -X -A -v AUTOCOMMIT=off -U " + POSTGRES.getUsername() + " -d " + POSTGRES.getDatabaseName() + " -f "
+                        + file + " 2>&1");
+        return result.getStdout().strip();
     }
 
     /** Cột claim_id của câu "Xem ở đâu". */

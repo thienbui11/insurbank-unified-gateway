@@ -86,7 +86,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 - **Xem ở đâu:** ô *Failed payouts to handle* của dashboard Money flow, và:
 
   ```sql
-  SELECT f.id, f.claim_id, f.failure_code, f.amount, f.currency, f.completed_at
+  SELECT f.id, f.claim_id, f.failure_code, f.failure_message, f.amount, f.currency, f.completed_at
   FROM payment.disbursement f
   WHERE f.status = 'FAILED'
     AND NOT EXISTS (SELECT 1 FROM payment.disbursement r WHERE r.idempotency_key = 'retry:' || f.id)
@@ -97,11 +97,29 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
 
   | `failure_code` | Đã xảy ra gì | Việc phải làm |
   | --- | --- | --- |
-  | `ACCOUNT_BLOCKED` | Tài khoản nhận đang bị khóa | Liên hệ khách. Chi lại khi khách xác nhận tài khoản đã mở; chi lại sớm hơn chỉ thất bại thêm một lần, không mất tiền |
+  | `ACCOUNT_BLOCKED` | Tài khoản nhận bị khóa hoặc đã đóng, xem `failure_message` | Liên hệ khách. Bị khóa: chi lại khi khách xác nhận đã mở; chi lại sớm hơn chỉ thất bại thêm một lần, không mất tiền. Đã đóng: **chi tay** |
   | `ACCOUNT_NOT_FOUND`, `CURRENCY_MISMATCH` | Tài khoản trên hồ sơ không nhận được tiền | Chi lại sẽ lại thất bại vì tài khoản không đổi được. Xác minh tài khoản khác với khách rồi **chi tay** |
   | `BANK_NOT_RECEIVED`, `INSTRUCTION_EXPIRED` | Ngân hàng không nhận được lệnh, hoặc nhận khi lệnh đã hết hạn 2 phút. Tiền chưa đi | Chi lại ngay |
 
-  **Chi lại:** người có vai trò duyệt hồ sơ gọi `POST /api/payment/v1/disbursements/{id}/retry` qua Gateway, `id` lấy từ câu SQL trên. Nhiều người cùng gọi vẫn chỉ chi một lần. Trả về 202 nghĩa là chưa biết kết quả: chờ job đối soát, đừng làm gì thêm.
+  **Chi lại:** cần vai trò duyệt hồ sơ. Trang web chưa có nút, nên đăng nhập trang web qua Gateway, mở Console của trình duyệt (F12) ngay trên trang đó, điền `id` lấy từ câu SQL trên rồi chạy:
+
+  ```js
+  await (async (id) => {
+    const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+    const response = await fetch(`/api/payment/v1/disbursements/${id}/retry`, { method: 'POST', headers: { 'X-XSRF-TOKEN': token } });
+    return [response.status, await response.text()];
+  })('<id của lần chi FAILED>');
+  ```
+
+  | Trả về | Nghĩa là |
+  | --- | --- |
+  | 201, `status` là `SUCCEEDED` | Đã chi xong |
+  | 201, `status` là `FAILED` | Lại bị từ chối. Xem `failureCode`; lần sau dùng `id` mới trong câu trả lời |
+  | 202 | Chưa biết kết quả. Chờ job đối soát, đừng làm gì thêm |
+  | 409 | Lần chi này đã thành công hoặc đang chạy, không phải làm gì |
+  | 403 | Tài khoản không có vai trò duyệt hồ sơ, hoặc phiên đăng nhập cũ: tải lại trang rồi thử lại một lần |
+
+  Nhiều người cùng chạy vẫn chỉ chi một lần.
 
   **Chi tay:** ghi vào DB **trước**, chuyển tiền **sau**. Mở `psql` vào `payment_db`, điền ba dòng đầu rồi dán cả khối:
 
@@ -109,6 +127,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   \set failed_id '<id của lần chi FAILED>'
   \set voucher '<số phiếu chi>'
   \set operator '<mã nhân viên>'
+  BEGIN;
   WITH paid AS (
     INSERT INTO payment.disbursement
         (id, claim_id, idempotency_key, policy_id, source_event_id, payout_account_ref, amount, currency,
@@ -122,9 +141,23 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
     SELECT id, NULL, 'SUCCEEDED', jsonb_build_object('manualVoucher', :'voucher'), now() FROM paid
   )
   SELECT claim_id, amount, currency FROM paid;
+  COMMIT;
   ```
 
-  **Chỉ chuyển tiền khi câu này trả đúng một dòng, và chuyển đúng số tiền nó in ra.** Báo trùng khóa hoặc trả 0 dòng nghĩa là đã có người xử lý khoản này: dừng lại, chạy lại câu SQL đầu tiên để xem còn gì phải làm. Chuyển tiền tay bị lỗi thì giữ nguyên dòng vừa ghi và chuyển tay lại: hồ sơ đã được đánh dấu là chi tay, không chi lại qua API được nữa.
+  **Chỉ chuyển tiền khi thấy đúng một dòng kết quả và dòng cuối cùng là `COMMIT`. Chuyển đúng số tiền in ra.** Các trường hợp khác thì chưa được chuyển:
+
+  - **`ROLLBACK`, báo trùng khóa:** lần chi thất bại này đã có người xử lý. Xem đó là ai:
+
+    ```sql
+    SELECT id, status, failure_code, bank_reference, requested_by, created_at
+    FROM payment.disbursement WHERE retry_of = '<id của lần chi FAILED>';
+    ```
+
+    `bank_reference` là số phiếu chi của chính mình (đã ghi được nhưng mất kết nối trước khi thấy kết quả): chuyển tiền theo phiếu đó, một lần. `status` là `FAILED`: người khác đã chi lại mà không được, làm tiếp với `id` mới. Còn lại: dừng, đã có người chi.
+  - **`(0 rows)`:** `id` sai, hoặc lệnh đó không phải `FAILED`. Xem lại câu SQL đầu tiên.
+  - **Mất kết nối, không thấy gì:** chạy câu SQL ngay trên đây để biết đã ghi được chưa.
+
+  Chuyển tiền tay bị lỗi thì giữ nguyên dòng vừa ghi và chuyển tay lại: hồ sơ đã được đánh dấu là chi tay, không chi lại qua API được nữa.
 - **Không được làm gì:** không chuyển tiền trước rồi mới ghi: trong lúc đó người khác vẫn bấm chi lại được, khách nhận hai lần. Không đổi `FAILED` thành trạng thái khác, không xóa dòng nào: chúng là bằng chứng từng lần chi. Lệnh đang `UNKNOWN` hoặc `PROCESSING` thì không chi tay, tiền có thể đã đi (`PaymentReconciliationLate`).
 
 ## KafkaPartitionStalled

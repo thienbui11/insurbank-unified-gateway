@@ -110,13 +110,16 @@ class RetryDisbursementIT extends AbstractPaymentIT {
         String account = openAccount("0", "FROZEN");
         String claimId = claimId();
         UUID eventId = UUID.randomUUID();
-        DisbursementResult failed = disburse.execute(approved(eventId, claimId, account));
+        ExecuteDisbursementCommand approval = approved(eventId, claimId, account);
+        DisbursementResult failed = disburse.execute(approval);
         unfreeze(account);
         assertThat(((Processed) retry(failed.disbursementId())).disbursement().status())
                 .isEqualTo(DisbursementStatus.SUCCEEDED);
 
-        DisbursementResult sameEvent = disburse.execute(approved(eventId, claimId, account));
-        DisbursementResult otherEvent = disburse.execute(approved(UUID.randomUUID(), claimId, account));
+        // Đúng nội dung cũ, như Kafka giao lại: khác policyId thì đi nhánh "dữ liệu lệch", không phải nhánh cần kiểm
+        DisbursementResult sameEvent = disburse.execute(approval);
+        DisbursementResult otherEvent =
+                disburse.execute(new ExecuteDisbursementCommand(UUID.randomUUID(), approval.payout()));
 
         assertThat(List.of(sameEvent, otherEvent)).allSatisfy(r -> {
             assertThat(r.replayed()).isTrue();
