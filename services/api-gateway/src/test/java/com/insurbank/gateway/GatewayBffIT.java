@@ -14,8 +14,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -198,6 +201,31 @@ class GatewayBffIT {
                 .contains("claims:approve")
                 .contains("claims:submit")
                 .doesNotContain(KEYCLOAK.accessTokenOf("reviewer-me"));
+    }
+
+    @Test
+    @DisplayName("Module, CSS và phông của trang: đúng loại nội dung, có CSP, nguyên từng byte; chưa đăng nhập thì không lấy được")
+    void shouldServePageModulesAndFontsWithCsp() throws IOException {
+        Map<String, String> files = Map.of(
+                "/app.js", "text/javascript",
+                "/api.js", "text/javascript",
+                "/claim-view.js", "text/javascript",
+                "/ribbon.js", "text/javascript",
+                "/app.css", "text/css",
+                "/fonts/alegreya-sans-400-vietnamese.woff2", "font/woff2");
+        Browser officer = login("officer-page", "claims:submit").browser();
+
+        for (Map.Entry<String, String> file : files.entrySet()) {
+            HttpResponse<byte[]> response = officer.getBytes(file.getKey());
+
+            assertThat(response.statusCode()).as(file.getKey()).isEqualTo(200);
+            // Trình duyệt từ chối chạy ES module nếu Content-Type không phải JavaScript
+            assertThat(response.headers().firstValue("Content-Type").orElseThrow()).startsWith(file.getValue());
+            assertThat(response.headers().firstValue("Content-Security-Policy").orElseThrow()).contains("script-src 'self'");
+            assertThat(response.body()).as(file.getKey())
+                    .isEqualTo(Files.readAllBytes(Path.of("src/main/resources/static" + file.getKey())));
+        }
+        assertThat(new Browser(gateway()).getBytes("/app.js").statusCode()).isEqualTo(302);
     }
 
     @Test
