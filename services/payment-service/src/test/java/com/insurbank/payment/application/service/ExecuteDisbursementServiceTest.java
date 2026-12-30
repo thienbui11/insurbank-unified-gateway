@@ -301,6 +301,11 @@ class ExecuteDisbursementServiceTest {
         }
 
         @Override
+        public List<Disbursement> findByClaimId(String claimId) {
+            throw new UnsupportedOperationException("chi bồi thường không liệt kê các lần chi");
+        }
+
+        @Override
         public List<Disbursement> findAwaitingReconciliation(
                 Instant updatedBefore,
                 com.insurbank.payment.application.port.out.PaymentPersistencePort.UnresolvedCursor after,

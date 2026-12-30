@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * Hiện thực {@link DisbursementPersistencePort} bằng JDBC thuần trên {@code payment.disbursement} (V8).
+ * Hiện thực {@link DisbursementPersistencePort} bằng JDBC thuần trên {@code payment.disbursement} (V8, V11).
  *
  * <p>JDBC thay vì JPA như {@code payment}: bảng chỉ có INSERT và UPDATE theo version, viết thẳng SQL cho thấy rõ hai
  * điểm quyết định đúng đắn ({@code ON CONFLICT DO NOTHING} và {@code WHERE version = ?}) mà không phụ thuộc thời
@@ -33,7 +33,7 @@ import org.springframework.stereotype.Component;
 class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort {
 
     private static final String COLUMNS = """
-            id, claim_id, policy_id, source_event_id, payout_account_ref, amount, currency, status,
+            id, claim_id, policy_id, source_event_id, retry_of, requested_by, payout_account_ref, amount, currency, status,
             bank_reference, failure_code, failure_message, version, created_at, updated_at, completed_at
             """;
 
@@ -41,6 +41,10 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
             "SELECT " + COLUMNS + " FROM payment.disbursement WHERE idempotency_key = ?";
 
     private static final String FIND_BY_ID = "SELECT " + COLUMNS + " FROM payment.disbursement WHERE id = ?";
+
+    /** Dùng index {@code ix_disbursement_claim} (V11). */
+    private static final String FIND_BY_CLAIM_ID =
+            "SELECT " + COLUMNS + " FROM payment.disbursement WHERE claim_id = ? ORDER BY created_at DESC, id DESC";
 
     /**
      * Điều kiện khớp đúng index một phần {@code ix_disbursement_reconcile (updated_at, id) WHERE status IN (...)}: so
@@ -62,9 +66,9 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
      */
     private static final String INSERT_IF_ABSENT = """
             INSERT INTO payment.disbursement
-                (id, claim_id, idempotency_key, policy_id, source_event_id, payout_account_ref, amount, currency,
-                 status, version, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                (id, claim_id, idempotency_key, policy_id, source_event_id, retry_of, requested_by, payout_account_ref,
+                 amount, currency, status, version, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             ON CONFLICT DO NOTHING
             """;
 
@@ -101,6 +105,11 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
     }
 
     @Override
+    public List<Disbursement> findByClaimId(String claimId) {
+        return jdbc.query(FIND_BY_CLAIM_ID, (rs, i) -> toDomain(rs), claimId);
+    }
+
+    @Override
     public List<Disbursement> findAwaitingReconciliation(Instant updatedBefore, UnresolvedCursor after, int limit) {
         return jdbc.query(
                 FIND_AWAITING_RECONCILIATION,
@@ -123,6 +132,8 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
                 pending.idempotencyKey(),
                 pending.policyId(),
                 pending.sourceEventId(),
+                pending.retryOf(),
+                pending.requestedBy(),
                 pending.payoutAccountRef(),
                 pending.amount().amount(),
                 pending.amount().currencyCode(),
@@ -201,6 +212,8 @@ class JdbcDisbursementPersistenceAdapter implements DisbursementPersistencePort 
                 rs.getObject("id", UUID.class),
                 payout,
                 rs.getObject("source_event_id", UUID.class),
+                rs.getObject("retry_of", UUID.class),
+                rs.getString("requested_by"),
                 DisbursementStatus.valueOf(rs.getString("status")),
                 rs.getString("bank_reference"),
                 rs.getString("failure_code"),

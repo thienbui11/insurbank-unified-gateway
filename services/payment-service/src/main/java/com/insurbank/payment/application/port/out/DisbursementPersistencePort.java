@@ -15,6 +15,9 @@ public interface DisbursementPersistencePort {
 
     Optional<Disbursement> findById(UUID id);
 
+    /** Mọi lần chi của một claim, mới nhất trước: lần đầu, và các lần chi lại sau khi thất bại. */
+    List<Disbursement> findByClaimId(String claimId);
+
     /**
      * Lệnh chi chờ đối soát ({@code PROCESSING}/{@code UNKNOWN}) đứng yên từ trước {@code updatedBefore}, sau
      * {@code after} theo thứ tự {@code (updated_at, id)} (index một phần {@code ix_disbursement_reconcile}, V8).
