@@ -10,6 +10,7 @@ import com.insurbank.payment.application.port.in.GetDisbursementQuery;
 import com.insurbank.payment.application.port.in.GetPaymentQuery;
 import com.insurbank.payment.application.port.in.ReconcileDisbursementsUseCase;
 import com.insurbank.payment.application.port.in.ReconcilePaymentsUseCase;
+import com.insurbank.payment.application.port.in.RetryDisbursementUseCase;
 import com.insurbank.payment.application.port.out.AccountActivityPort;
 import com.insurbank.payment.application.port.out.CoreBankPort;
 import com.insurbank.payment.application.port.out.DisbursementPersistencePort;
@@ -28,6 +29,7 @@ import com.insurbank.payment.application.service.GetPaymentService;
 import com.insurbank.payment.application.service.ReconcileDisbursementsService;
 import com.insurbank.payment.application.service.ReconcilePaymentsService;
 import com.insurbank.payment.application.service.ReconciliationSettings;
+import com.insurbank.payment.application.service.RetryDisbursementService;
 import com.insurbank.payment.infrastructure.id.UuidV7Generator;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
@@ -127,6 +129,18 @@ public class PaymentConfig {
             PlatformTransactionManager txManager) {
         return new ExecuteDisbursementService(
                 disbursements, inbox, coreBank, ids, clock, writeTx(txManager), readTx(txManager));
+    }
+
+    /** Chi lại do người bấm nên không có inbox: khóa chống trùng là id của lệnh thất bại (ADR-0023). */
+    @Bean
+    RetryDisbursementUseCase retryDisbursementUseCase(
+            DisbursementPersistencePort disbursements,
+            CoreBankPort coreBank,
+            IdGenerator ids,
+            Clock clock,
+            PlatformTransactionManager txManager) {
+        return new RetryDisbursementService(
+                disbursements, coreBank, ids, clock, writeTx(txManager), readTx(txManager));
     }
 
     /** Cấu hình {@code insurbank.reconciliation.*}, dùng chung cho đối soát payment và đối soát lệnh chi. */
