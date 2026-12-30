@@ -15,9 +15,11 @@ import org.springframework.security.web.SecurityFilterChain;
  * thẳng vào pod mà không qua Gateway cũng không bỏ qua được xác thực.
  *
  * <p>Mỗi nhóm endpoint đòi scope riêng, cấp qua vai trò trong Keycloak: thu tay kỳ phí (ADR-0013) cần
- * {@code payments:collect}, hai endpoint phục vụ bồi thường (Tuần 10) cần scope đọc hành vi hoặc scope hồ sơ. Người nhập
- * hay duyệt hồ sơ bồi thường đăng nhập qua cùng Gateway nhưng không trừ được tiền của khách (tách nhiệm vụ). Endpoint
- * chưa liệt kê ở đây chỉ cần token hợp lệ.
+ * {@code payments:collect}, hai endpoint phục vụ bồi thường (Tuần 10) cần scope đọc hành vi hoặc scope hồ sơ, chi lại
+ * khoản bồi thường thất bại (ADR-0023) cần {@code claims:approve}: người nộp hồ sơ không tự chi được. Người nhập hay duyệt
+ * hồ sơ bồi thường đăng nhập qua cùng Gateway nhưng không trừ được tiền của khách (tách nhiệm vụ).
+ *
+ * <p>Endpoint chưa liệt kê ở đây chỉ cần token hợp lệ: thêm endpoint chạm tới tiền thì phải thêm luật và test 403.
  *
  * <p>Stateless, không session, không CSRF (API thuần bearer token, không cookie). Chỉ health/info/prometheus mở cho
  * Kubernetes và Prometheus.
@@ -47,6 +49,9 @@ class SecurityConfig {
                         // Trạng thái chi theo claim: nhân viên nộp hoặc duyệt hồ sơ (trang web qua Gateway)
                         .requestMatchers(HttpMethod.GET, "/v1/disbursements")
                         .hasAnyAuthority(SCOPE_CLAIMS_SUBMIT, SCOPE_CLAIMS_APPROVE)
+                        // Chi lại khoản đã thất bại (ADR-0023): chỉ người duyệt. Mọi POST, kể cả endpoint thêm sau
+                        .requestMatchers(HttpMethod.POST, "/v1/disbursements", "/v1/disbursements/**")
+                        .hasAuthority(SCOPE_CLAIMS_APPROVE)
                         .anyRequest()
                         .authenticated())
                 .oauth2ResourceServer(o -> o.jwt(withDefaults()))
