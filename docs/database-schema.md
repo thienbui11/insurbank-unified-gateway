@@ -13,6 +13,7 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Policy | [`V5__claim.sql`](../services/policy-service/src/main/resources/db/migration/V5__claim.sql) | Hạn mức bồi thường (`product_benefit_limit`, `claim_limit`) và claim đã quyết định (`claim`) |
 | Policy | [`V6__claim_submission.sql`](../services/policy-service/src/main/resources/db/migration/V6__claim_submission.sql) | `product.rules_version`; hồ sơ nộp qua web `claim_submission` (OCR → thẩm định → quyết định, hạn giữ của job) và `claim_submission_history` |
 | Policy | [`V7__claim_invoice_fingerprint.sql`](../services/policy-service/src/main/resources/db/migration/V7__claim_invoice_fingerprint.sql) | Dấu vân tay hóa đơn ở `claim` và `claim_submission`, mức kiểm tra `invoice_check`; một hóa đơn tối đa một claim được duyệt (ADR-0017) |
+| Policy | [`V8__claim_four_eyes.sql`](../services/policy-service/src/main/resources/db/migration/V8__claim_four_eyes.sql) | Một người không chi được hồ sơ một mình (ADR-0022): ràng buộc trên `claim_submission` và `claim` |
 | Payment | [`V1__payment.sql`](../services/payment-service/src/main/resources/db/migration/V1__payment.sql) | `payment`, partial unique index chống trừ trùng, lịch sử trạng thái |
 | Payment | [`V2__idempotency_key.sql`](../services/payment-service/src/main/resources/db/migration/V2__idempotency_key.sql) | Idempotency-Key với lease |
 | Payment | [`V3__outbox.sql`](../services/payment-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát kết quả thanh toán |
@@ -24,7 +25,7 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Payment (local/test) | [`V9__mock_core_bank_credit.sql`](../services/payment-service/src/main/resources/db/migration-local/V9__mock_core_bank_credit.sql) | Ngân hàng giả lập nhận lệnh ghi có: `credit_request` idempotent theo `external_ref` |
 | Payment (local/test) | [`V10__mock_core_bank_account_opened.sql`](../services/payment-service/src/main/resources/db/migration-local/V10__mock_core_bank_account_opened.sql) | `account.opened_on` (tuổi tài khoản cho đặc trưng hành vi) |
 
-`V5`, `V9`, `V10` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`. Migration production tiếp theo: Policy `V8`, Payment `V11`.
+`V5`, `V9`, `V10` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`. Migration production tiếp theo: Policy `V9`, Payment `V11`.
 
 ## Mô hình dữ liệu
 
@@ -71,6 +72,8 @@ erDiagram
 | `uq_claim_approved_per_invoice` (partial unique, `WHERE status = 'APPROVED'`) | Một hóa đơn được chi hai lần, kể cả khi nộp vào hai hợp đồng qua hai pod. Claim `REJECTED` không chiếm hóa đơn; `NULL` (không đọc được định danh) không đụng nhau |
 | `ck_claim_auto_has_invoice` (`NOT VALID`) | Tự duyệt một claim không có dấu vân tay hóa đơn. `NOT VALID` vì claim trước V7 không có; dòng mới vẫn bị kiểm |
 | `ck_claim_submission_invoice` | Hồ sơ ghi "đọc được hóa đơn" mà không có dấu vân tay, hoặc ngược lại |
+| `ck_claim_submission_four_eyes` (`NOT VALID`) | Người nộp tự duyệt hay tự từ chối hồ sơ của mình, kể cả qua pod bản cũ lúc triển khai. Dòng có từ trước V8 giữ nguyên để kiểm toán |
+| `ck_claim_manual_from_submission` (`NOT VALID`) | Người duyệt tự khai một claim qua `/approval` của pod bản cũ: claim ghi tên người duyệt phải đi từ một hồ sơ đã nộp |
 | `uq_claim_submission_request_key`, `uq_claim_submission_review_key` | Nộp một hồ sơ hai lần khi client gửi lại; một lần bấm "Duyệt" được ghi cho hai hồ sơ |
 | `ck_claim_submission_due`, `ck_claim_submission_lease`, `ck_claim_submission_assessed`, `ck_claim_submission_decided` | Hồ sơ chờ xử lý mà không có hạn (job không bao giờ nhặt); hạn giữ nửa vời; duyệt khi chưa có báo cáo thẩm định |
 | `uq_disbursement_idempotency` + `ck_disbursement_key` (`idempotency_key = 'claim:' \|\| claim_id`) | Một claim được chi hai lần, kể cả khi `ClaimApproved` bị giao lặp hoặc phát lại với `eventId` khác |

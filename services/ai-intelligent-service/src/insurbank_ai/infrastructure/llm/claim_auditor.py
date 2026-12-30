@@ -34,9 +34,9 @@ from insurbank_ai.application.ports.claim_audit import (
 )
 from insurbank_ai.domain.claim.proposal import AuditProposal, LineProposal
 from insurbank_ai.domain.fraud import LLM_MAX_POINTS
+from insurbank_ai.domain.pii.masking import mask_pii
 from insurbank_ai.infrastructure.llm.fallback import ReadinessCheck
 from insurbank_ai.infrastructure.llm.prompts import Prompt
-from insurbank_ai.infrastructure.pii.masking import mask_pii
 
 UNTRUSTED_TAG: Final = "untrusted_invoice_data"
 REASON_MAX_CHARS: Final = 120

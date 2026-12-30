@@ -7,7 +7,8 @@ package com.insurbank.policy.domain.model;
  * <ul>
  *   <li>{@link #AUTO}: tài khoản dịch vụ (scope {@code claims:approve:auto}), chỉ hồ sơ dưới 30;
  *       {@code approvedBy = system:auto} như mô tả trong {@code ClaimApproved.avsc}.
- *   <li>{@link #MANUAL}: người duyệt (scope {@code claims:approve}), tới 59, ghi id người duyệt.
+ *   <li>{@link #MANUAL}: người duyệt hồ sơ do người khác nộp (scope {@code claims:approve}, ADR-0022), tới 59, ghi id người
+ *       duyệt.
  * </ul>
  *
  * <p>Từ 60 không kênh nào duyệt được; CHECK {@code ck_claim_fraud_score} ở V5 chặn thêm một lớp.

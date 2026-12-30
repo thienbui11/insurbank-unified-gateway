@@ -19,12 +19,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,8 +36,8 @@ import org.springframework.web.bind.annotation.RestController;
  * REST {@code /v1/claims} ({@code contracts/openapi/policy.yaml}). Chỉ chuyển HTTP ↔ use case, không logic nghiệp vụ.
  *
  * <ul>
- *   <li>Kênh duyệt lấy từ scope của JWT: {@code claims:approve} (người duyệt) hoặc {@code claims:approve:auto} (tài
- *       khoản dịch vụ). Có cả hai thì tính là người duyệt. {@code SecurityConfig} đã chặn token không có scope nào.
+ *   <li>Chỉ tài khoản dịch vụ ({@code claims:approve:auto}, {@code SecurityConfig} chặn), nên kênh luôn là
+ *       {@code AUTO}: Fraud Score dưới 30. Người duyệt đi {@code /review}, nơi hồ sơ do người khác nộp (ADR-0022).
  *   <li>{@code client_id} = {@code azp} (không có thì {@code sub}), KHÔNG từ header: client không dùng được khóa
  *       idempotency của client khác. Người duyệt ghi vào claim là {@code sub}.
  *   <li>{@code request_hash} = SHA-256(method + path + body chuẩn hóa từ DTO đã parse): {@code "8000000"} và
@@ -53,7 +51,6 @@ class ClaimController {
 
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     static final String REPLAYED = "Idempotent-Replayed";
-    static final String SCOPE_APPROVE = "SCOPE_claims:approve";
     static final String SCOPE_APPROVE_AUTO = "SCOPE_claims:approve:auto";
 
     private static final Pattern CLAIM_ID = Pattern.compile("^[A-Z0-9][A-Z0-9-]{2,39}$");
@@ -106,7 +103,7 @@ class ClaimController {
                 body.fraudScore(),
                 body.assessmentId(),
                 invoice,
-                channel(authentication),
+                ApprovalChannel.AUTO,
                 subject(jwt),
                 new RequestKey(clientId(jwt), idempotencyKey, requestHash(claimId, body, claimed, proposed, invoice)));
 
@@ -127,21 +124,6 @@ class ClaimController {
                     .body(Problems.of(HttpStatusCode.valueOf(r.refusal().responseStatus()), r.refusal().name(),
                             "Không duyệt được claim", r.detail()));
         };
-    }
-
-    /** Có scope người duyệt thì tính là người duyệt: quyền rộng hơn, và ghi đúng người chịu trách nhiệm. */
-    static ApprovalChannel channel(JwtAuthenticationToken authentication) {
-        Set<String> authorities = authentication.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
-                .collect(Collectors.toSet());
-        if (authorities.contains(SCOPE_APPROVE)) {
-            return ApprovalChannel.MANUAL;
-        }
-        if (authorities.contains(SCOPE_APPROVE_AUTO)) {
-            return ApprovalChannel.AUTO;
-        }
-        // SecurityConfig đã chặn trước; tới đây là cấu hình bảo mật bị sửa sai
-        throw new IllegalStateException("Token không có scope duyệt claim");
     }
 
     /** {@code azp} là client OAuth2 đã xin token (đúng nghĩa "client"); {@code sub} cho token không có azp. */

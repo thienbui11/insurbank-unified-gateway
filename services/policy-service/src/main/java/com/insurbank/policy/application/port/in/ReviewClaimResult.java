@@ -16,6 +16,9 @@ public sealed interface ReviewClaimResult {
 
     record KeyReused() implements ReviewClaimResult {}
 
+    /** Người gọi chính là người nộp hồ sơ (bốn mắt, ADR-0022). */
+    record SelfReview() implements ReviewClaimResult {}
+
     /** Luật của người duyệt (SIU, trần, thiếu số). */
     record Refused(ReviewRefusal refusal) implements ReviewClaimResult {}
 

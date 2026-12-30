@@ -1,6 +1,7 @@
 package com.insurbank.policy.adapter.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -39,8 +40,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -135,12 +138,17 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
     }
 
     private static MockHttpServletRequestBuilder review(String claimId, String key, String body, String scope) {
+        return review(claimId, key, body, "u-reviewer-07", scope);
+    }
+
+    private static MockHttpServletRequestBuilder review(
+            String claimId, String key, String body, String subject, String... scopes) {
         return post("/v1/claims/" + claimId + "/review")
                 .header(ClaimController.IDEMPOTENCY_KEY, key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body)
-                .with(jwt().jwt(j -> j.subject("u-reviewer-07").claim("azp", "insurbank-web"))
-                        .authorities(new SimpleGrantedAuthority(scope)));
+                .with(jwt().jwt(j -> j.subject(subject).claim("azp", "insurbank-web"))
+                        .authorities(AuthorityUtils.createAuthorityList(scopes)));
     }
 
     private JsonNode view(String claimId) throws Exception {
@@ -524,6 +532,47 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
                         WHERE s.claim_id = ? AND h.to_status = 'APPROVED'
                         """, String.class, claimId))
                 .isEqualTo("Đã xác minh hồ sơ viện 45000000.00 VND");
+    }
+
+    @Test
+    @DisplayName("Người nộp có cả quyền duyệt: 403 khi tự duyệt hay tự từ chối, không trừ hạn mức; người khác duyệt được")
+    void shouldRefuseSubmitterDecidingOwnClaim() throws Exception {
+        UUID policy = healthPolicy("ACTIVE");
+        String claimId = submitted(policy);
+        heldForReview(50);
+        assertThat(job.processNext()).contains(Outcome.AWAITING_REVIEW);
+        String approval =
+                "{\"decision\":\"APPROVE\",\"approvedAmount\":{\"amount\":\"45000000\",\"currency\":\"VND\"}}";
+
+        for (String body : List.of(approval, "{\"decision\":\"REJECT\"}")) {
+            mvc.perform(review(claimId, key(), body, "u-officer-01", SUBMIT, APPROVE))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("CLAIM_SELF_REVIEW"));
+        }
+
+        assertThat(submissionStatus(claimId)).isEqualTo("AWAITING_REVIEW");
+        assertThat(count("SELECT count(*) FROM policy.claim WHERE claim_id = ?", claimId)).isZero();
+        assertThat(claimApprovedEvents(policy)).isZero();
+        mvc.perform(review(claimId, key(), approval, APPROVE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewedBy").value("u-reviewer-07"));
+        assertThat(claimApprovedEvents(policy)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("CHECK ck_claim_submission_four_eyes là lưới cuối: pod bản cũ hay SQL sai cũng không ghi được")
+    void shouldRejectSelfReviewAtDatabaseLevel() throws Exception {
+        String claimId = submitted(healthPolicy("ACTIVE"));
+        heldForReview(50);
+        job.processNext();
+
+        assertThatThrownBy(() -> jdbc.update("""
+                        UPDATE policy.claim_submission SET status = 'REJECTED', rejection_reason = 'REVIEWER_REJECTED',
+                               decided_at = now(), reviewed_by = submitted_by
+                        WHERE claim_id = ?
+                        """, claimId))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_claim_submission_four_eyes");
     }
 
     @Test

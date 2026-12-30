@@ -1,6 +1,7 @@
 """Bản ghi JSON của một kết quả thẩm định: thứ được lưu vào `claim_assessments.result` và trả qua API."""
 
 import json
+from dataclasses import replace
 from typing import Any
 
 from insurbank_ai.application.claim.assess_claim import AssessClaim, AssessClaimResult
@@ -59,6 +60,34 @@ async def test_unreadable_invoice_has_no_amounts_and_asks_for_a_new_image() -> N
     assert (record["fraud"], record["claim_kind"], record["lines"]) == (None, None, [])
     assert record["customer_action"] == "REQUEST_RESUBMIT_IMAGE"
     assert record["audit"]["status"] == "SKIPPED"
+
+
+async def test_record_never_keeps_the_buyer_identity_number() -> None:
+    """Báo cáo được giữ lâu dài ở ai_db và policy_db, và hiện cho người duyệt: không chứa số giấy tờ."""
+    case = next(c for c in CASES if c["case_id"] == "H2")
+    command = assessment_command(case)
+    lines = tuple(
+        replace(line, description=f"{line.description} BN 0999/12345678")
+        for line in command.invoice.line_items
+    )
+    invoice = replace(command.invoice, line_items=lines, buyer_citizen_id="099912345678")
+    result = await AssessClaim(RulesOnlyRetriever(), AnswerKeyAuditor(case), CATALOG).execute(
+        replace(command, invoice=invoice)
+    )
+
+    record: dict[str, Any] = assessment_record(result, invoice.buyer_citizen_id)
+
+    assert "0999/12345678" not in json.dumps(record, ensure_ascii=False)
+    assert all(line["description"].endswith("BN [ID_NUMBER]") for line in record["lines"])
+    # Dòng bị loại trừ nêu mô tả trong cả điều chỉnh tiền lẫn lý do
+    assert any("BN [ID_NUMBER]" in a["detail"] for a in record["adjustments"])
+    assert any("BN [ID_NUMBER]" in r["detail"] for r in record["reasons"])
+
+
+async def test_record_keeps_claim_ids_and_amounts_in_details() -> None:
+    result = await _assess("H2")
+
+    assert assessment_record(result, "099912345678") == assessment_record(result)
 
 
 async def test_record_is_plain_json() -> None:
