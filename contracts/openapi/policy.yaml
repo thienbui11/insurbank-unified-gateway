@@ -70,6 +70,32 @@ paths:
                   used: { $ref: '#/components/schemas/Money' }
                   remaining: { $ref: '#/components/schemas/Money' }
   /v1/claims:
+    get:
+      operationId: listClaimsAwaitingReview
+      summary: Hồ sơ đang chờ người duyệt
+      description: |
+        Hồ sơ người khác nộp đứng trước, hồ sơ người gọi tự nộp xuống cuối (người nộp không tự duyệt, ADR-0022); trong
+        mỗi nhóm, nộp sớm nhất trước. Trả tối đa 50 hồ sơ, hai con số vẫn đếm đủ. Danh sách và hai con số lấy ở cùng một
+        thời điểm. Muốn xem báo cáo thẩm định của một hồ sơ thì gọi `GET /v1/claims/{claimId}`.
+
+        Quyền: scope `claims:approve`.
+      parameters:
+        - name: status
+          in: query
+          required: true
+          description: Hiện chỉ nhận AWAITING_REVIEW
+          schema: { type: string, enum: [AWAITING_REVIEW] }
+      responses:
+        '200':
+          description: Danh sách rỗng khi không có hồ sơ nào chờ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewQueue' }
+        '400':
+          description: MISSING_REQUIRED_INPUT (thiếu status), INVALID_STATUS (giá trị khác)
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401': { description: Thiếu token hoặc token không hợp lệ }
+        '403': { description: Thiếu scope claims:approve }
     post:
       operationId: submitClaim
       summary: Nộp hồ sơ bồi thường kèm ảnh hóa đơn (xử lý bất đồng bộ)
@@ -475,6 +501,61 @@ components:
           oneOf: [{ $ref: '#/components/schemas/ClaimDecision' }, { type: 'null' }]
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    ReviewQueue:
+      type: object
+      required: [total, decidable, items]
+      properties:
+        total: { type: integer, minimum: 0, description: 'Mọi hồ sơ đang chờ, kể cả hồ sơ người gọi tự nộp' }
+        decidable: { type: integer, minimum: 0, description: Số hồ sơ người gọi được quyết định (trừ hồ sơ tự nộp) }
+        items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ReviewQueueItem' } }
+    ReviewQueueItem:
+      type: object
+      description: |
+        Vừa đủ để chọn hồ sơ. Trường trùng tên với `ClaimSubmission` thì cùng nghĩa. Không có báo cáo AI (chép câu chữ
+        trên hóa đơn và thư gửi khách), mã hợp đồng hay định danh hóa đơn.
+      required: [claimId, status, benefit, eventDate, submittedBy, createdAt, behaviorStatus, invoice, assessment]
+      properties:
+        claimId: { type: string }
+        status: { type: string, enum: [AWAITING_REVIEW] }
+        benefit: { type: string, enum: [INPATIENT, OUTPATIENT, MOTOR] }
+        eventDate: { type: string, format: date }
+        submittedBy: { type: string, description: sub của người nộp }
+        createdAt: { type: string, format: date-time }
+        behaviorStatus: { type: [string, 'null'], enum: [PROVIDED, UNAVAILABLE, null] }
+        invoice:
+          description: null khi hồ sơ được thẩm định từ trước V7 (không kiểm được trùng)
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [check, duplicateOfClaimId]
+              properties:
+                check: { type: string, enum: [VERIFIED, UNVERIFIED, MISSING] }
+                duplicateOfClaimId:
+                  type: [string, 'null']
+                  description: Claim khác đã được chi bằng hóa đơn này, tra tại thời điểm đọc
+        assessment:
+          description: null khi báo cáo đã lưu không đọc được; hồ sơ vẫn có trong danh sách
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [decision, claimedAmount, coveredAmount, approvedAmount, fraudScore, citedClauses, signals]
+              properties:
+                decision: { type: string, enum: [APPROVE, PARTIAL, REJECT, MANUAL_REVIEW, SIU_REFERRAL] }
+                claimedAmount: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+                coveredAmount:
+                  description: Trần số người duyệt được chốt
+                  oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                approvedAmount:
+                  description: Số AI đề xuất; null khi AI giữ lại, người duyệt phải nhập
+                  oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                fraudScore: { type: [integer, 'null'] }
+                citedClauses: { type: array, items: { type: string } }
+                signals:
+                  type: array
+                  description: |
+                    Mã tín hiệu gian lận theo thứ tự báo cáo. AI Service có thể thêm mã mới: bên đọc gặp mã lạ thì bỏ qua,
+                    không coi là lỗi.
+                  items: { type: string, examples: [PROMPT_INJECTION, DUP_INVOICE, BEHAVIOR_ANOMALY] }
     Policy:
       type: object
       required: [id, policyNumber, productCode, status, sumInsured, premium, paymentFrequency, effectiveDate, expiryDate]

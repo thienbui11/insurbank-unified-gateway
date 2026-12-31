@@ -18,12 +18,14 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Date;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -196,14 +198,22 @@ class ClaimSubmissionEndToEndIT {
         assertAiSawOneImageAndOneAssessment(claimId, image, new Behavior(40, 0, true));
         assertThat(count("SELECT count(*) FROM policy.claim WHERE policy_id = ?", insured)).isZero();
 
+        // Người duyệt không được ai báo mã: tìm thấy hồ sơ trong hàng chờ, ở pod khác pod đã nhận hồ sơ
+        JsonNode waiting = newestWaitingClaimOf(OFFICER);
+        assertThat(waiting.path("claimId").asText()).isEqualTo(claimId);
+        assertThat(waiting.at("/assessment/fraudScore").asInt()).isEqualTo(50);
+        assertThat(waiting.at("/assessment/approvedAmount").isNull()).isTrue();
+        assertThat(reviewQueue(officerToken).statusCode()).as("người nộp không xem được hàng chờ").isEqualTo(403);
+        String found = waiting.path("claimId").asText();
+
         // AI không đề xuất số thì Java không tự nghĩ ra số: người duyệt phải nhập
-        HttpResponse<String> withoutAmount = review(policyUrl(1), claimId, "idem-" + UUID.randomUUID(), null);
+        HttpResponse<String> withoutAmount = review(policyUrl(1), found, "idem-" + UUID.randomUUID(), null);
         assertThat(withoutAmount.statusCode()).as(withoutAmount.body()).isEqualTo(422);
         assertThat(json.readTree(withoutAmount.body()).path("code").asText()).isEqualTo("CLAIM_AMOUNT_REQUIRED");
 
         String reviewKey = "idem-" + UUID.randomUUID();
-        HttpResponse<String> approved = review(policyUrl(0), claimId, reviewKey, "55200000");
-        HttpResponse<String> retried = review(policyUrl(1), claimId, reviewKey, "55200000");
+        HttpResponse<String> approved = review(policyUrl(0), found, reviewKey, "55200000");
+        HttpResponse<String> retried = review(policyUrl(1), found, reviewKey, "55200000");
 
         assertThat(approved.statusCode()).as(approved.body()).isEqualTo(200);
         JsonNode decided = json.readTree(approved.body());
@@ -213,6 +223,8 @@ class ClaimSubmissionEndToEndIT {
         assertThat(new BigDecimal(decided.at("/decision/approvedAmount/amount").asText())).isEqualByComparingTo("55200000");
         assertThat(retried.statusCode()).as("người duyệt bấm lại, sang pod khác").isEqualTo(200);
         assertThat(retried.headers().firstValue("Idempotent-Replayed")).hasValue("true");
+        assertThat(waitingClaims()).as("đã quyết định thì rời hàng chờ")
+                .noneMatch(item -> claimId.equals(item.path("claimId").asText()));
 
         await("Payment chi xong").atMost(DECISION_TIMEOUT).untilAsserted(() ->
                 assertThat(payouts().disbursementStatuses(insured.policyId())).containsExactly("SUCCEEDED"));
@@ -498,6 +510,31 @@ class ClaimSubmissionEndToEndIT {
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
                 .build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> reviewQueue(String token) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(policyUrl(1).resolve("/v1/claims?status=AWAITING_REVIEW"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private List<JsonNode> waitingClaims() throws Exception {
+        HttpResponse<String> response = reviewQueue(reviewerToken);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        List<JsonNode> items = new ArrayList<>();
+        json.readTree(response.body()).required("items").forEach(items::add);
+        return items;
+    }
+
+    /** Test khác trong lớp cũng để lại hồ sơ chờ duyệt, nên lấy hồ sơ nộp sau cùng của người này. */
+    private JsonNode newestWaitingClaimOf(String submitter) throws Exception {
+        return waitingClaims().stream()
+                .filter(item -> submitter.equals(item.path("submittedBy").asText()))
+                .max(Comparator.comparing(item -> Instant.parse(item.path("createdAt").asText())))
+                .orElseThrow();
     }
 
     /** Hỏi lại như trang web tới khi hồ sơ tới một trong các trạng thái mong đợi; 5xx thoáng qua thì hỏi tiếp. */

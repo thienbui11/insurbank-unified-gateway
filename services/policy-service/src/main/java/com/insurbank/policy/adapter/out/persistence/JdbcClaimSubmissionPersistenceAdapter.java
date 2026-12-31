@@ -12,16 +12,20 @@ import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.RequestKey;
+import com.insurbank.policy.domain.model.ReviewQueue;
 import com.insurbank.policy.domain.model.SubmissionRejection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -38,6 +42,8 @@ import org.springframework.stereotype.Component;
 @Component
 class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistencePort {
 
+    private static final Logger log = LoggerFactory.getLogger(JdbcClaimSubmissionPersistenceAdapter.class);
+
     private static final String COLUMNS = """
             id, claim_id, policy_id, benefit, event_date, invoice_type, incident::text AS incident, client_id,
             idempotency_key, request_hash, submitted_by, status, ocr_job_id, invoice_check, invoice_fingerprint,
@@ -47,6 +53,25 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
             """;
 
     private static final String SELECT = "SELECT " + COLUMNS + " FROM policy.claim_submission ";
+
+    /**
+     * Một câu lệnh cho cả danh sách lẫn hai con số, nên chúng luôn cùng một thời điểm ({@code count(*) OVER ()} đếm trước
+     * {@code LIMIT}). Truy vấn con tra hóa đơn trùng chỉ chạy cho các dòng trả về, và trả tối đa một dòng nhờ
+     * {@code uq_claim_approved_per_invoice}. Index một phần {@code ix_claim_submission_awaiting} phục vụ điều kiện trạng thái.
+     */
+    private static final String AWAITING_REVIEW = """
+            SELECT claim_id, benefit, event_date, submitted_by, created_at, behavior_status, invoice_check,
+                   assessment::text AS assessment,
+                   (SELECT c.claim_id FROM policy.claim c
+                    WHERE c.invoice_fingerprint = claim_submission.invoice_fingerprint
+                      AND c.status = 'APPROVED' AND c.claim_id <> claim_submission.claim_id) AS duplicate_of,
+                   count(*) OVER () AS total,
+                   count(*) FILTER (WHERE submitted_by <> ?) OVER () AS decidable
+            FROM policy.claim_submission
+            WHERE status = 'AWAITING_REVIEW'
+            ORDER BY (submitted_by = ?), created_at, id
+            LIMIT ?
+            """;
 
     private static final String INSERT = """
             INSERT INTO policy.claim_submission
@@ -215,6 +240,51 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
                 change.amount() == null ? null : change.amount().currencyCode(),
                 change.changedBy(),
                 ts(saved.updatedAt()));
+    }
+
+    @Override
+    public ReviewQueue findAwaitingReview(String reviewer, int limit) {
+        return jdbc.query(AWAITING_REVIEW, rs -> {
+            List<ReviewQueue.Waiting> items = new ArrayList<>();
+            int total = 0;
+            int decidable = 0;
+            while (rs.next()) {
+                total = rs.getInt("total");
+                decidable = rs.getInt("decidable");
+                items.add(toWaiting(rs));
+            }
+            return new ReviewQueue(total, decidable, items);
+        }, reviewer, reviewer, limit);
+    }
+
+    private ReviewQueue.Waiting toWaiting(ResultSet rs) throws SQLException {
+        String claimId = rs.getString("claim_id");
+        String behavior = rs.getString("behavior_status");
+        String check = rs.getString("invoice_check");
+        return new ReviewQueue.Waiting(
+                claimId,
+                Benefit.valueOf(rs.getString("benefit")),
+                rs.getObject("event_date", LocalDate.class),
+                rs.getString("submitted_by"),
+                instant(rs, "created_at"),
+                behavior == null ? null : BehaviorStatus.valueOf(behavior),
+                check == null ? null : InvoiceCheck.valueOf(check),
+                rs.getString("duplicate_of"),
+                readableAssessment(claimId, rs.getString("assessment")));
+    }
+
+    /**
+     * Một báo cáo hỏng không được che hồ sơ của mọi người khác: dòng đó vẫn có trong danh sách, thiếu báo cáo. Có thể gặp
+     * sau khi quay lui (bản mới đã lưu một giá trị bản này chưa biết, ADR-0021) hay sửa dữ liệu bằng tay. Hồ sơ đó mở
+     * riêng vẫn lỗi, nên log nêu mã để tìm.
+     */
+    private Assessment readableAssessment(String claimId, String raw) {
+        try {
+            return json.parseAssessment(raw);
+        } catch (IllegalArgumentException e) {
+            log.error("Hàng chờ duyệt: không đọc được báo cáo thẩm định của hồ sơ {}: {}", claimId, e.getMessage());
+            return null;
+        }
     }
 
     private Optional<ClaimSubmission> first(String sql, Object... args) {

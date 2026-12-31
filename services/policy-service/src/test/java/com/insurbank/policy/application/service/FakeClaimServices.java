@@ -27,7 +27,7 @@ final class FakeClaimServices {
     static Assessment assessment(
             AssessmentDecision decision, String claimed, String covered, String approved, Integer fraud) {
         return new Assessment(UUID.randomUUID(), decision, vnd(claimed), vnd(covered), vnd(approved), fraud,
-                List.of("SK-4.3"), "{\"decision\":\"" + decision + "\"}");
+                List.of("SK-4.3"), List.of(), "{\"decision\":\"" + decision + "\"}");
     }
 
     /** Hóa đơn {@code 0319000233 / 1C26TSM / 60862399} với kết quả tra cứu cho trước. */

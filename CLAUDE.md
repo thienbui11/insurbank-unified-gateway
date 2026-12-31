@@ -78,8 +78,8 @@ Chạy demo đủ luồng (Keycloak, 3 service, Gateway, trang web): `docs/demo/
 ## Quy ước dữ liệu (ADR-0008, G1-G7)
 
 - **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
-- Payment: `V5`, `V9`, `V10` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`: tài khoản và sổ cái, lệnh ghi có, ngày mở tài khoản). Migration production tiếp theo của Payment là **`V12`** (V6, V7 là index tạo bằng `CONCURRENTLY`, V8 là bảng `disbursement`, V11 là chi lại, ADR-0023); không dùng lại V5, V9, V10 vì Flyway gộp hai location nên version không được trùng.
-- Policy: chỉ có `db/migration`; V6 là hồ sơ nộp qua web (`claim_submission`), V7 là dấu vân tay hóa đơn (một hóa đơn một lần chi, ADR-0017), V8 là ràng buộc bốn mắt (một người không chi được hồ sơ một mình, ADR-0022). Migration tiếp theo: **`V9`**.
+- Payment: `V5`, `V9`, `V10` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`: tài khoản và sổ cái, lệnh ghi có, ngày mở tài khoản). Migration production tiếp theo của Payment là **`V11`** (V6, V7 là index tạo bằng `CONCURRENTLY`, V8 là bảng `disbursement`); không dùng lại V5, V9, V10 vì Flyway gộp hai location nên version không được trùng.
+- Policy: chỉ có `db/migration`; V6 là hồ sơ nộp qua web (`claim_submission`), V7 là dấu vân tay hóa đơn (một hóa đơn một lần chi, ADR-0017), V8 là ràng buộc bốn mắt (một người không chi được hồ sơ một mình, ADR-0022), V9 là index cho hàng chờ duyệt. Migration tiếp theo: **`V10`**.
 - Migration mới phải chạy được với **bản code liền trước** (lúc thay pod, và sau khi quay lui): bỏ hay đổi tên cột cần hai lần phát hành (ADR-0021).
 - Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
 - Tiền: `NUMERIC(19,2)` + `currency CHAR(3)`; Java `BigDecimal` (so sánh bằng `compareTo`, không `equals`); Avro `decimal(19,2)`. Không bao giờ `double/float`.

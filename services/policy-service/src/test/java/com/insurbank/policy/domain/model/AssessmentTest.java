@@ -18,7 +18,7 @@ class AssessmentTest {
     private static Assessment assessment(
             AssessmentDecision decision, String claimed, String covered, String approved, Integer fraud) {
         return new Assessment(UUID.randomUUID(), decision, vnd(claimed), vnd(covered), vnd(approved), fraud,
-                List.of("SK-4.3"), "{}");
+                List.of("SK-4.3"), List.of(), "{}");
     }
 
     /** H1: hồ sơ sạch, AI duyệt đủ. */
@@ -79,7 +79,7 @@ class AssessmentTest {
             assertThat(assessment(AssessmentDecision.APPROVE, "100", "100", "100", null).route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED))
                     .isEqualTo(AssessmentRoute.REVIEW);
             Assessment noClauses = new Assessment(UUID.randomUUID(), AssessmentDecision.APPROVE, vnd("100"),
-                    vnd("100"), vnd("100"), 0, List.of(), "{}");
+                    vnd("100"), vnd("100"), 0, List.of(), List.of(), "{}");
             assertThat(noClauses.route(BehaviorStatus.PROVIDED, InvoiceCheck.VERIFIED)).isEqualTo(AssessmentRoute.REVIEW);
         }
 

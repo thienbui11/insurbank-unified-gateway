@@ -29,7 +29,7 @@ class MigrateDatabaseIT {
     void shouldMigrateEmptyDatabaseThenDoNothingOnTheNextRun() throws SQLException {
         migrate(POSTGRES.getJdbcUrl()); // main phải trả về: Job chỉ xong khi tiến trình thoát
 
-        assertThat(query("SELECT max(version::int) FROM policy.flyway_schema_history")).isEqualTo("8");
+        assertThat(query("SELECT max(version::int) FROM policy.flyway_schema_history")).isEqualTo("9");
         assertThat(query("SELECT count(*) FROM policy.flyway_schema_history WHERE NOT success")).isEqualTo("0");
         String applied = query("SELECT count(*) FROM policy.flyway_schema_history");
 
@@ -76,7 +76,7 @@ class MigrateDatabaseIT {
 
         migrate(url);
 
-        assertThat(query(url, "SELECT max(version::int) FROM policy.flyway_schema_history")).isEqualTo("8");
+        assertThat(query(url, "SELECT max(version::int) FROM policy.flyway_schema_history")).isEqualTo("9");
         // Hai câu tìm hồ sơ cũ ghi trong ADR-0022
         assertThat(query(url, "SELECT claim_id FROM policy.claim_submission WHERE reviewed_by = submitted_by"))
                 .isEqualTo("CLM-OLD-REVIEW");

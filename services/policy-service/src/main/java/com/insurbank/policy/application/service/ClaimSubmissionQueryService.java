@@ -2,12 +2,14 @@ package com.insurbank.policy.application.service;
 
 import com.insurbank.policy.application.port.in.GetClaimOcrQuery;
 import com.insurbank.policy.application.port.in.GetClaimSubmissionQuery;
+import com.insurbank.policy.application.port.in.GetReviewQueueQuery;
 import com.insurbank.policy.application.port.out.ClaimPersistencePort;
 import com.insurbank.policy.application.port.out.ClaimSubmissionPersistencePort;
 import com.insurbank.policy.application.port.out.ExternalServiceUnavailableException;
 import com.insurbank.policy.application.port.out.InvoiceOcrPort;
 import com.insurbank.policy.domain.model.Claim;
 import com.insurbank.policy.domain.model.ClaimSubmission;
+import com.insurbank.policy.domain.model.ReviewQueue;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
@@ -17,7 +19,10 @@ import java.util.Optional;
  * OCR). Đọc thường, không transaction: hai bảng được ghi cùng một transaction nên dòng {@code claim} luôn có khi hồ sơ
  * đã {@code APPROVED}/{@code REJECTED} có trừ hạn mức.
  */
-public class ClaimSubmissionQueryService implements GetClaimSubmissionQuery, GetClaimOcrQuery {
+public class ClaimSubmissionQueryService implements GetClaimSubmissionQuery, GetClaimOcrQuery, GetReviewQueueQuery {
+
+    /** Đủ cho một màn hình. Quyết định xong hồ sơ đầu thì hồ sơ kế tiếp tự lên, nên không cần phân trang. */
+    static final int REVIEW_QUEUE_LIMIT = 50;
 
     private static final Duration DEFAULT_RETRY_AFTER = Duration.ofSeconds(5);
 
@@ -46,6 +51,11 @@ public class ClaimSubmissionQueryService implements GetClaimSubmissionQuery, Get
                 .map(Claim::claimId)
                 .filter(owner -> !owner.equals(submission.claimId()))
                 .orElse(null);
+    }
+
+    @Override
+    public ReviewQueue awaitingReview(String reviewer) {
+        return submissions.findAwaitingReview(reviewer, REVIEW_QUEUE_LIMIT);
     }
 
     @Override

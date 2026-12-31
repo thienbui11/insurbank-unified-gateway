@@ -8,11 +8,13 @@ import com.insurbank.policy.application.command.ReviewClaimCommand;
 import com.insurbank.policy.application.command.SubmitClaimCommand;
 import com.insurbank.policy.application.port.in.GetClaimOcrQuery;
 import com.insurbank.policy.application.port.in.GetClaimSubmissionQuery;
+import com.insurbank.policy.application.port.in.GetReviewQueueQuery;
 import com.insurbank.policy.application.port.in.ReviewClaimResult;
 import com.insurbank.policy.application.port.in.ReviewClaimUseCase;
 import com.insurbank.policy.application.port.in.SubmitClaimResult;
 import com.insurbank.policy.application.port.in.SubmitClaimUseCase;
 import com.insurbank.policy.domain.model.Benefit;
+import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
 import com.insurbank.policy.domain.model.IncidentFacts;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.domain.model.RequestKey;
@@ -83,6 +85,7 @@ class ClaimSubmissionController {
     private final SubmitClaimUseCase submitClaim;
     private final ReviewClaimUseCase reviewClaim;
     private final GetClaimSubmissionQuery submissions;
+    private final GetReviewQueueQuery reviewQueue;
     private final GetClaimOcrQuery ocr;
     private final ObjectReader incidentReader;
 
@@ -90,11 +93,13 @@ class ClaimSubmissionController {
             SubmitClaimUseCase submitClaim,
             ReviewClaimUseCase reviewClaim,
             GetClaimSubmissionQuery submissions,
+            GetReviewQueueQuery reviewQueue,
             GetClaimOcrQuery ocr,
             ObjectMapper json) {
         this.submitClaim = submitClaim;
         this.reviewClaim = reviewClaim;
         this.submissions = submissions;
+        this.reviewQueue = reviewQueue;
         this.ocr = ocr;
         this.incidentReader = json.readerFor(IncidentDto.class)
                 .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
@@ -159,6 +164,23 @@ class ClaimSubmissionController {
     }
 
     // ------------------------------------------------------------------ xem
+
+    /**
+     * {@code status} bắt buộc và chỉ nhận {@code AWAITING_REVIEW}: chưa ai cần danh sách theo trạng thái khác, mà thêm giá
+     * trị sau này thì không phá bên gọi cũ.
+     */
+    @GetMapping
+    ReviewQueueResponse awaitingReview(
+            @RequestParam(name = "status", required = false) String status, JwtAuthenticationToken authentication) {
+        if (status == null) {
+            // Spring tự báo thiếu tham số thì chỉ có mã chung BAD_REQUEST
+            throw new InvalidRequestException("MISSING_REQUIRED_INPUT", "Thiếu tham số status");
+        }
+        if (!ClaimSubmissionStatus.AWAITING_REVIEW.name().equals(status)) {
+            throw new InvalidRequestException("INVALID_STATUS", "status chỉ nhận AWAITING_REVIEW");
+        }
+        return ReviewQueueResponse.of(reviewQueue.awaitingReview(ClaimController.subject(authentication.getToken())));
+    }
 
     @GetMapping("/{claimId}")
     ResponseEntity<Object> get(@PathVariable String claimId) {
