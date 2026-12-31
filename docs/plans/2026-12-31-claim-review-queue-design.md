@@ -1,7 +1,7 @@
 # Hàng chờ duyệt hồ sơ bồi thường
 
 - **Ngày:** 31/12/2026
-- **Trạng thái:** chờ Thien duyệt. Hướng A đã được chọn ngày 31/12/2026.
+- **Trạng thái:** Thien chọn hướng A và duyệt thiết kế ngày 31/12/2026. Kế hoạch: [2026-12-31-claim-review-queue-plan.md](2026-12-31-claim-review-queue-plan.md).
 - **Service:** Policy (API, một index), Gateway (một màn hình). AI Service và Payment không đổi.
 - **Phụ thuộc:** trang hồ sơ mới (PR 68) phải vào `main` trước khi viết phần trang web.
 
@@ -102,10 +102,11 @@ CREATE INDEX ix_claim_submission_awaiting ON policy.claim_submission (created_at
 
 - Index một phần nặng 96 kB, vì hồ sơ đã xong không nằm trong đó.
 - Index chỉ giúp tìm đúng hồ sơ đang chờ, không thay được bước sắp xếp: hồ sơ của chính người gọi phải xuống cuối, và đếm tổng thì phải đọc hết hàng chờ. Chi phí tăng theo số hồ sơ **đang chờ**, không theo số hồ sơ đã có.
+- Bảng trên đo với phép nối bảng. Bản dùng trong code tra hóa đơn trùng bằng truy vấn con, chỉ cho 50 dòng trả về: 617 trang, 37 ms với cùng 2.000 hồ sơ đang chờ (đo khi lập kế hoạch).
 - Tạo index mất 62 ms ở cỡ bảng này. Dùng `CREATE INDEX` thường: chặn ghi trong chừng đó thời gian là chấp nhận được. `CONCURRENTLY` buộc đổi cách Flyway khóa ở Policy, chưa đáng.
 - V9 chỉ thêm index nên bản code liền trước chạy bình thường (ADR-0021).
 
-**Một câu lệnh cho cả danh sách lẫn hai con số** (`count(*) OVER ()`), nên số đếm và danh sách luôn cùng một thời điểm. Hóa đơn trùng được `LEFT JOIN` với `policy.claim` lúc đọc, như `GET /{claimId}`, vì một hóa đơn có thể được duyệt ở hồ sơ khác **sau khi** hồ sơ này vào hàng chờ.
+**Một câu lệnh cho cả danh sách lẫn hai con số** (`count(*) OVER ()`), nên số đếm và danh sách luôn cùng một thời điểm. Hóa đơn trùng được tra ở `policy.claim` lúc đọc, như `GET /{claimId}`, vì một hóa đơn có thể được duyệt ở hồ sơ khác **sau khi** hồ sơ này vào hàng chờ.
 
 **Hồ sơ tự duyệt không bao giờ lọt vào danh sách.** Policy lưu báo cáo và tự duyệt trong cùng một transaction, nên không ai đọc được trạng thái ở giữa.
 
