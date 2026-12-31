@@ -110,15 +110,17 @@ class ReviewQueueIT extends AbstractPolicyIT {
         return claimId;
     }
 
-    private String approvedClaimWith(String fingerprint) {
+    private String decidedClaimWith(String fingerprint, boolean approved) {
         String claimId = "CLM-IT-" + UUID.randomUUID().toString().substring(0, 13).toUpperCase();
         jdbc.update("""
                 INSERT INTO policy.claim (id, claim_id, policy_id, benefit, event_date, client_id, idempotency_key,
                     request_hash, status, decision, claimed_amount, proposed_amount, approved_amount, currency,
-                    cited_clauses, fraud_score, approved_by, decided_at, invoice_fingerprint)
-                VALUES (?, ?, ?, 'OUTPATIENT', DATE '2026-11-12', ?, ?, ?, 'APPROVED', 'APPROVE', 10, 10, 10, 'VND',
-                    '{SK-4.3}', 0, 'system:auto', now(), ?)
-                """, UUID.randomUUID(), claimId, policy, CLIENT, "idem-" + claimId, "b".repeat(64), fingerprint);
+                    cited_clauses, fraud_score, approved_by, decided_at, invoice_fingerprint, rejection_reason)
+                VALUES (?, ?, ?, 'OUTPATIENT', DATE '2026-11-12', ?, ?, ?, ?, ?, 10, 10, ?, 'VND',
+                    '{SK-4.3}', 0, 'system:auto', now(), ?, ?)
+                """, UUID.randomUUID(), claimId, policy, CLIENT, "idem-" + claimId, "b".repeat(64),
+                approved ? "APPROVED" : "REJECTED", approved ? "APPROVE" : "REJECT", approved ? 10 : 0, fingerprint,
+                approved ? null : "LIMIT_EXHAUSTED");
         return claimId;
     }
 
@@ -163,14 +165,16 @@ class ReviewQueueIT extends AbstractPolicyIT {
         assertThat(queue.get("decidable").asInt()).as("không tính hồ sơ tự nộp").isEqualTo(2);
     }
 
+    /** 120 dòng, không phải vài dòng: ít dòng thì chúng tình cờ vẫn theo thứ tự index, bỏ {@code id} khỏi ORDER BY vẫn xanh. */
     @Test
     @DisplayName("Nộp cùng một thời điểm: xếp theo id, nên hai lần hỏi ra cùng thứ tự")
     void shouldKeepOrderOfClaimsSubmittedAtTheSameInstant() throws Exception {
-        String high = insert(new UUID(3, 3), ClaimSubmissionStatus.AWAITING_REVIEW, OFFICER, T0, null);
-        String low = insert(new UUID(1, 1), ClaimSubmissionStatus.AWAITING_REVIEW, OFFICER, T0, null);
-        String mid = insert(new UUID(2, 2), ClaimSubmissionStatus.AWAITING_REVIEW, OFFICER, T0, null);
+        List<String> byId = new ArrayList<>();
+        for (int id = 120; id > 0; id--) {
+            byId.addFirst(insert(new UUID(0, id), ClaimSubmissionStatus.AWAITING_REVIEW, OFFICER, T0, null));
+        }
 
-        assertThat(claimIds(queue())).containsExactly(low, mid, high);
+        assertThat(claimIds(queue())).containsExactlyElementsOf(byId.subList(0, 50));
     }
 
     @Test
@@ -216,10 +220,41 @@ class ReviewQueueIT extends AbstractPolicyIT {
         insert(UUID.randomUUID(), ClaimSubmissionStatus.AWAITING_REVIEW, OFFICER, T0, fingerprint);
         assertThat(queue().at("/items/0/invoice/duplicateOfClaimId").isNull()).isTrue();
 
-        String winner = approvedClaimWith(fingerprint);
+        String winner = decidedClaimWith(fingerprint, true);
 
         assertThat(queue().at("/items/0/invoice/duplicateOfClaimId").asText()).isEqualTo(winner);
         assertThat(queue().at("/items/0/invoice/check").asText()).isEqualTo("VERIFIED");
+    }
+
+    @Test
+    @DisplayName("Hồ sơ khác cùng hóa đơn nhưng đều bị từ chối: hóa đơn chưa ai dùng, không phải trùng")
+    void shouldIgnoreRejectedClaimsWithTheSameInvoice() throws Exception {
+        String fingerprint = "e".repeat(64);
+        insert(UUID.randomUUID(), ClaimSubmissionStatus.AWAITING_REVIEW, OFFICER, T0, fingerprint);
+        decidedClaimWith(fingerprint, false);
+        decidedClaimWith(fingerprint, false);
+
+        assertThat(queue().at("/items/0/invoice/duplicateOfClaimId").isNull()).isTrue();
+    }
+
+    /** VD bản Policy mới lưu một {@code decision} mà bản cũ, sau khi quay lui, chưa biết. */
+    @Test
+    @DisplayName("Một báo cáo không đọc được: hồ sơ đó vẫn có dòng (không có báo cáo), các hồ sơ khác không bị ảnh hưởng")
+    void shouldKeepListingWhenOneReportCannotBeRead() throws Exception {
+        String before = waiting(OFFICER, T0);
+        String broken = waiting(OFFICER, T0.plusSeconds(1));
+        String after = waiting(OFFICER, T0.plusSeconds(2));
+        jdbc.update("UPDATE policy.claim_submission SET assessment = jsonb_set(assessment, '{decision}', '\"NEWER\"')"
+                + " WHERE claim_id = ?", broken);
+
+        JsonNode queue = queue();
+
+        assertThat(claimIds(queue)).containsExactly(before, broken, after);
+        assertThat(queue.get("total").asInt()).isEqualTo(3);
+        assertThat(queue.at("/items/1/assessment").isNull()).isTrue();
+        assertThat(names(queue.at("/items/1"))).contains("assessment", "submittedBy", "createdAt");
+        assertThat(queue.at("/items/0/assessment/fraudScore").asInt()).isEqualTo(30);
+        assertThat(queue.at("/items/2/assessment/fraudScore").asInt()).isEqualTo(30);
     }
 
     @Test

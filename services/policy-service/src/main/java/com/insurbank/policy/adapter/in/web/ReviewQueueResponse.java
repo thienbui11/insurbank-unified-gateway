@@ -3,7 +3,7 @@ package com.insurbank.policy.adapter.in.web;
 import com.insurbank.policy.adapter.in.web.ClaimDecisionResponse.Amount;
 import com.insurbank.policy.adapter.in.web.ClaimSubmissionResponse.InvoiceView;
 import com.insurbank.policy.domain.model.Assessment;
-import com.insurbank.policy.domain.model.ClaimSubmission;
+import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
 import com.insurbank.policy.domain.model.ReviewQueue;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -14,7 +14,8 @@ import java.util.List;
  * thì cùng nghĩa, nên trang dùng chung một luật cho danh sách và trang hồ sơ.
  *
  * <p>Không có báo cáo AI (chép câu chữ trên hóa đơn và thư gửi khách), mã hợp đồng, dấu vân tay hóa đơn: danh sách mở
- * nhiều hồ sơ một lúc nên chỉ mang những gì nó hiện ra.
+ * nhiều hồ sơ một lúc nên chỉ mang những gì nó hiện ra. {@code assessment} là {@code null} khi báo cáo đã lưu không đọc
+ * được.
  */
 record ReviewQueueResponse(int total, int decidable, List<Item> items) {
 
@@ -29,20 +30,19 @@ record ReviewQueueResponse(int total, int decidable, List<Item> items) {
             InvoiceView invoice,
             AssessmentSummary assessment) {
 
-        static Item of(ReviewQueue.Waiting waiting) {
-            ClaimSubmission s = waiting.submission();
+        static Item of(ReviewQueue.Waiting w) {
             return new Item(
-                    s.claimId(),
-                    s.status().name(),
-                    s.benefit().name(),
-                    s.eventDate(),
-                    s.submittedBy(),
-                    s.createdAt(),
-                    s.behaviorStatus() == null ? null : s.behaviorStatus().name(),
-                    s.invoice() == null
+                    w.claimId(),
+                    ClaimSubmissionStatus.AWAITING_REVIEW.name(),
+                    w.benefit().name(),
+                    w.eventDate(),
+                    w.submittedBy(),
+                    w.createdAt(),
+                    w.behaviorStatus() == null ? null : w.behaviorStatus().name(),
+                    w.invoiceCheck() == null
                             ? null
-                            : new InvoiceView(s.invoice().check().name(), waiting.duplicateOfClaimId()),
-                    AssessmentSummary.of(s.assessment()));
+                            : new InvoiceView(w.invoiceCheck().name(), w.duplicateOfClaimId()),
+                    AssessmentSummary.of(w.assessment()));
         }
     }
 

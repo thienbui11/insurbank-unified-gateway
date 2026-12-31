@@ -223,7 +223,8 @@ class ClaimSubmissionEndToEndIT {
         assertThat(new BigDecimal(decided.at("/decision/approvedAmount/amount").asText())).isEqualByComparingTo("55200000");
         assertThat(retried.statusCode()).as("người duyệt bấm lại, sang pod khác").isEqualTo(200);
         assertThat(retried.headers().firstValue("Idempotent-Replayed")).hasValue("true");
-        assertThat(reviewQueue(reviewerToken).body()).as("đã quyết định thì rời hàng chờ").doesNotContain(claimId);
+        assertThat(waitingClaims()).as("đã quyết định thì rời hàng chờ")
+                .noneMatch(item -> claimId.equals(item.path("claimId").asText()));
 
         await("Payment chi xong").atMost(DECISION_TIMEOUT).untilAsserted(() ->
                 assertThat(payouts().disbursementStatuses(insured.policyId())).containsExactly("SUCCEEDED"));
@@ -520,18 +521,20 @@ class ClaimSubmissionEndToEndIT {
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    /** Test khác trong lớp cũng để lại hồ sơ chờ duyệt, nên lấy hồ sơ nộp sau cùng của người này. */
-    private JsonNode newestWaitingClaimOf(String submitter) throws Exception {
+    private List<JsonNode> waitingClaims() throws Exception {
         HttpResponse<String> response = reviewQueue(reviewerToken);
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-        List<JsonNode> own = new ArrayList<>();
-        json.readTree(response.body()).path("items").forEach(item -> {
-            if (submitter.equals(item.path("submittedBy").asText())) {
-                own.add(item);
-            }
-        });
-        assertThat(own).as(response.body()).isNotEmpty();
-        return own.stream().max(Comparator.comparing(item -> Instant.parse(item.path("createdAt").asText()))).orElseThrow();
+        List<JsonNode> items = new ArrayList<>();
+        json.readTree(response.body()).required("items").forEach(items::add);
+        return items;
+    }
+
+    /** Test khác trong lớp cũng để lại hồ sơ chờ duyệt, nên lấy hồ sơ nộp sau cùng của người này. */
+    private JsonNode newestWaitingClaimOf(String submitter) throws Exception {
+        return waitingClaims().stream()
+                .filter(item -> submitter.equals(item.path("submittedBy").asText()))
+                .max(Comparator.comparing(item -> Instant.parse(item.path("createdAt").asText())))
+                .orElseThrow();
     }
 
     /** Hỏi lại như trang web tới khi hồ sơ tới một trong các trạng thái mong đợi; 5xx thoáng qua thì hỏi tiếp. */

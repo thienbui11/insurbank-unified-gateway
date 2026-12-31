@@ -1,5 +1,7 @@
 package com.insurbank.policy.domain.model;
 
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 
@@ -16,10 +18,31 @@ public record ReviewQueue(int total, int decidable, List<Waiting> items) {
         items = List.copyOf(items);
     }
 
-    /** @param duplicateOfClaimId claim khác đã được chi bằng hóa đơn của hồ sơ này; {@code null} nếu không trùng */
-    public record Waiting(ClaimSubmission submission, String duplicateOfClaimId) {
+    /**
+     * Một dòng của hàng chờ. Không dùng {@link ClaimSubmission}: aggregate đó đòi hồ sơ chờ duyệt phải có báo cáo hợp
+     * lệ, còn danh sách phải hiện được cả hồ sơ có báo cáo hỏng.
+     *
+     * @param invoiceCheck {@code null} khi hồ sơ được thẩm định từ trước V7
+     * @param duplicateOfClaimId claim khác đã được chi bằng hóa đơn của hồ sơ này; {@code null} nếu không trùng
+     * @param assessment {@code null} khi báo cáo đã lưu không đọc được
+     */
+    public record Waiting(
+            String claimId,
+            Benefit benefit,
+            LocalDate eventDate,
+            String submittedBy,
+            Instant createdAt,
+            BehaviorStatus behaviorStatus,
+            InvoiceCheck invoiceCheck,
+            String duplicateOfClaimId,
+            Assessment assessment) {
+
         public Waiting {
-            Objects.requireNonNull(submission, "submission");
+            Objects.requireNonNull(claimId, "claimId");
+            Objects.requireNonNull(benefit, "benefit");
+            Objects.requireNonNull(eventDate, "eventDate");
+            Objects.requireNonNull(submittedBy, "submittedBy");
+            Objects.requireNonNull(createdAt, "createdAt");
         }
     }
 }

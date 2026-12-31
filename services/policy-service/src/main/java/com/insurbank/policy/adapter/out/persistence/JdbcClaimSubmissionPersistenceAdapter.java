@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -40,6 +42,8 @@ import org.springframework.stereotype.Component;
 @Component
 class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistencePort {
 
+    private static final Logger log = LoggerFactory.getLogger(JdbcClaimSubmissionPersistenceAdapter.class);
+
     private static final String COLUMNS = """
             id, claim_id, policy_id, benefit, event_date, invoice_type, incident::text AS incident, client_id,
             idempotency_key, request_hash, submitted_by, status, ocr_job_id, invoice_check, invoice_fingerprint,
@@ -55,12 +59,14 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
      * {@code LIMIT}). Truy vấn con tra hóa đơn trùng chỉ chạy cho các dòng trả về, và trả tối đa một dòng nhờ
      * {@code uq_claim_approved_per_invoice}. Index một phần {@code ix_claim_submission_awaiting} phục vụ điều kiện trạng thái.
      */
-    private static final String AWAITING_REVIEW = "SELECT " + COLUMNS + """
-            , (SELECT c.claim_id FROM policy.claim c
-               WHERE c.invoice_fingerprint = claim_submission.invoice_fingerprint
-                 AND c.status = 'APPROVED' AND c.claim_id <> claim_submission.claim_id) AS duplicate_of,
-            count(*) OVER () AS total,
-            count(*) FILTER (WHERE submitted_by <> ?) OVER () AS decidable
+    private static final String AWAITING_REVIEW = """
+            SELECT claim_id, benefit, event_date, submitted_by, created_at, behavior_status, invoice_check,
+                   assessment::text AS assessment,
+                   (SELECT c.claim_id FROM policy.claim c
+                    WHERE c.invoice_fingerprint = claim_submission.invoice_fingerprint
+                      AND c.status = 'APPROVED' AND c.claim_id <> claim_submission.claim_id) AS duplicate_of,
+                   count(*) OVER () AS total,
+                   count(*) FILTER (WHERE submitted_by <> ?) OVER () AS decidable
             FROM policy.claim_submission
             WHERE status = 'AWAITING_REVIEW'
             ORDER BY (submitted_by = ?), created_at, id
@@ -245,10 +251,40 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
             while (rs.next()) {
                 total = rs.getInt("total");
                 decidable = rs.getInt("decidable");
-                items.add(new ReviewQueue.Waiting(toSubmission(rs, items.size()), rs.getString("duplicate_of")));
+                items.add(toWaiting(rs));
             }
             return new ReviewQueue(total, decidable, items);
         }, reviewer, reviewer, limit);
+    }
+
+    private ReviewQueue.Waiting toWaiting(ResultSet rs) throws SQLException {
+        String claimId = rs.getString("claim_id");
+        String behavior = rs.getString("behavior_status");
+        String check = rs.getString("invoice_check");
+        return new ReviewQueue.Waiting(
+                claimId,
+                Benefit.valueOf(rs.getString("benefit")),
+                rs.getObject("event_date", LocalDate.class),
+                rs.getString("submitted_by"),
+                instant(rs, "created_at"),
+                behavior == null ? null : BehaviorStatus.valueOf(behavior),
+                check == null ? null : InvoiceCheck.valueOf(check),
+                rs.getString("duplicate_of"),
+                readableAssessment(claimId, rs.getString("assessment")));
+    }
+
+    /**
+     * Một báo cáo hỏng không được che hồ sơ của mọi người khác: dòng đó vẫn có trong danh sách, thiếu báo cáo. Có thể gặp
+     * sau khi quay lui (bản mới đã lưu một giá trị bản này chưa biết, ADR-0021) hay sửa dữ liệu bằng tay. Hồ sơ đó mở
+     * riêng vẫn lỗi, nên log nêu mã để tìm.
+     */
+    private Assessment readableAssessment(String claimId, String raw) {
+        try {
+            return json.parseAssessment(raw);
+        } catch (IllegalArgumentException e) {
+            log.error("Hàng chờ duyệt: không đọc được báo cáo thẩm định của hồ sơ {}: {}", claimId, e.getMessage());
+            return null;
+        }
     }
 
     private Optional<ClaimSubmission> first(String sql, Object... args) {

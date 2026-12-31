@@ -534,25 +534,28 @@ components:
                   type: [string, 'null']
                   description: Claim khác đã được chi bằng hóa đơn này, tra tại thời điểm đọc
         assessment:
-          type: object
-          required: [decision, claimedAmount, coveredAmount, approvedAmount, fraudScore, citedClauses, signals]
-          properties:
-            decision: { type: string, enum: [APPROVE, PARTIAL, REJECT, MANUAL_REVIEW, SIU_REFERRAL] }
-            claimedAmount: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
-            coveredAmount:
-              description: Trần số người duyệt được chốt
-              oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
-            approvedAmount:
-              description: Số AI đề xuất; null khi AI giữ lại, người duyệt phải nhập
-              oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
-            fraudScore: { type: [integer, 'null'] }
-            citedClauses: { type: array, items: { type: string } }
-            signals:
-              type: array
-              description: |
-                Mã tín hiệu gian lận theo thứ tự báo cáo. AI Service có thể thêm mã mới: bên đọc gặp mã lạ thì bỏ qua,
-                không coi là lỗi.
-              items: { type: string, examples: [PROMPT_INJECTION, DUP_INVOICE, BEHAVIOR_ANOMALY] }
+          description: null khi báo cáo đã lưu không đọc được; hồ sơ vẫn có trong danh sách
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [decision, claimedAmount, coveredAmount, approvedAmount, fraudScore, citedClauses, signals]
+              properties:
+                decision: { type: string, enum: [APPROVE, PARTIAL, REJECT, MANUAL_REVIEW, SIU_REFERRAL] }
+                claimedAmount: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+                coveredAmount:
+                  description: Trần số người duyệt được chốt
+                  oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                approvedAmount:
+                  description: Số AI đề xuất; null khi AI giữ lại, người duyệt phải nhập
+                  oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                fraudScore: { type: [integer, 'null'] }
+                citedClauses: { type: array, items: { type: string } }
+                signals:
+                  type: array
+                  description: |
+                    Mã tín hiệu gian lận theo thứ tự báo cáo. AI Service có thể thêm mã mới: bên đọc gặp mã lạ thì bỏ qua,
+                    không coi là lỗi.
+                  items: { type: string, examples: [PROMPT_INJECTION, DUP_INVOICE, BEHAVIOR_ANOMALY] }
     Policy:
       type: object
       required: [id, policyNumber, productCode, status, sumInsured, premium, paymentFrequency, effectiveDate, expiryDate]
