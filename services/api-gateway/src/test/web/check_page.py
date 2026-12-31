@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,6 +22,9 @@ HERE = Path(__file__).resolve().parent
 SHOTS = HERE.parents[2] / "target" / "web-shots"
 WIDTHS = (320, 390, 768, 901, 1100, 1360, 1920)
 PACE_MS = 700  # mỗi bước giả lập của preview.mjs
+QUEUE = re.compile(r"/v1/claims\?status=AWAITING_REVIEW$")
+REVIEWER = "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02"
+EMPTY_VALUE = re.compile(r"\b(undefined|NaN|null|\[object)\b")
 
 # Trang phải hiện đúng câu mà claimView trả ra cho người duyệt đang đăng nhập
 VIEWS = """
@@ -120,11 +124,14 @@ class Site:
         self.browser, self.url, self.checks = browser, url, checks
         self.broken: list[Page] = []  # trang được cho dữ liệu hỏng, console có lỗi là đúng
 
-    def open(self, where: str = "", user: str = "reviewer", **options: object) -> Page:
+    def open(self, where: str = "", user: str = "reviewer", clock: bool = False, **options: object) -> Page:
+        """clock: đồng hồ của trang chạy bình thường, nhưng tua nhanh được bằng page.clock."""
         context = self.browser.new_context(**{"viewport": {"width": 1360, "height": 860}, "locale": "vi-VN", **options})
         context.set_default_timeout(5000)
         context.add_cookies([{"name": "preview_user", "value": user, "url": self.url}])
         page = context.new_page()
+        if clock:
+            page.clock.install()
         page.on("pageerror", lambda error: self.checks.that("trang không ném lỗi", False, error))
         page.on("console", self.console)
         page.goto(f"{self.url}/#{where}")
@@ -151,7 +158,7 @@ def every_state(site: Site, views: dict) -> None:
         checks.that(f"{name}: đúng nút", page.locator("#approve").count() == (view["mode"] == "approve")
                     and page.locator("#reject").count() == (view["mode"] in ("approve", "rejectOnly")))
         text = page.locator("body").inner_text()
-        checks.that(f"{name}: không lộ giá trị rỗng", not re.search(r"\b(undefined|NaN|null|\[object)\b", text))
+        checks.that(f"{name}: không lộ giá trị rỗng", not EMPTY_VALUE.search(text))
         if "cộng khớp tổng tiền" in text:
             *parts, total = [int(cell.replace(".", "")) for cell in page.locator("#invoice td:last-child").all_inner_texts()]
             checks.that(f"{name}: các dòng trên hóa đơn cộng đúng bằng tổng", sum(parts) == total, (parts, total))
@@ -419,7 +426,7 @@ def waiting_is_cheap(site: Site, views: dict) -> None:
 
 
 def focus_is_visible(site: Site, views: dict) -> None:
-    for where in ("nop", views["e3Awaiting"]["id"]):
+    for where in ("nop", "duyet", views["e3Awaiting"]["id"]):
         page = site.open(where)
         expect(page.locator("#logout-form")).to_be_visible()
         page.wait_for_timeout(300)
@@ -428,7 +435,7 @@ def focus_is_visible(site: Site, views: dict) -> None:
             page.keyboard.press("Tab")
             name, ok = page.evaluate("""() => { const n = document.activeElement; if (n === document.body) return ['', true];
               const box = n.type === 'file' ? n.closest('label') : n; const s = getComputedStyle(box);
-              return [n.id || n.textContent, s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2]; }""")
+              return [n.id || (n.hash ?? '') + n.textContent, s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2]; }""")
             if not name or name in seen:
                 break
             seen.append(name)
@@ -573,11 +580,233 @@ def submit_does_not_steal_the_screen(site: Site, views: dict) -> None:
     page.context.close()
 
 
+class FakeQueue:
+    """Danh sách chờ duyệt mà phép kiểm tự đổi được, lấy từ câu trả lời thật của máy chủ xem thử."""
+
+    def __init__(self, site: Site) -> None:
+        cookie = {"Cookie": "preview_user=reviewer"}
+        with urllib.request.urlopen(urllib.request.Request(f"{site.url}/api/policy/v1/claims?status=AWAITING_REVIEW", headers=cookie)) as answer:
+            self.items = json.load(answer)["items"]
+        self.total: int | None = None
+        self.down = False
+        self.asked = 0
+
+    def answer(self, route) -> None:
+        self.asked += 1
+        if self.down:
+            route.fulfill(status=503)
+            return
+        mine = sum(item["submittedBy"] == REVIEWER for item in self.items)
+        total = self.total or len(self.items)
+        route.fulfill(json={"total": total, "decidable": total - mine, "items": self.items})
+
+    def serve(self, page: Page) -> None:
+        page.route(QUEUE, self.answer)
+
+
+def next_poll(page: Page, seconds: int = 11) -> None:
+    with page.expect_response(QUEUE):
+        page.clock.fast_forward(seconds * 1000)
+    page.wait_for_timeout(100)
+
+
+def queue_screen(site: Site, views: dict) -> None:
+    checks = site.checks
+    page = site.open()
+    rows = page.locator("#queue li")
+    expect(rows.first).to_be_visible()
+    count = sum(view["mode"] in ("approve", "rejectOnly") for view in views.values())
+    said = (page.locator("h1").inner_text(), page.locator("#nav-queue").inner_text(), rows.count())
+    checks.that("đăng nhập xong là ở hàng chờ, ba nơi nói cùng một con số",
+                said == (f"{count} hồ sơ chờ bạn duyệt", f"Chờ duyệt ({count})", count), said)
+    checks.that("thanh điều hướng chỉ đúng màn đang mở", page.evaluate(
+        "[...document.querySelectorAll('nav a[aria-current]')].map((a) => a.id)") == ["nav-queue"])
+    checks.that("không có hồ sơ tự nộp thì không có nhóm đó", page.locator("#own-title").is_hidden())
+    page.locator(f'#queue a[href="#{views["e3Awaiting"]["id"]}"]').click()
+    expect(page.locator("h1")).to_have_text(views["e3Awaiting"]["headline"])
+    checks.that("mở hồ sơ thì hàng chờ ẩn, tiêu điểm về tiêu đề", page.locator("#queue-view").is_hidden()
+                and page.evaluate("document.activeElement.id") == "headline")
+    page.click(".brand")
+    expect(rows.first).to_be_visible()
+    page.click("#nav-submit")
+    expect(page.locator("#submit-view")).to_be_visible()
+    page.click("#nav-queue")
+    expect(rows.first).to_be_visible()
+    page.context.close()
+
+    page = site.open("nop")
+    expect(page.locator("#nav-queue")).to_have_text(f"Chờ duyệt ({count})")
+    checks.that("mở trang nộp trước thì vẫn ở trang nộp", page.locator("#submit-view").is_visible())
+    page.context.close()
+
+    # Đủ cả hai nhóm và mọi loại dòng
+    queue = FakeQueue(site)
+    own = next(item for item in queue.items if item["benefit"] == "MOTOR")
+    broken = next(item for item in queue.items if item["claimId"] == views["e3NewCodes"]["id"])
+    own["submittedBy"], broken["assessment"] = REVIEWER, None
+    for index, item in enumerate(queue.items):
+        ago = (6 * 24 * 60, 134, 48, 47, 20, 12, 9, 5, 3, 0)[index % 10]
+        item["createdAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago * 60))
+    queue.items.sort(key=lambda item: (item is own, item["createdAt"]))
+    page = site.open("nop")
+    queue.serve(page)
+    page.click("#nav-queue")
+    expect(page.locator("#own-queue li")).to_have_count(1)
+    page.evaluate("document.fonts.ready")
+    text = page.locator("body").inner_text()
+    checks.that("nhóm hồ sơ tự nộp có tên", "Bạn nộp, chờ người khác duyệt" in text)
+    checks.that("dòng có báo cáo hỏng vẫn hiện", "Không đọc được báo cáo thẩm định" in text)
+    checks.that("hàng chờ: không lộ giá trị rỗng", not EMPTY_VALUE.search(text), text)
+    low = page.evaluate(CONTRAST)
+    checks.that("hàng chờ: tương phản", not low, low)
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 860})
+        bad = page.evaluate(LAYOUT)
+        checks.that(f"hàng chờ ở {width}px", not bad, bad)
+        if width in (390, 768, 1360):
+            page.screenshot(path=SHOTS / f"queue-{width}.png", full_page=True)
+    page.context.close()
+
+
+def queue_empty_and_full(site: Site, views: dict) -> None:
+    queue = FakeQueue(site)
+    sample, queue.items = queue.items[0], []
+    page = site.open("nop", clock=True)
+    queue.serve(page)
+    page.click("#nav-queue")
+    expect(page.locator("h1")).to_have_text("Không có hồ sơ nào chờ bạn duyệt")
+    site.checks.that("hàng chờ rỗng: nói sẽ tự hiện, thanh điều hướng không có số", page.locator("#lead").inner_text() ==
+                     "Hồ sơ mới cần người duyệt sẽ tự hiện ở đây." and page.locator("#nav-queue").inner_text() == "Chờ duyệt")
+    page.screenshot(path=SHOTS / "queue-empty.png", full_page=True)
+
+    queue.items = [{**sample, "claimId": f"CLM-2026-{index:012X}"} for index in range(50)]
+    queue.total = 73
+    next_poll(page)
+    expect(page.locator("h1")).to_have_text("73 hồ sơ chờ bạn duyệt")
+    site.checks.that("quá 50 hồ sơ thì nói đang hiện bao nhiêu", page.locator("#queue li").count() == 50
+                     and page.locator("#queue-more").inner_text() == "Đang hiện 50 hồ sơ nộp sớm nhất.")
+    page.context.close()
+
+
+def queue_keeps_the_keyboard(site: Site, views: dict) -> None:
+    checks = site.checks
+    queue = FakeQueue(site)
+    page = site.open("nop", clock=True)
+    queue.serve(page)
+    page.click("#nav-queue")
+    links = page.locator("#queue a")
+    expect(links.first).to_be_visible()
+    second, third = queue.items[1]["claimId"], queue.items[2]["claimId"]
+    active = "location.hash === '#duyet' && [document.activeElement.id, document.activeElement.hash ?? null]"
+    links.nth(1).focus()
+
+    page.evaluate("""() => {
+      for (const node of document.querySelectorAll('#queue-view a, #queue-view li')) node.kept = true;
+      window.spoken = 0;
+      new MutationObserver((list) => { window.spoken += list.length; }).observe(document.getElementById('headline'), { childList: true, characterData: true, subtree: true });
+    }""")
+    before = page.locator("#queue time").all_inner_texts()
+    next_poll(page, 25 * 3600)
+    after = page.locator("#queue time").all_inner_texts()
+    checks.that("chỉ thời gian đổi: chữ đổi, không phần tử nào bị thay, tiêu đề không đọc lại", before != after and page.evaluate(
+        "[...document.querySelectorAll('#queue-view a, #queue-view li')].every((node) => node.kept) && window.spoken === 0"), (before[:2], after[:2]))
+    checks.that("tiêu điểm còn ở dòng 2", page.evaluate(active) == ["", f"#{second}"], page.evaluate(active))
+
+    queue.items.pop(0)
+    next_poll(page)
+    checks.that("dòng 1 biến mất: vẫn đứng ở đúng hồ sơ đó", page.evaluate(active) == ["", f"#{second}"], page.evaluate(active))
+    queue.items.pop(0)
+    next_poll(page)
+    checks.that("hồ sơ đang đứng biến mất: về tiêu đề", page.evaluate(active) == ["headline", None], page.evaluate(active))
+    page.keyboard.press("Tab")
+    checks.that("bấm Tab thì tới dòng đầu", page.evaluate(active) == ["", f"#{third}"], page.evaluate(active))
+    page.context.close()
+
+
+def queue_survives_an_outage(site: Site, views: dict) -> None:
+    checks = site.checks
+    queue = FakeQueue(site)
+    page = site.open("nop", clock=True)
+    queue.serve(page)
+    page.click("#nav-queue")
+    rows = page.locator("#queue li")
+    expect(rows).to_have_count(len(queue.items))
+    queue.down = True
+    next_poll(page)
+    checks.that("API lỗi: các dòng còn nguyên và có thông báo", rows.count() == len(queue.items)
+                and "(503)" in page.locator("#notice").inner_text(), page.locator("#notice").inner_text())
+    queue.down = False
+    next_poll(page)
+    checks.that("API sống lại: thông báo mất", page.locator("#notice").is_hidden() and rows.count() == len(queue.items))
+    page.context.close()
+
+    page = site.open("nop")
+    site.broken.append(page)
+    page.route(QUEUE, lambda route: route.fulfill(json={"total": 1}))
+    page.click("#nav-queue")
+    expect(page.locator("#notice")).to_contain_text("dữ liệu khác dự kiến")
+    page.context.close()
+
+
+def queue_rests_when_hidden(site: Site, views: dict) -> None:
+    queue = FakeQueue(site)
+    page = site.open("nop", clock=True)
+    queue.serve(page)
+    page.click("#nav-queue")
+    expect(page.locator("#queue li").first).to_be_visible()
+    show = """(hidden) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event('visibilitychange')); }"""
+    page.evaluate(show, True)
+    page.wait_for_timeout(200)
+    asked = queue.asked
+    page.clock.run_for(120_000)
+    page.wait_for_timeout(300)
+    site.checks.that("thẻ bị ẩn hai phút thì không hỏi lần nào", queue.asked == asked, queue.asked - asked)
+    page.evaluate(show, False)
+    page.wait_for_timeout(800)
+    site.checks.that("hiện lại thì hỏi ngay", queue.asked == asked + 1, queue.asked - asked)
+    page.context.close()
+
+
+def late_queue_is_dropped(site: Site, views: dict) -> None:
+    held: list = []
+    page = site.open("nop")
+    expect(page.locator("#nav-queue")).to_contain_text("(")
+    page.route(QUEUE, lambda route: route.continue_() if held else held.append(route))
+    page.click("#nav-queue")
+    page.wait_for_timeout(200)
+    page.evaluate("(id) => { location.hash = id; }", views["m4"]["id"])
+    expect(page.locator("h1")).to_have_text(views["m4"]["headline"])
+    with page.expect_response(QUEUE):
+        held[0].continue_()
+    page.wait_for_timeout(500)
+    site.checks.that("danh sách về muộn không vẽ đè lên hồ sơ", page.locator("h1").inner_text() == views["m4"]["headline"]
+                     and page.locator("#queue-view").is_hidden() and page.locator("#claim-view").is_visible(), page.locator("h1").inner_text())
+    page.context.close()
+
+
+def submitter_has_no_queue(site: Site, views: dict) -> None:
+    asked: list = []
+    page = site.open(user="officer")
+    page.on("request", lambda request: asked.append(request.url) if QUEUE.search(request.url) else None)
+    expect(page.locator("#submit-view")).to_be_visible()
+    site.checks.that("người nộp không thấy mục Chờ duyệt", page.locator("#nav-queue").is_hidden())
+    page.evaluate("location.hash = 'duyet'")
+    expect(page.locator("#notice")).to_have_text("Tài khoản của bạn không có quyền duyệt hồ sơ.")
+    page.reload()
+    expect(page.locator("#notice")).to_have_text("Tài khoản của bạn không có quyền duyệt hồ sơ.")
+    page.wait_for_timeout(300)
+    site.checks.that("mở #duyet thì ở trang nộp, không hỏi API danh sách", page.locator("#submit-view").is_visible()
+                     and page.locator("#queue-view").is_hidden() and not asked, asked)
+    page.context.close()
+
+
 ALONE = (waiting_is_cheap,)  # đo CPU nên không chạy cùng phần khác
 TOGETHER = (every_state, submit_screen, money_arrives_then_rests, typing_survives_polling, late_answer_is_dropped, reduced_motion,
             focus_is_visible, approve_with_keyboard, amount_rules, submitter_cannot_decide, untrusted_text_stays_text,
             bad_address_and_bad_data, submit_does_not_steal_the_screen, silent_service_does_not_block,
-            broken_claim_leaves_nothing_behind, unclear_answer_keeps_the_key)
+            broken_claim_leaves_nothing_behind, unclear_answer_keeps_the_key, queue_screen, queue_empty_and_full,
+            queue_keeps_the_keyboard, queue_survives_an_outage, queue_rests_when_hidden, late_queue_is_dropped, submitter_has_no_queue)
 
 
 def run(check, views: dict) -> Checks:
