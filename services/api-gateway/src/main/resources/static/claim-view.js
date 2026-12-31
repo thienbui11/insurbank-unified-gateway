@@ -212,7 +212,7 @@ export function safeOcr(job) {
 /* ---------- Định dạng ---------- */
 
 /** Số tiền không kèm ₫, dùng trong bảng và mốc. */
-const num = (value) => vnd(value).replace('\u00a0₫', '');
+export const num = (value) => vnd(value).replace('\u00a0₫', '');
 /** "2026-11-12" → "12/11/2026"; không đổi múi giờ vì đây là ngày nghiệp vụ. */
 const day = (date) => (/^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date.split('-').reverse().join('/') : null);
 /** Ghép tên vào giữa câu. Mã chưa có tên tiếng Việt (VD NEW_CAP) thì giữ nguyên. */
@@ -234,7 +234,7 @@ function waited(since, now) {
  * Assessment.checkReviewApproval (điểm, số tiền, điều khoản), kiểm trùng hóa đơn trong ClaimDecisionCore, và
  * ClaimSubmission.canBeDecidedBy (người duyệt khác người nộp, ADR-0022). Policy vẫn kiểm lại tất cả.
  */
-function reviewOf(claim, { canApprove, me }) {
+export function reviewOf(claim, { canApprove, me }) {
   const review = { mode: 'none', suggested: null, cap: null, message: null, duplicateOf: null, blocker: null };
   if (claim.status !== 'AWAITING_REVIEW') return review;
 
@@ -294,20 +294,23 @@ const headline = (text, note, tone, live = false) => ({ headline: text, note, to
 const RETRIES = (claim) => (claim.attempts > 0
   ? `Có ${claim.attempts} lần dịch vụ không trả lời, hệ thống đã tự thử lại.` : null);
 
-/** Vì sao hồ sơ không được tự duyệt, theo thứ tự Assessment.route xét. */
-function whyReview(claim) {
-  const { assessment, behaviorStatus, invoice } = claim;
-  const signals = assessment.report?.fraud?.signals ?? [];
-  if (signals.some((signal) => signal.code === 'PROMPT_INJECTION')) {
-    return 'Hóa đơn có câu ra lệnh cho AI, nên phải có người xem trước khi chi.';
-  }
+/**
+ * Vì sao hồ sơ không được tự duyệt, theo thứ tự Assessment.route xét: [lý do, phần giải thích nối tiếp].
+ * Danh sách chờ duyệt có sẵn mã tín hiệu, còn trang hồ sơ có cả báo cáo AI.
+ */
+function whyParts({ assessment, behaviorStatus, invoice }) {
+  const signals = assessment.signals ?? (assessment.report?.fraud?.signals ?? []).map((signal) => signal.code);
+  if (signals.includes('PROMPT_INJECTION')) return ['Hóa đơn có câu ra lệnh cho AI', ', nên phải có người xem trước khi chi.'];
   if (assessment.fraudScore >= REVIEW_FROM) {
-    return `Mức nghi ngờ gian lận là ${assessment.fraudScore} trên 100. Từ ${REVIEW_FROM} điểm phải có người duyệt.`;
+    return [`Mức nghi ngờ gian lận là ${assessment.fraudScore}`, ` trên 100. Từ ${REVIEW_FROM} điểm phải có người duyệt.`];
   }
-  if (behaviorStatus === 'UNAVAILABLE') return 'Không lấy được dữ liệu tài khoản từ ngân hàng, nên phải có người duyệt.';
-  if (invoice?.check !== 'VERIFIED') return 'Chưa xác nhận được với hệ thống hóa đơn điện tử, nên phải có người duyệt.';
-  return 'Hồ sơ này cần người duyệt trước khi chi.';
+  if (behaviorStatus === 'UNAVAILABLE') return ['Không lấy được dữ liệu tài khoản từ ngân hàng', ', nên phải có người duyệt.'];
+  if (invoice?.check !== 'VERIFIED') return ['Chưa xác nhận được với hệ thống hóa đơn điện tử', ', nên phải có người duyệt.'];
+  return ['Hồ sơ này cần người duyệt', ' trước khi chi.'];
 }
+
+export const reviewCause = (claim) => whyParts(claim)[0];
+const whyReview = (claim) => whyParts(claim).join('');
 
 /** Lý do nguyên văn của AI Service khi không tính được số tiền. */
 const reasonsOf = (claim) => (claim.assessment?.report?.reasons ?? []).map((r) => withClause(r.detail, r.clauseId)).filter(Boolean);
@@ -738,8 +741,11 @@ function technicalOf(claim, ocr, payout) {
 
 /* ---------- Cả trang ---------- */
 
+/** "khám ngoại trú ngày 12/11/2026" */
+export const occasion = ({ benefit, eventDate }) => `${BENEFIT[benefit] ?? benefit} ngày ${day(eventDate) ?? 'chưa rõ'}`;
+
 function subjectOf(claim, ocr) {
-  const what = `${BENEFIT[claim.benefit] ?? claim.benefit} ngày ${day(claim.eventDate) ?? 'chưa rõ'}`;
+  const what = occasion(claim);
   const seller = ocr.job?.result?.extraction?.seller_name;
   if (!seller) return what;
   return claim.benefit === 'MOTOR' ? `${what}, sửa tại ${seller}` : `${what} tại ${seller}`;
