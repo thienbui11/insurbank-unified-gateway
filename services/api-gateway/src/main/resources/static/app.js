@@ -250,6 +250,7 @@ function drawInvoice([invoice, pending]) {
     ...invoice.flags.map(flag),
     el('table', {}, el('tbody', {},
       ...invoice.lines.map((line) => row(line.name, line.amount, line.flag, '')),
+      invoice.tax && row('Thuế giá trị gia tăng', invoice.tax, null, ''),
       row('Tổng thanh toán', invoice.total.amount, invoice.total.flag, 'total'))),
     invoice.words && el('p', { className: 'words' }, invoice.words, flag(invoice.wordsFlag)),
     invoice.fine && el('p', { className: 'fine' }, marked(invoice.fine.text, invoice.fine.suspicious)),

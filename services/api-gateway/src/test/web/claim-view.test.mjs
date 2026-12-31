@@ -397,6 +397,21 @@ test('hóa đơn hiện ngay khi AI đọc xong, trước khi thẩm định', (
   assert.equal(invoice.words, 'Một triệu hai trăm nghìn đồng');
 });
 
+test('nói cộng khớp thì các số trên tờ hóa đơn phải cộng đúng bằng tổng, kể cả thuế', () => {
+  const amount = (text) => Number(text.replaceAll('.', ''));
+  let taxed = 0;
+  for (const name of Object.keys(all)) {
+    const { invoice, steps } = view(name);
+    if (steps[1].detail !== 'cộng khớp tổng tiền') continue;
+    const parts = [...invoice.lines.map((line) => line.amount), ...(invoice.tax ? [invoice.tax] : [])].map(amount);
+    assert.equal(parts.reduce((a, b) => a + b, 0), amount(invoice.total.amount), name);
+    taxed += invoice.tax ? 1 : 0;
+  }
+  assert.ok(taxed > 0, 'phải có hồ sơ mẫu có thuế');
+  assert.equal(view('m4').invoice.tax, '1.145.455');
+  assert.equal(view('e3').invoice.tax, null, 'thuế 0 thì không ghi thêm dòng');
+});
+
 test('chỗ bất thường được đánh dấu ngay trên hóa đơn', () => {
   assert.deepEqual([view('e3Awaiting').invoice.fine.suspicious, view('e3AutoApproved').invoice.fine], [true, null]);
   const { invoice } = view('h4Awaiting');

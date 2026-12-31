@@ -567,7 +567,7 @@ function invoiceOf(claim, ocr) {
   if (ocr.state !== 'ready') {
     if (!claim.assessment) return null;
     return {
-      seller: null, ids: null, lines: [], words: null, wordsFlag: null, fine: null, flags: [],
+      seller: null, ids: null, lines: [], tax: null, words: null, wordsFlag: null, fine: null, flags: [],
       total: { amount: num(total), flag: null }, check: checkOf(claim), message: NO_READING[ocr.state],
     };
   }
@@ -595,6 +595,8 @@ function invoiceOf(claim, ocr) {
     lines: (extraction.line_items ?? []).map((line, index) => ({
       name: line.description || 'Không đọc được tên', amount: num(cents(line.amount)), flag: lineFlag(index),
     })),
+    // Thiếu dòng này thì hóa đơn có thuế trông như cộng sai: các dòng hàng là tiền trước thuế
+    tax: cents(extraction.vat_amount) ? num(cents(extraction.vat_amount)) : null,
     total: { amount: num(cents(extraction.total_amount)), flag: at('total_amount') ? said(at('total_amount')) : null },
     words: extraction.amount_in_words || null,
     wordsFlag: at('amount_in_words') ? said(at('amount_in_words')) : null,

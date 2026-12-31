@@ -230,3 +230,5 @@ Thêm một lỗi có sẵn được sửa cùng lúc: mọi 403 từng hiện "
 | "Cộng khớp tổng tiền" hiện cả khi AI Service chưa kiểm được | Trang tự cộng các dòng và thuế; không đủ số thì ghi "chưa kiểm được tổng" |
 | "Ngân hàng từ chối" cho lệnh chưa từng tới ngân hàng (`BANK_NOT_RECEIVED`); "đã nhận tiền" cho hồ sơ mới được duyệt chi | Câu riêng cho từng trường hợp |
 | Hồ sơ hỏng vì dịch vụ lỗi vẫn bảo người nộp chụp lại ảnh | Chỉ `OCR_EXTRACTION_UNPARSEABLE` mới bảo chụp lại. `PRODUCT_RULES_UNKNOWN` nói rõ nộp lại không có ích. Mã lỗi hiện ở cột quyết định |
+| Chạy thật M4: ba dòng hàng cộng lại 11.454.545, tổng ghi 12.600.000, trang lại nói "cộng khớp tổng tiền" | Tờ hóa đơn có thêm dòng thuế khi thuế khác 0 |
+| Lỗi của hồ sơ trước về muộn, hiện dưới hồ sơ đang mở | Kiểm hồ sơ còn mở không rồi mới ghi thông báo |

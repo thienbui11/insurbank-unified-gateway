@@ -152,6 +152,9 @@ def every_state(site: Site, views: dict) -> None:
                     and page.locator("#reject").count() == (view["mode"] in ("approve", "rejectOnly")))
         text = page.locator("body").inner_text()
         checks.that(f"{name}: không lộ giá trị rỗng", not re.search(r"\b(undefined|NaN|null|\[object)\b", text))
+        if "cộng khớp tổng tiền" in text:
+            *parts, total = [int(cell.replace(".", "")) for cell in page.locator("#invoice td:last-child").all_inner_texts()]
+            checks.that(f"{name}: các dòng trên hóa đơn cộng đúng bằng tổng", sum(parts) == total, (parts, total))
         low = page.evaluate(CONTRAST)
         checks.that(f"{name}: tương phản", not low, low)
         page.screenshot(path=SHOTS / f"{name}.png", full_page=True)
