@@ -326,14 +326,14 @@ test('hồ sơ kế tiếp: bỏ hồ sơ vừa quyết định và hồ sơ t�
 
 **Cần máy rảnh.** Hỏi Thien trước khi chạy. AI đọc một ảnh mới mất khoảng 10 phút trên máy này.
 
-- [ ] **Bước 1:** khởi động lại project `insurbank-demo-web` với Policy bản mới (V9 chạy trên database có sẵn dữ liệu), Payment, AI Service, Gateway.
-- [ ] **Bước 2:** `officer` nộp H5 (ảnh mới) và nộp lại E3 (ảnh đã đọc, hóa đơn đã chi ngày 31/12 nên phải ra "Chỉ được từ chối").
-- [ ] **Bước 3:** `reviewer` đăng nhập ở trình duyệt sạch, không gõ mã: từ hàng chờ từ chối E3, sang H5, duyệt. Đối chiếu:
+- [x] **Bước 1:** khởi động lại project `insurbank-demo-web` với Policy bản mới (V9 chạy trên database có sẵn dữ liệu), Payment, AI Service, Gateway.
+- [x] **Bước 2:** `officer` nộp H5 (ảnh mới) và nộp lại E3 (ảnh đã đọc, hóa đơn đã chi ngày 31/12 nên phải ra "Chỉ được từ chối").
+- [x] **Bước 3:** `reviewer` đăng nhập ở trình duyệt sạch, không gõ mã: từ hàng chờ từ chối E3, sang H5, duyệt. Đối chiếu:
   - số tiền H5 ở trang, `policy.claim`, `payment.disbursement` và sổ cái ngân hàng giả lập bằng nhau, đúng một lệnh chi; E3 không có lệnh chi mới;
   - tên trường của một dòng API thật khớp với `queueItem()` trong `fixtures.mjs`;
   - `officer` gọi thẳng API danh sách nhận 403.
-- [ ] **Bước 4:** dừng mọi thứ đã bật bằng `stop`, giữ volume, trả RAM của Ollama.
-- [ ] **Bước 5:** tài liệu: `services/api-gateway/README.md` (tiếng Anh, thêm màn hàng chờ và ảnh chụp từ lượt chạy thật), `services/api-gateway/CLAUDE.md`, `docs/demo/README.md` (người duyệt tìm hồ sơ trong hàng chờ). Commit `docs(gateway): show the review queue`.
+- [x] **Bước 4:** dừng mọi thứ đã bật bằng `stop`, giữ volume, trả RAM của Ollama.
+- [x] **Bước 5:** tài liệu: `services/api-gateway/README.md` (tiếng Anh, thêm màn hàng chờ và ảnh chụp từ lượt chạy thật), `services/api-gateway/CLAUDE.md`, `docs/demo/README.md` (người duyệt tìm hồ sơ trong hàng chờ). Commit `docs(gateway): show the review queue`.
 - [x] **Bước 6:** `mvn -B -o -f services/api-gateway/pom.xml verify` và `make image-smoke SERVICE=api-gateway` xanh.
 - [x] **Bước 7:** một reviewer độc lập đọc toàn nhánh, cách làm như Task 3 bước 5.
 - [ ] **Bước 8:** hỏi Thien trước khi push và mở PR 2.

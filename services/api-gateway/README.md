@@ -23,6 +23,10 @@ Spring Cloud Gateway (WebFlux) on port 8080, with health and metrics on a separa
 
 Three screens share one page: the review queue (`#duyet`), submit a claim (`#nop`), and follow or decide one (`#CLM-...`). A claim opens with one sentence saying where the money is, above a ribbon of 40 strands that stands for the invoice total. Strands leave the ribbon where money is cut (a wrong total, an excluded line, the customer's share, a used-up limit), the ribbon stops at a gate while a reviewer is needed, and it runs to the edge once the bank confirms the payout. Every amount is also plain text: the canvas is hidden from screen readers.
 
+![The review queue in Vietnamese, headed "2 claims waiting for you". The first row, an invoice of 1,200,000 VND with a fraud score of 80, can only be rejected. The second, with a score of 45, needs the reviewer to enter an amount of at most 55,200,000 VND. Each row says how long the claim has waited.](../../docs/images/claim-review-queue.png)
+
+*Two claims assessed by the real model on 31 December 2026: an invoice that had already been paid, and one with suspicious timing. The data is synthetic.*
+
 Reviewers land on the queue: the claims they may decide, oldest first, each with the proposed amount, the reason it needs a person and how long it has waited. Claims they submitted themselves are listed apart, because someone else has to decide those. The list refreshes every 10 seconds, rests while the tab is hidden, and keeps the keyboard on the same claim when others come and go. After a decision the page offers the next claim but does not jump to it, so the reviewer still sees the payout arrive. If a colleague decides the open claim first, the page says so and offers the next one too. The decision buttons stay locked for the first second, because the second half of a double-click on a row would otherwise land on the button of a claim nobody has read yet. Policy returns at most 50 claims and the real total; the page says so when some are left out.
 
 | File in `src/main/resources/static/` | Role |
