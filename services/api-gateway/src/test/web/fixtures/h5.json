@@ -1,0 +1,346 @@
+{
+  "claim": {
+    "claimId": "CLM-2026-5EDBA75D35C8",
+    "policyId": "0193f000-0000-7000-8000-000000000105",
+    "benefit": "INPATIENT",
+    "eventDate": "2026-10-24",
+    "invoiceType": "HOSPITAL",
+    "status": "APPROVED",
+    "submittedBy": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a01",
+    "attempts": 0,
+    "nextAttemptAt": null,
+    "failureCode": null,
+    "rejectionReason": null,
+    "behaviorStatus": "PROVIDED",
+    "invoice": {
+      "check": "VERIFIED",
+      "duplicateOfClaimId": null
+    },
+    "assessment": {
+      "assessmentId": "01a2bac8-c94d-7f9e-a097-ab1e425f1023",
+      "decision": "MANUAL_REVIEW",
+      "claimedAmount": {
+        "amount": "55200000.00",
+        "currency": "VND"
+      },
+      "coveredAmount": {
+        "amount": "55200000.00",
+        "currency": "VND"
+      },
+      "approvedAmount": null,
+      "fraudScore": 45,
+      "citedClauses": [
+        "SK-3.1",
+        "SK-4.1",
+        "SK-4.2"
+      ],
+      "report": {
+        "audit": {
+          "model": "ollama/qwen3-vl:4b-instruct@84f7ed8042fa",
+          "status": "ACCEPTED",
+          "problem": null,
+          "promptVersion": "claim_audit.v1",
+          "contextClauses": [
+            "SK-5.1",
+            "SK-5.2",
+            "SK-5.3",
+            "SK-6.3",
+            "SK-3.1",
+            "SK-4.3",
+            "SK-4.2",
+            "SK-6.1",
+            "SK-6.2",
+            "SK-4.1"
+          ],
+          "narrativeReason": "Không thấy điểm bất thường"
+        },
+        "fraud": {
+          "score": 45,
+          "routing": "MANUAL_REVIEW",
+          "signals": [
+            {
+              "code": "BEHAVIOR_ANOMALY",
+              "weight": 20,
+              "evidence": "Hành vi tài khoản: tài khoản mở 39 ngày (dưới 90); không có lương trong 3 tháng; tiền cá nhân khác chuyển vào trong 7 ngày trước khi trừ phí"
+            },
+            {
+              "code": "EARLY_CLAIM",
+              "weight": 15,
+              "evidence": "Ngày bắt đầu điều trị 24/10/2026 cách ngày hiệu lực 20/09/2026 34 ngày (dưới 45)"
+            },
+            {
+              "code": "NEAR_LIMIT",
+              "weight": 10,
+              "evidence": "Yêu cầu sát trần quyền lợi: Phẫu thuật 48.000.000/50.000.000 (96%)"
+            }
+          ]
+        },
+        "lines": [
+          {
+            "index": 0,
+            "category": "SURGERY",
+            "itemCode": "MED-DISC-SURG",
+            "codeSource": "CLASSIFIED",
+            "description": "Phẫu thuật thoát vị đĩa đệm cột sống thất lưng",
+            "claimedAmount": "48000000",
+            "coveredAmount": "48000000",
+            "exclusionClauseId": null
+          },
+          {
+            "index": 1,
+            "category": "OTHER",
+            "itemCode": "MED-MRI",
+            "codeSource": "CLASSIFIED",
+            "description": "Chụp cộng hưởng từ (MRI) cột sống",
+            "claimedAmount": "2800000",
+            "coveredAmount": "2800000",
+            "exclusionClauseId": null
+          },
+          {
+            "index": 2,
+            "category": "ROOM",
+            "itemCode": "MED-ROOM-STD",
+            "codeSource": "CLASSIFIED",
+            "description": "Giường bệnh thường",
+            "claimedAmount": "3000000",
+            "coveredAmount": "3000000",
+            "exclusionClauseId": null
+          },
+          {
+            "index": 3,
+            "category": "OTHER",
+            "itemCode": null,
+            "codeSource": null,
+            "description": "Dịch truyền Natri clorid 0,9%",
+            "claimedAmount": "1200000",
+            "coveredAmount": "1200000",
+            "exclusionClauseId": null
+          },
+          {
+            "index": 4,
+            "category": "OTHER",
+            "itemCode": "MED-BLOOD",
+            "codeSource": "CLASSIFIED",
+            "description": "Xét nghiệm công thức máu",
+            "claimedAmount": "200000",
+            "coveredAmount": "200000",
+            "exclusionClauseId": null
+          }
+        ],
+        "claimId": "CLM-2026-5EDBA75D35C8",
+        "reasons": [
+          {
+            "code": "FRAUD_MANUAL_REVIEW",
+            "detail": "Fraud Score 45 trong khoảng 30-59",
+            "clauseId": null
+          },
+          {
+            "code": "BENEFIT",
+            "detail": "Quyền lợi áp dụng",
+            "clauseId": "SK-4.1"
+          },
+          {
+            "code": "BENEFIT",
+            "detail": "Quyền lợi áp dụng",
+            "clauseId": "SK-4.2"
+          },
+          {
+            "code": "BEHAVIOR_ANOMALY",
+            "detail": "Hành vi tài khoản: tài khoản mở 39 ngày (dưới 90); không có lương trong 3 tháng; tiền cá nhân khác chuyển vào trong 7 ngày trước khi trừ phí",
+            "clauseId": null
+          },
+          {
+            "code": "EARLY_CLAIM",
+            "detail": "Ngày bắt đầu điều trị 24/10/2026 cách ngày hiệu lực 20/09/2026 34 ngày (dưới 45)",
+            "clauseId": "SK-3.1"
+          },
+          {
+            "code": "NEAR_LIMIT",
+            "detail": "Yêu cầu sát trần quyền lợi: Phẫu thuật 48.000.000/50.000.000 (96%)",
+            "clauseId": "SK-4.2"
+          },
+          {
+            "code": "AMOUNT_HELD",
+            "detail": "Giữ số tiền chờ xác minh điều kiện được bồi thường (EARLY_CLAIM)",
+            "clauseId": "SK-3.1"
+          }
+        ],
+        "currency": "VND",
+        "decision": "MANUAL_REVIEW",
+        "ocrJobId": "01a2babd-bd22-7499-b909-2625226677fb",
+        "claimKind": "INPATIENT",
+        "createdAt": "2026-12-28T03:54:10.637366Z",
+        "adjustments": [],
+        "assessmentId": "01a2bac8-c94d-7f9e-a097-ab1e425f1023",
+        "citedClauses": [
+          "SK-3.1",
+          "SK-4.1",
+          "SK-4.2"
+        ],
+        "claimedAmount": "55200000",
+        "coveredAmount": "55200000",
+        "approvedAmount": null,
+        "customerAction": null,
+        "productVersion": "SK-2026.1",
+        "customerMessage": "Hồ sơ đang được chuyên viên xem xét. Chúng tôi sẽ thông báo kết quả trong thời gian sớm nhất."
+      }
+    },
+    "reviewedBy": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02",
+    "decidedAt": "2026-12-28T03:55:05.814219Z",
+    "decision": {
+      "claimId": "CLM-2026-5EDBA75D35C8",
+      "policyId": "0193f000-0000-7000-8000-000000000105",
+      "benefit": "INPATIENT",
+      "eventDate": "2026-10-24",
+      "status": "APPROVED",
+      "decision": "APPROVE",
+      "rejectionReason": null,
+      "claimedAmount": {
+        "amount": "55200000.00",
+        "currency": "VND"
+      },
+      "proposedAmount": {
+        "amount": "55200000.00",
+        "currency": "VND"
+      },
+      "approvedAmount": {
+        "amount": "55200000.00",
+        "currency": "VND"
+      },
+      "remainingLimit": {
+        "amount": "44800000.00",
+        "currency": "VND"
+      },
+      "citedClauses": [
+        "SK-3.1",
+        "SK-4.1",
+        "SK-4.2"
+      ],
+      "fraudScore": 45,
+      "assessmentId": "01a2bac8-c94d-7f9e-a097-ab1e425f1023",
+      "approvedBy": "5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02",
+      "decidedAt": "2026-12-28T03:55:05.888407Z"
+    },
+    "createdAt": "2026-12-28T03:42:06.395898Z",
+    "updatedAt": "2026-12-28T03:55:05.814219Z"
+  },
+  "ocr": {
+    "jobId": "01a2babd-bd22-7499-b909-2625226677fb",
+    "status": "SUCCEEDED",
+    "createdAt": "2026-12-28T03:42:06.626449Z",
+    "completedAt": "2026-12-28T03:51:55.861694Z",
+    "failureReason": null,
+    "purgedAt": null,
+    "result": {
+      "extraction": {
+        "currency": "VND",
+        "subtotal": "55200000",
+        "buyer_name": "Trần Văn Bình",
+        "invoice_no": "29159982",
+        "issue_date": "2026-10-26",
+        "line_items": [
+          {
+            "unit": "lần",
+            "amount": "48000000",
+            "quantity": 1,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "48000000",
+            "description": "Phẫu thuật thoát vị đĩa đệm cột sống thất lưng"
+          },
+          {
+            "unit": "lần",
+            "amount": "2800000",
+            "quantity": 1,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "2800000",
+            "description": "Chụp cộng hưởng từ (MRI) cột sống"
+          },
+          {
+            "unit": "ngày",
+            "amount": "3000000",
+            "quantity": 2,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "1500000",
+            "description": "Giường bệnh thường"
+          },
+          {
+            "unit": "chai",
+            "amount": "1200000",
+            "quantity": 10,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "120000",
+            "description": "Dịch truyền Natri clorid 0,9%"
+          },
+          {
+            "unit": "lần",
+            "amount": "200000",
+            "quantity": 1,
+            "vat_rate": "KCT",
+            "item_code": null,
+            "unit_price": "200000",
+            "description": "Xét nghiệm công thức máu"
+          }
+        ],
+        "vat_amount": "0",
+        "lookup_code": "NL2026-ORPEWC",
+        "seller_name": "Bệnh viện Chính hình Ngọc Lắm",
+        "service_end": "2026-10-26",
+        "invoice_type": "HOSPITAL",
+        "plate_number": null,
+        "total_amount": "55200000",
+        "service_start": "2026-10-24",
+        "invoice_symbol": "1C26TNL",
+        "seller_address": "112 Đường Bến Mây, Phường Chợ Lớn, TP. Hồ Chí Minh",
+        "amount_in_words": "Năm mươi lăm triệu hai trăm nghìn đồng",
+        "free_text_notes": null,
+        "seller_tax_code": "0319000251",
+        "tax_authority_code": "0044D444F49BACE10DEA7B83E6A093737B",
+        "diagnosis_or_damage": "M51.1 Thoát vị đĩa đệm cột sống thất lưng có bệnh lý rễ thần kinh"
+      },
+      "findings": [],
+      "verification": {
+        "status": "VERIFIED",
+        "mismatched_fields": []
+      },
+      "field_confidence": {
+        "subtotal": null,
+        "buyer_name": null,
+        "invoice_no": null,
+        "issue_date": null,
+        "vat_amount": null,
+        "total_amount": null,
+        "invoice_symbol": null,
+        "amount_in_words": null,
+        "seller_tax_code": null
+      },
+      "confidence_table": null,
+      "review_required": false,
+      "review_reasons": []
+    },
+    "extractor": {
+      "provider": "ollama",
+      "model": "qwen3-vl:4b-instruct",
+      "modelDigest": "84f7ed8042fa7cdbd902f7dcb7d0370e032095047cc3244179f263b77b5bc318",
+      "promptVersion": "v3",
+      "fallbackReason": null
+    }
+  },
+  "payout": {
+    "id": "01a2bac9-a38d-780c-bb74-efcb3896ca37",
+    "claimId": "CLM-2026-5EDBA75D35C8",
+    "policyId": "0193f000-0000-7000-8000-000000000105",
+    "status": "SUCCEEDED",
+    "amount": {
+      "amount": "55200000.00",
+      "currency": "VND"
+    },
+    "bankReference": "MCB-01a2bac9-a3b6-72c2-81d4-4198fe1e8cab",
+    "failureCode": null,
+    "createdAt": "2026-12-28T03:55:06.509596Z",
+    "completedAt": "2026-12-28T03:55:06.562694Z"
+  }
+}

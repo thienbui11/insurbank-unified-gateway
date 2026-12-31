@@ -79,6 +79,25 @@ class ExecuteDisbursementIT extends AbstractPaymentIT {
     }
 
     @Test
+    @DisplayName("20 claim, mỗi claim 10 sự kiện cùng lúc: không luồng nào nhận lỗi trùng khóa, mỗi claim một lệnh chi")
+    void shouldNotFailAnyDeliveryWhenManyClaimsRace() throws Exception {
+        String account = openAccount("0", "ACTIVE");
+
+        // Mỗi claim là một lần đua riêng. Bảng có hai unique index: INSERT chỉ bỏ qua xung đột ở một index thì hơn 40% số
+        // claim có luồng nhận lỗi trùng khóa hoặc deadlock (đo ngày 29/12/2026), nên 20 claim đủ để bắt được lỗi đó.
+        for (int i = 0; i < 20; i++) {
+            String claimId = claimId();
+            List<DisbursementResult> results =
+                    runConcurrently(10, n -> command(UUID.randomUUID(), claimId, account));
+
+            assertThat(results).extracting(DisbursementResult::disbursementId).hasSize(10).containsOnly(
+                    results.getFirst().disbursementId());
+            assertThat(count("SELECT count(*) FROM payment.disbursement WHERE claim_id = ?", claimId)).isEqualTo(1);
+        }
+        assertThat(balanceOf(account)).isEqualByComparingTo("160000000");
+    }
+
+    @Test
     @DisplayName("Tài khoản nhận bị phong tỏa → FAILED (ACCOUNT_BLOCKED), số dư không đổi, giao lại không chi")
     void frozenAccountFailsWithoutCredit() {
         String account = openAccount("500000", "FROZEN");

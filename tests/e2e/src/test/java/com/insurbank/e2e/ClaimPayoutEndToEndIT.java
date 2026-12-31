@@ -44,7 +44,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * <pre>
  * HTTP POST /v1/claims/{id}/approval (JWT) ─▶ Policy: khóa dòng policy, trừ hạn mức, outbox ClaimApproved
  *        ─relay─▶ insurbank.claim.approved.v1 ─▶ Payment: inbox + disbursement ─▶ ngân hàng giả lập ghi có
- *                                                      └─ mất phản hồi → UNKNOWN ─▶ job đối soát (chỉ tra cứu)
+ *                                                      ├─ mất phản hồi → UNKNOWN ─▶ job đối soát (chỉ tra cứu)
+ *                                                      └─ bị từ chối → FAILED ─▶ người duyệt chi lại (ADR-0023)
  * </pre>
  *
  * <p>Test gọi API như Claim API ở tuần 10 sẽ gọi: access token client credentials với scope
@@ -216,6 +217,56 @@ class ClaimPayoutEndToEndIT {
         assertCreditedExactly(insured, 1, new BigDecimal("5000000"));
     }
 
+    @Test
+    @DisplayName("Tài khoản nhận bị khóa → chi thất bại; mở khóa rồi 10 lần chi lại qua hai pod Payment → chi đúng một lần")
+    void shouldPayBlockedAccountAfterRetryFromEitherPod() throws Exception {
+        BigDecimal opening = new BigDecimal("1000000.00");
+        Insured insured = seedPolicy(newAccountRef(), opening);
+        setAccountStatus(insured, "FROZEN");
+        String claimId = claimId();
+        assertThat(approve(policyUrl(0), claimId, "idem-" + UUID.randomUUID(), approvalBody(insured, "8000000"))
+                        .statusCode())
+                .isEqualTo(201);
+        await("ngân hàng từ chối").atMost(Duration.ofSeconds(60)).untilAsserted(() ->
+                assertThat(disbursementStatuses(insured)).containsExactly("FAILED"));
+        UUID failedId = paymentDb().queryForObject(
+                "SELECT id FROM payment.disbursement WHERE claim_id = ?", UUID.class, claimId);
+        setAccountStatus(insured, "ACTIVE");
+
+        String submitter = env.userToken("insurbank-web", "officer-e2e", "claims:submit");
+        assertThat(retryPayout(0, failedId, submitter).statusCode()).as("người nộp hồ sơ không chi lại được").isEqualTo(403);
+
+        String approver = env.userToken("insurbank-web", "reviewer-e2e", "claims:approve");
+        int requests = 10;
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<HttpResponse<String>>> futures = new ArrayList<>();
+        Set<String> payoutIds = new HashSet<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(requests)) {
+            for (int i = 0; i < requests; i++) {
+                int pod = i;
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return retryPayout(pod, failedId, approver);
+                }));
+            }
+            start.countDown();
+            for (Future<HttpResponse<String>> future : futures) {
+                HttpResponse<String> response = future.get(60, TimeUnit.SECONDS);
+                // 202: pod kia vừa chèn lệnh và còn đang gọi ngân hàng
+                assertThat(response.statusCode()).as(response.body()).isIn(201, 202);
+                payoutIds.add(json.readTree(response.body()).get("id").asText());
+            }
+        }
+
+        assertThat(payoutIds).as("mọi người bấm nhận cùng một lệnh chi, khác lệnh đã thất bại")
+                .hasSize(1)
+                .doesNotContain(failedId.toString());
+        await("chi lại xong").atMost(Duration.ofSeconds(60)).untilAsserted(() ->
+                assertThat(disbursementStatuses(insured)).containsExactly("FAILED", "SUCCEEDED"));
+        assertCreditedExactly(insured, 1, opening.add(new BigDecimal("8000000")));
+        assertThat(inpatientUsed(insured)).as("chi lại không trừ hạn mức thêm lần nữa").isEqualByComparingTo("8000000");
+    }
+
     // ------------------------------------------------------------------ dữ liệu đầu vào
 
     /** Hợp đồng sức khỏe ACTIVE và tài khoản nhận tiền (cũng là tài khoản trích phí, thiết kế tuần 9 mục 4.3). */
@@ -301,6 +352,22 @@ class ClaimPayoutEndToEndIT {
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> retryPayout(int pod, UUID failedId, String userToken) throws Exception {
+        List<URI> pods = env.paymentUrls();
+        HttpRequest request = HttpRequest.newBuilder(
+                        pods.get(pod % pods.size()).resolve("/v1/disbursements/" + failedId + "/retry"))
+                .timeout(Duration.ofSeconds(30))
+                .header("Authorization", "Bearer " + userToken)
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void setAccountStatus(Insured insured, String status) {
+        paymentDb().update(
+                "UPDATE mock_core_bank.account SET status = ? WHERE account_ref = ?", status, insured.accountRef());
     }
 
     private URI policyUrl(int index) {

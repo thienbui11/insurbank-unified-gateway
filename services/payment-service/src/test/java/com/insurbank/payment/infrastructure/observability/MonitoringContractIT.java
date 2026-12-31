@@ -50,7 +50,8 @@ class MonitoringContractIT extends AbstractPaymentIT {
                 .contains(
                         "outbox_oldest_new_age_seconds",
                         "payment_awaiting_reconciliation_oldest_age_seconds",
-                        "payment_disbursement_awaiting_reconciliation_oldest_age_seconds");
+                        "payment_disbursement_awaiting_reconciliation_oldest_age_seconds",
+                        "payment_disbursement_failed_unresolved");
 
         String scrape = prometheus.scrape();
 
@@ -74,7 +75,7 @@ class MonitoringContractIT extends AbstractPaymentIT {
 
     /**
      * Kết nối nhàn rỗi được Hikari thử lại trước khi dùng, chờ tối đa {@code validation-timeout}; {@code connection-timeout}
-     * không cắt ngắn được lần thử đó. Ba gauge nối tiếp nhau vẫn phải xong trước {@code scrape_timeout}, nếu không
+     * không cắt ngắn được lần thử đó. Bốn gauge nối tiếp nhau vẫn phải xong trước {@code scrape_timeout}, nếu không
      * {@code ServiceDown} bật thay cho {@code BusinessMetricUnreadable} và người trực đi khởi động lại nhầm thứ.
      */
     @Test
@@ -91,7 +92,8 @@ class MonitoringContractIT extends AbstractPaymentIT {
         assertThat(List.of(
                         "outbox_oldest_new_age_seconds",
                         "payment_awaiting_reconciliation_oldest_age_seconds",
-                        "payment_disbursement_awaiting_reconciliation_oldest_age_seconds"))
+                        "payment_disbursement_awaiting_reconciliation_oldest_age_seconds",
+                        "payment_disbursement_failed_unresolved"))
                 .allSatisfy(gauge -> assertThat(scrape).containsPattern("(?m)^" + gauge + "(\\{.*})? NaN$"));
         assertThat(elapsed).isLessThan(MonitoringFiles.scrapeTimeout());
     }

@@ -15,7 +15,8 @@ policy.premium_schedule ─DuePremiumJob─▶ outbox ─relay─▶ premium-due
 ```
 POST /v1/claims/{id}/approval ─▶ Policy (lock policy row, charge limit, outbox) ─relay─▶ claim.approved.v1
         ─▶ Payment Service (inbox + disbursement) ─▶ mock core bank credit
-                         └─ lost response → UNKNOWN ─▶ reconciliation job (inquiry only)
+                         ├─ lost response → UNKNOWN ─▶ reconciliation job (inquiry only)
+                         └─ rejected → FAILED ─▶ POST /v1/disbursements/{id}/retry (a reviewer) ─▶ new disbursement
 ```
 
 **Claim submission** (`ClaimSubmissionEndToEndIT`). Each test uploads an invoice image the way the web page does behind the Gateway (a user token from the `insurbank-web` client). It ends with the submission decided, exactly one AI assessment, and exactly one `SUCCEEDED` disbursement and one bank credit.
@@ -55,6 +56,7 @@ Everything runs in Testcontainers, so the tests need Docker but not `make infra-
 | `shouldPayApprovedClaimExactlyOnce` | Case H1: a 21,838,000 VND inpatient claim is approved over HTTP, then the client retries the same request against the other Policy pod and gets the stored decision back (`Idempotent-Replayed: true`). Payment pays it once: one disbursement with key `claim:{claimId}`, one bank credit, balance up by exactly the approved amount. |
 | `shouldNeverPayMoreThanRemainingLimitUnderConcurrentApprovals` | Case E2: 8,000,000 VND of the annual limit is left. Two claims (15 and 6 million) are each sent 10 times at once, spread over both Policy pods. Every retry of a claim gets the same decision, the limit ends exactly used up, and Payment credits exactly 8,000,000 VND in total, one credit per approved claim. |
 | `shouldSettleLostCreditResponseByReconciliationWithoutSecondPayout` | The bank credits the account, but its response is lost. The disbursement becomes `UNKNOWN` and is never sent again. The reconciliation job asks the bank (`inquireCredit`) and settles it as `SUCCEEDED`: history `PENDING → PROCESSING → UNKNOWN → SUCCEEDED`, one credit, one ledger entry. |
+| `shouldPayBlockedAccountAfterRetryFromEitherPod` | The bank rejects the payout because the account is blocked. A claims officer's token cannot retry it (`403`). After the account is unblocked, ten retries at once, spread over both Payment pods, all return the same new disbursement. The bank credits once, and the claim limit stays charged once (ADR-0023). |
 
 | Claim submission | What it proves |
 | --- | --- |

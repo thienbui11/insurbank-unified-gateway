@@ -150,8 +150,17 @@ final class E2eEnvironment implements AutoCloseable {
 
     /** Địa chỉ của mọi pod Policy: test gửi request xen kẽ để chứng minh khóa nằm ở DB, không ở bộ nhớ một pod. */
     List<URI> policyUrls() {
+        return podUrls("policy-");
+    }
+
+    /** Địa chỉ của mọi pod Payment, cùng mục đích với {@link #policyUrls()}. */
+    List<URI> paymentUrls() {
+        return podUrls("payment-");
+    }
+
+    private List<URI> podUrls(String prefix) {
         return services.stream()
-                .filter(s -> s.name().startsWith("policy-"))
+                .filter(s -> s.name().startsWith(prefix))
                 .map(ServiceProcess::baseUrl)
                 .toList();
     }

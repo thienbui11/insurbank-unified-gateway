@@ -15,6 +15,9 @@ public interface DisbursementPersistencePort {
 
     Optional<Disbursement> findById(UUID id);
 
+    /** Mọi lần chi của một claim, mới nhất trước: lần đầu, và các lần chi lại sau khi thất bại. */
+    List<Disbursement> findByClaimId(String claimId);
+
     /**
      * Lệnh chi chờ đối soát ({@code PROCESSING}/{@code UNKNOWN}) đứng yên từ trước {@code updatedBefore}, sau
      * {@code after} theo thứ tự {@code (updated_at, id)} (index một phần {@code ix_disbursement_reconcile}, V8).
@@ -24,14 +27,15 @@ public interface DisbursementPersistencePort {
     List<Disbursement> findAwaitingReconciliation(Instant updatedBefore, UnresolvedCursor after, int limit);
 
     /**
-     * INSERT lệnh chi mới và ghi lịch sử {@code null → PENDING}, trừ khi claim đã có lệnh chi (unique
-     * {@code uq_disbursement_idempotency}).
+     * INSERT lệnh chi mới và ghi lịch sử {@code null → PENDING}, trừ khi đã có lệnh cùng khóa idempotency
+     * ({@code uq_disbursement_idempotency}) hoặc claim còn một lệnh chi chưa thất bại
+     * ({@code uq_disbursement_active_per_claim}, ADR-0023).
      *
      * <p>Không ném lỗi khi trùng: lỗi ràng buộc làm PostgreSQL hủy cả transaction (mất luôn dòng inbox vừa ghi), còn
      * {@code ON CONFLICT DO NOTHING} cho use case đọc tiếp lệnh chi đã có trong cùng transaction. Nếu luồng khác đang
      * INSERT cùng khóa mà chưa commit, câu lệnh chờ luồng đó kết thúc rồi mới quyết định.
      *
-     * @return lệnh chi kèm version do DB gán; rỗng nếu claim đã có lệnh chi
+     * @return lệnh chi kèm version do DB gán; rỗng nếu trùng; caller đọc lại theo khóa, không thấy là dữ liệu sai
      */
     Optional<Disbursement> insertIfAbsent(Disbursement pending);
 

@@ -3,12 +3,15 @@ package com.insurbank.payment.domain.model;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.insurbank.payment.domain.exception.DisbursementNotRetryableException;
 import com.insurbank.payment.domain.exception.InvalidDisbursementTransitionException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class DisbursementTest {
 
@@ -100,10 +103,12 @@ class DisbursementTest {
         assertThatThrownBy(() -> processing().markSucceeded(" ", NOW)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> processing().markFailed(null, "x", NOW)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Disbursement(
-                        ID, payout(), EVENT_ID, DisbursementStatus.SUCCEEDED, null, null, null, 1L, NOW, NOW, NOW))
+                        ID, payout(), EVENT_ID, null, null, DisbursementStatus.SUCCEEDED, null, null, null, 1L, NOW,
+                        NOW, NOW))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> new Disbursement(
-                        ID, payout(), EVENT_ID, DisbursementStatus.PROCESSING, null, null, null, 1L, NOW, NOW, NOW))
+                        ID, payout(), EVENT_ID, null, null, DisbursementStatus.PROCESSING, null, null, null, 1L, NOW,
+                        NOW, NOW))
                 .as("completedAt chỉ có ở trạng thái cuối")
                 .isInstanceOf(IllegalStateException.class);
     }
@@ -115,10 +120,80 @@ class DisbursementTest {
     }
 
     @Test
+    @DisplayName("Chi lại là một lệnh mới: id và hạn mới, cùng hồ sơ, tài khoản, số tiền; khóa trỏ về lệnh thất bại")
+    void shouldStartRetryAsNewPendingInstructionWithSamePayout() {
+        Disbursement failed = processing().markFailed("ACCOUNT_BLOCKED", "blocked", NOW.plusSeconds(2));
+        UUID newId = UUID.fromString("0193f000-0000-7000-8000-000000000502");
+        Instant later = NOW.plus(Duration.ofDays(3));
+
+        Disbursement retry = failed.retry(newId, "reviewer-sub", later);
+
+        assertThat(retry.id()).isEqualTo(newId);
+        assertThat(retry.payout()).isEqualTo(failed.payout());
+        assertThat(retry.sourceEventId()).isEqualTo(failed.sourceEventId());
+        assertThat(retry.status()).isEqualTo(DisbursementStatus.PENDING);
+        assertThat(retry.retryOf()).isEqualTo(ID);
+        assertThat(retry.requestedBy()).isEqualTo("reviewer-sub");
+        assertThat(retry.idempotencyKey()).isEqualTo("retry:" + ID).isEqualTo(Disbursement.retryKeyOf(ID));
+        assertThat(retry.version()).as("chưa lưu").isNull();
+        assertThat(retry.failureCode()).isNull();
+        assertThat(retry.creditInstructionExpiresAt()).isEqualTo(later.plus(Duration.ofMinutes(2)));
+    }
+
+    @Test
+    void shouldKeepRetryOriginThroughItsWholeLife() {
+        Disbursement retry = processing()
+                .markFailed("ACCOUNT_BLOCKED", "blocked", NOW)
+                .retry(UUID.fromString("0193f000-0000-7000-8000-000000000502"), "reviewer-sub", NOW)
+                .withVersion(0)
+                .markProcessing(NOW)
+                .markSucceeded("MCB-1", NOW);
+
+        assertThat(retry.retryOf()).isEqualTo(ID);
+        assertThat(retry.requestedBy()).isEqualTo("reviewer-sub");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DisbursementStatus.class, names = "FAILED", mode = EnumSource.Mode.EXCLUDE)
+    @DisplayName("Chỉ FAILED được chi lại: mọi trạng thái khác nghĩa là tiền đã đi, hoặc có thể đã đi")
+    void shouldRefuseToRetryAnythingButFailed(DisbursementStatus status) {
+        Disbursement d = switch (status) {
+            case PENDING -> pending();
+            case PROCESSING -> processing();
+            case UNKNOWN -> processing().markUnknown("timeout", NOW);
+            case SUCCEEDED -> processing().markSucceeded("MCB-1", NOW);
+            case FAILED -> throw new IllegalArgumentException("FAILED chi lại được");
+        };
+
+        assertThatThrownBy(() -> d.retry(UUID.fromString("0193f000-0000-7000-8000-000000000502"), "reviewer", NOW))
+                .isInstanceOf(DisbursementNotRetryableException.class)
+                .hasMessageContaining(status.name());
+    }
+
+    @Test
+    void shouldRequireWhoAskedForTheRetry() {
+        Disbursement failed = processing().markFailed("ACCOUNT_BLOCKED", "blocked", NOW);
+        UUID newId = UUID.fromString("0193f000-0000-7000-8000-000000000502");
+
+        assertThatThrownBy(() -> failed.retry(newId, " ", NOW)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> failed.retry(newId, null, NOW)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> failed.retry(newId, "r".repeat(65), NOW))
+                .as("requested_by VARCHAR(64)")
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Disbursement(
+                        newId, payout(), EVENT_ID, ID, null, DisbursementStatus.PENDING, null, null, null, null, NOW,
+                        NOW, null))
+                .as("ck_disbursement_requested_by")
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     @DisplayName("toString không in token tài khoản nhận tiền")
     void toStringHidesPayoutAccount() {
         assertThat(pending().toString()).doesNotContain("ACCTKN-SECRET");
         assertThat(payout().toString()).doesNotContain("ACCTKN-SECRET");
+        assertThat(processing().markFailed("X", "x", NOW).retry(EVENT_ID, "reviewer-sub", NOW).toString())
+                .doesNotContain("reviewer-sub");
     }
 
     @Test
