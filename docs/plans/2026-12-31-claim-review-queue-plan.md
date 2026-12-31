@@ -48,6 +48,7 @@ Lý do tách: API phải có trước trang lúc triển khai, và phần Policy
 | --- | --- |
 | Tra hóa đơn trùng bằng truy vấn con, không nối bảng | `claim` và `claim_submission` trùng gần hết tên cột; truy vấn con dùng lại được danh sách cột và hàm đọc dòng có sẵn. Đã thử trên PostgreSQL 16: chỉ tra cho 50 dòng trả về |
 | Hai PR thay vì một | Bảng ở trên |
+| `assessment` có thể là `null` | Reviewer PR 1 tìm ra: một báo cáo không đọc được làm cả hàng chờ trả 500. Task 4 hiện dòng đó là "Chưa có số", "Không đọc được báo cáo thẩm định" |
 | Dòng ghi "Nhập viện ngày…", "Tai nạn xe ngày…" | Trang hồ sơ đang gọi như vậy. Phác thảo trong thiết kế dùng tên khác |
 | Đổi màn hình thì tiêu điểm bàn phím về tiêu đề | Bấm một dòng thì dòng đó biến mất; không làm gì thì người dùng bàn phím quay lại đầu trang |
 | Chữ "InsurBank" dẫn về trang đầu thay vì `#nop` | Trang đầu của người duyệt giờ là hàng chờ |
@@ -67,7 +68,7 @@ Lý do tách: API phải có trước trang lúc triển khai, và phần Policy
 
 **Giao diện tạo ra:** `Assessment` thêm `List<String> signals` giữa `citedClauses` và `rawJson`, chép bằng `List.copyOf`. Mã giữ nguyên chuỗi, không thành enum: AI thêm tín hiệu mới thì Policy vẫn đọc được. `route` và `checkReviewApproval` không dùng tới nó.
 
-- [ ] **Bước 1:** viết test:
+- [x] **Bước 1:** viết test:
 
 ```java
 @Test void shouldReadSignalCodesInReportOrder()
@@ -80,10 +81,10 @@ void shouldReadNoSignalsFromIncompleteReport(String fraud)
     assertThat(parsed.signals()).isEmpty();
 ```
 
-- [ ] **Bước 2:** `mvn -B -o -f services/policy-service/pom.xml test -Dtest=ClaimAssessmentJsonTest`. Mong đợi: lỗi biên dịch, chưa có `signals()`.
-- [ ] **Bước 3:** hiện thực. Lấy `fraud.signals[].code`, chỉ nhận giá trị là chuỗi.
-- [ ] **Bước 4:** `mvn -B -o -f services/policy-service/pom.xml test`. Mong đợi: xanh toàn bộ, gồm `ArchitectureTest`.
-- [ ] **Bước 5:** commit `feat(policy): read fraud signal codes from the AI report`.
+- [x] **Bước 2:** `mvn -B -o -f services/policy-service/pom.xml test -Dtest=ClaimAssessmentJsonTest`. Mong đợi: lỗi biên dịch, chưa có `signals()`.
+- [x] **Bước 3:** hiện thực. Lấy `fraud.signals[].code`, chỉ nhận giá trị là chuỗi.
+- [x] **Bước 4:** `mvn -B -o -f services/policy-service/pom.xml test`. Mong đợi: xanh toàn bộ, gồm `ArchitectureTest`.
+- [x] **Bước 5:** commit `feat(policy): read fraud signal codes from the AI report`.
 
 ### Task 2: API danh sách
 
@@ -98,7 +99,9 @@ void shouldReadNoSignalsFromIncompleteReport(String fraud)
 ```java
 // domain.model
 public record ReviewQueue(int total, int decidable, List<Waiting> items) {
-    public record Waiting(ClaimSubmission submission, String duplicateOfClaimId) {}
+    // kiểu riêng, không dùng ClaimSubmission: aggregate đòi hồ sơ chờ duyệt phải có báo cáo hợp lệ
+    public record Waiting(String claimId, Benefit benefit, LocalDate eventDate, String submittedBy, Instant createdAt,
+            BehaviorStatus behaviorStatus, InvoiceCheck invoiceCheck, String duplicateOfClaimId, Assessment assessment) {}
 }
 // application.port.in
 ReviewQueue awaitingReview(String reviewer);                    // GetReviewQueueQuery
@@ -127,7 +130,7 @@ LIMIT ?
 
 Không có dòng nào thì hai số đếm là 0. Truy vấn con trả tối đa một dòng nhờ `uq_claim_approved_per_invoice`.
 
-- [ ] **Bước 1:** viết `ReviewQueueIT`, cùng cấu hình Spring với `ClaimApprovalApiIT` để dùng chung context. Chèn hồ sơ thẳng bằng SQL. Trước mỗi test, đóng hồ sơ `AWAITING_REVIEW` còn lại của test khác bằng `UPDATE` sang `REJECTED` (cách làm có trong `ClaimSubmissionIT.shouldRejectSelfReviewAtDatabaseLevel`), vì các IT dùng chung database.
+- [x] **Bước 1:** viết `ReviewQueueIT`, cùng cấu hình Spring với `ClaimApprovalApiIT` để dùng chung context. Chèn hồ sơ thẳng bằng SQL. Trước mỗi test, đóng hồ sơ `AWAITING_REVIEW` còn lại của test khác bằng `UPDATE` sang `REJECTED` (cách làm có trong `ClaimSubmissionIT.shouldRejectSelfReviewAtDatabaseLevel`), vì các IT dùng chung database.
 
 ```java
 void shouldListOldestFirstAndOwnClaimsLast()
@@ -172,19 +175,19 @@ void shouldRejectMissingOrOtherStatus()
     // không có status → 400 MISSING_REQUIRED_INPUT; APPROVED và chuỗi rỗng → 400 INVALID_STATUS
 ```
 
-- [ ] **Bước 2:** `mvn -B -o -f services/policy-service/pom.xml verify -Dtest=ArchitectureTest -Dit.test=ReviewQueueIT,MigrateDatabaseIT`. Mong đợi: đỏ, `GET /v1/claims` trả 405 và version cao nhất vẫn là 8.
-- [ ] **Bước 3:** thêm V9 (nguyên văn ở mục 6 của thiết kế), port, adapter, service, controller. **Chưa** sửa `SecurityConfig`. Chạy lại. Mong đợi: chỉ còn `shouldRefuseCallersWithoutApproveScope` đỏ, vì `claims:submit` và `claims:approve:auto` nhận 200. Đó là bằng chứng của bẫy ở mục 5 của thiết kế.
-- [ ] **Bước 4:** thêm luật `HttpMethod.GET, "/v1/claims"`. Mong đợi: `GET` xanh, `HEAD` vẫn đỏ. Bỏ `HttpMethod.GET` khỏi luật và đặt nó sau luật `POST /v1/claims`. Mong đợi: xanh hết.
-- [ ] **Bước 5:** `contracts/openapi/policy.yaml`: thêm `get` (`operationId: listClaimsAwaitingReview`) với tham số `status` bắt buộc, `enum: [AWAITING_REVIEW]`; schema `ReviewQueue` và `ReviewQueueItem` ghi đủ `required`; các mã 400, 401, 403. Kiểm file đọc được bằng PyYAML ở máy; `redocly lint` chạy trên CI.
-- [ ] **Bước 6:** `mvn -B -o -f services/policy-service/pom.xml verify -DargLine="-Xmx384m"`. Mong đợi: xanh toàn bộ.
-- [ ] **Bước 7:** commit `feat(policy): list claims awaiting review, oldest first`.
+- [x] **Bước 2:** `mvn -B -o -f services/policy-service/pom.xml verify -Dtest=ArchitectureTest -Dit.test=ReviewQueueIT,MigrateDatabaseIT`. Mong đợi: đỏ, `GET /v1/claims` trả 405 và version cao nhất vẫn là 8.
+- [x] **Bước 3:** thêm V9 (nguyên văn ở mục 6 của thiết kế), port, adapter, service, controller. **Chưa** sửa `SecurityConfig`. Chạy lại. Mong đợi: chỉ còn `shouldRefuseCallersWithoutApproveScope` đỏ, vì `claims:submit` và `claims:approve:auto` nhận 200. Đó là bằng chứng của bẫy ở mục 5 của thiết kế.
+- [x] **Bước 4:** thêm luật `HttpMethod.GET, "/v1/claims"`. Mong đợi: `GET` xanh, `HEAD` vẫn đỏ. Bỏ `HttpMethod.GET` khỏi luật và đặt nó sau luật `POST /v1/claims`. Mong đợi: xanh hết.
+- [x] **Bước 5:** `contracts/openapi/policy.yaml`: thêm `get` (`operationId: listClaimsAwaitingReview`) với tham số `status` bắt buộc, `enum: [AWAITING_REVIEW]`; schema `ReviewQueue` và `ReviewQueueItem` ghi đủ `required`; các mã 400, 401, 403. Kiểm file đọc được bằng PyYAML ở máy; `redocly lint` chạy trên CI.
+- [x] **Bước 6:** `mvn -B -o -f services/policy-service/pom.xml verify -DargLine="-Xmx384m"`. Mong đợi: xanh toàn bộ.
+- [x] **Bước 7:** commit `feat(policy): list claims awaiting review, oldest first`.
 
 ### Task 3: end-to-end, tài liệu, rà soát
 
 **File:**
 - Sửa: `tests/e2e/src/test/java/com/insurbank/e2e/ClaimSubmissionEndToEndIT.java`, `services/policy-service/README.md`, `services/policy-service/CLAUDE.md`, `docs/database-schema.md`, `CLAUDE.md`
 
-- [ ] **Bước 1:** trong ca H5 (`shouldRouteBehaviourAnomalyToReviewerAndPayOnceAfterApproval`), sau khi hồ sơ tới `AWAITING_REVIEW`, hỏi danh sách ở `policyUrl(1)` bằng token người duyệt, lấy đúng dòng có `submittedBy` là người nộp và `createdAt` mới nhất, rồi dùng **mã trong dòng đó** cho các bước duyệt phía sau:
+- [x] **Bước 1:** trong ca H5 (`shouldRouteBehaviourAnomalyToReviewerAndPayOnceAfterApproval`), sau khi hồ sơ tới `AWAITING_REVIEW`, hỏi danh sách ở `policyUrl(1)` bằng token người duyệt, lấy đúng dòng có `submittedBy` là người nộp và `createdAt` mới nhất, rồi dùng **mã trong dòng đó** cho các bước duyệt phía sau:
 
 ```java
 assertThat(waiting.path("claimId").asText()).isEqualTo(claimId);
@@ -194,10 +197,10 @@ assertThat(waiting.at("/assessment/approvedAmount").isNull()).isTrue();
 assertThat(claimIdsInQueue()).doesNotContain(claimId);
 ```
 
-- [ ] **Bước 2:** `make e2e`. Mong đợi: xanh toàn bộ, số test không giảm.
-- [ ] **Bước 3:** tài liệu. README tiếng Anh: thêm dòng `GET /v1/claims?status=AWAITING_REVIEW`. `CLAUDE.md` của Policy: API, quyền, thứ tự và lý do luật không ghi phương thức. `docs/database-schema.md`: V9 và index. Migration tiếp theo của Policy thành **`V10`** ở cả ba nơi (`CLAUDE.md` gốc, `CLAUDE.md` của Policy, `docs/database-schema.md`).
-- [ ] **Bước 4:** commit `test(e2e): let the reviewer find the claim in the queue` và `docs(policy): describe the review queue`.
-- [ ] **Bước 5:** một reviewer độc lập đọc toàn nhánh theo mục "Trọng tâm review". Sửa lỗi Critical và Important, mỗi lỗi có test đỏ trước. Chạy lại `verify` và `make e2e` nếu có sửa code.
+- [x] **Bước 2:** `make e2e`. Mong đợi: xanh toàn bộ, số test không giảm.
+- [x] **Bước 3:** tài liệu. README tiếng Anh: thêm dòng `GET /v1/claims?status=AWAITING_REVIEW`. `CLAUDE.md` của Policy: API, quyền, thứ tự và lý do luật không ghi phương thức. `docs/database-schema.md`: V9 và index. Migration tiếp theo của Policy thành **`V10`** ở cả ba nơi (`CLAUDE.md` gốc, `CLAUDE.md` của Policy, `docs/database-schema.md`).
+- [x] **Bước 4:** commit `test(e2e): let the reviewer find the claim in the queue` và `docs(policy): describe the review queue`.
+- [x] **Bước 5:** một reviewer độc lập đọc toàn nhánh theo mục "Trọng tâm review". Sửa lỗi Critical và Important, mỗi lỗi có test đỏ trước. Chạy lại `verify` và `make e2e` nếu có sửa code.
 - [ ] **Bước 6:** hỏi Thien trước khi push và mở PR 1. PR 67 và PR 68 cũng sửa `CLAUDE.md` gốc hoặc tài liệu chung: nếu xung đột thì merge `main` vào nhánh, không rebase.
 
 ---
@@ -258,7 +261,7 @@ if (v.review.suggested !== null) assert.equal(row.amount, vnd(v.review.suggested
 if (v.review.mode === 'approve') assert.ok(v.note.startsWith(row.reason), name);
 
 test('hồ sơ của chính người xem nằm riêng và không tính vào số chờ mình', …)
-test('hồ sơ thiếu số tiền, điểm, tín hiệu vẫn có một dòng, không in undefined hay NaN', …)
+test('hồ sơ thiếu số tiền, điểm, tín hiệu, hoặc assessment là null, vẫn có một dòng, không in undefined hay NaN', …)
 test('thời gian: vừa xong, phút, giờ, ngày; đồng hồ máy chạy chậm thì không ra số âm', …)
 // 0 và −5 phút → "vừa xong"; 48 phút; 2 giờ 14 phút; 25 giờ → "1 ngày trước"
 test('hơn 50 hồ sơ thì nói rõ đang hiện bao nhiêu', …)

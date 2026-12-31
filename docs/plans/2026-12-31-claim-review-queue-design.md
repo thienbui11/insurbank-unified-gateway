@@ -66,6 +66,7 @@ Hồ sơ `AWAITING_REVIEW` cần một người khác người nộp quyết đ�
 - **`total`** là mọi hồ sơ đang chờ. **`decidable`** là số hồ sơ người gọi được quyết định, tức trừ hồ sơ họ tự nộp.
 - **Tối đa 50 hồ sơ**, cố định ở máy chủ, không có tham số `limit`. Quyết định xong thì hồ sơ sau tự lên, nên không cần trang thứ hai.
 - **Tên trường giống `GET /v1/claims/{claimId}`**, để trang dùng đúng một bộ luật cho cả hai nơi (mục 7.2). Khác một chỗ: `signals` là danh sách mã, thay cho báo cáo AI đầy đủ.
+- **`assessment` là `null` khi báo cáo đã lưu không đọc được** (thêm sau khi rà soát PR 1). Một báo cáo hỏng không được che hồ sơ của mọi người khác: dòng đó vẫn có trong danh sách, log nêu mã hồ sơ. Có thể gặp sau khi quay lui, khi bản mới đã lưu một giá trị bản cũ chưa biết.
 - **Không trả:** báo cáo AI, câu chữ trên hóa đơn, thư gửi khách, mã hợp đồng, dấu vân tay hóa đơn, khóa idempotency. Test so đúng tập tên trường, nên thêm trường là phải sửa test có chủ ý.
 
 | Trường hợp | Trả lời |
@@ -152,6 +153,7 @@ hóa đơn 3.000.000     Khám ngoại trú ngày 20/12/2026, điểm nghi ngờ
 | Điểm từ 60 | "Chỉ được từ chối" | Mức nghi ngờ gian lận |
 | Hóa đơn đã được duyệt chi ở hồ sơ khác | "Chỉ được từ chối" | Mã hồ sơ kia |
 | Báo cáo thiếu căn cứ | "Chỉ được từ chối" | Chưa đủ căn cứ để chi |
+| Báo cáo không đọc được (`assessment` là `null`) | "Chưa có số" | Không đọc được báo cáo thẩm định, cần báo bộ phận kỹ thuật |
 
 Danh sách và trang hồ sơ **dùng chung hàm** `reviewOf` và `whyReview` của `claim-view.js` (có từ PR 68, hiện chưa export). Hai bản luật riêng thì sớm muộn danh sách nói "duyệt được" còn hồ sơ nói "chỉ được từ chối". Test lấy từng hồ sơ mẫu, rút gọn thành một dòng danh sách, rồi so kết quả hai nơi.
 
@@ -173,6 +175,7 @@ Khi người duyệt quyết định xong, cột quyết định có thêm "Còn
 | Tình huống | Kết quả |
 | --- | --- |
 | Hai người mở cùng một hồ sơ, cùng bấm duyệt | Policy khóa dòng: một người được, người kia nhận 409. Không đổi so với hiện tại |
+| Một hồ sơ có báo cáo không đọc được | Danh sách vẫn đủ dòng; riêng hồ sơ đó mở ra vẫn lỗi như trước, phải sửa dữ liệu |
 | Hồ sơ trong danh sách vừa được người khác quyết định | Bấm vào thấy kết quả của hồ sơ; lượt hỏi sau dòng đó biến mất |
 | Gateway mới chạy với Policy cũ lúc triển khai | Danh sách báo lỗi, các màn khác bình thường |
 | Quay lui Policy về bản trước V9 | Index thừa, vô hại |
@@ -180,7 +183,7 @@ Khi người duyệt quyết định xong, cột quyết định có thêm "Còn
 ## 9. Kiểm chứng
 
 - **Policy, integration test:** thứ tự và hai con số; chỉ có `AWAITING_REVIEW` trong đủ sáu trạng thái; 51 hồ sơ trả 50; hóa đơn được duyệt ở hồ sơ khác sau khi vào hàng chờ; đúng tập tên trường; `GET` và `HEAD` với token thiếu quyền; `status` thiếu hoặc sai.
-- **Trang, test JavaScript (chạy trong CI):** năm loại dòng ở bảng 7.2; danh sách và trang hồ sơ khớp nhau trên mọi hồ sơ mẫu; câu chữ thời gian.
+- **Trang, test JavaScript (chạy trong CI):** sáu loại dòng ở bảng 7.2; danh sách và trang hồ sơ khớp nhau trên mọi hồ sơ mẫu; câu chữ thời gian.
 - **Trang, Chromium (chạy ở máy):** ba bề ngang, danh sách rỗng, hơn 50, giữ vị trí bàn phím khi vẽ lại, mất mạng, người nộp mở `#duyet`, đi hết hai hồ sơ liên tiếp chỉ bằng bàn phím.
 - **`make e2e`:** ca H5 đổi thành người duyệt tìm hồ sơ qua danh sách thay vì biết trước mã.
 - **Chạy thật với AI:** nộp H5 bằng `officer`, mở trình duyệt sạch bằng `reviewer`, duyệt từ danh sách, đối chiếu số tiền ở database.
