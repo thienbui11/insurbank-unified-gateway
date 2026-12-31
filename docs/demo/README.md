@@ -67,7 +67,7 @@ Prepare each case once per database: approved claims use up benefit limits (E2 h
 
 ## 3. Give the demo
 
-Open <http://localhost:8080>. The Gateway redirects to Keycloak; log in as `officer` (password `DEMO_OFFICER_PASSWORD`). To submit a case, pick it from the list, which fills in the policy, benefit and dates, and choose the matching image `mock-data/claims/generated/gen1-seed20261115/demo/png/golden-<case>.png`. For E2, select both `golden-E2.png` and `golden-E2B.png`. Log out and log in as `reviewer` (`DEMO_REVIEWER_PASSWORD`) for the cases that wait for a reviewer; logging out also ends the Keycloak session, so the next login asks for a password.
+Open <http://localhost:8080>. The Gateway redirects to Keycloak; log in as `officer` (password `DEMO_OFFICER_PASSWORD`). To submit a case, pick it from the list, which fills in the policy, benefit and dates, and choose the matching image `mock-data/claims/generated/gen1-seed20261115/demo/png/golden-<case>.png`. For E2, select both `golden-E2.png` and `golden-E2B.png`. Log out and log in as `reviewer` (`DEMO_REVIEWER_PASSWORD`) for the cases that wait for a reviewer; logging out also ends the Keycloak session, so the next login asks for a password. The reviewer lands on the queue of waiting claims (*Chờ duyệt*), oldest first; after each decision, *Mở hồ sơ kế tiếp* opens the next one, so no claim number has to be typed.
 
 Submit as `officer` and decide as `reviewer`: whoever submits a claim cannot decide it, so a claim submitted by `reviewer` needs a third account ([ADR-0022](../adr/0022-submitter-never-decides-own-claim.md)).
 
