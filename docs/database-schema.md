@@ -14,6 +14,7 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Policy | [`V6__claim_submission.sql`](../services/policy-service/src/main/resources/db/migration/V6__claim_submission.sql) | `product.rules_version`; hồ sơ nộp qua web `claim_submission` (OCR → thẩm định → quyết định, hạn giữ của job) và `claim_submission_history` |
 | Policy | [`V7__claim_invoice_fingerprint.sql`](../services/policy-service/src/main/resources/db/migration/V7__claim_invoice_fingerprint.sql) | Dấu vân tay hóa đơn ở `claim` và `claim_submission`, mức kiểm tra `invoice_check`; một hóa đơn tối đa một claim được duyệt (ADR-0017) |
 | Policy | [`V8__claim_four_eyes.sql`](../services/policy-service/src/main/resources/db/migration/V8__claim_four_eyes.sql) | Một người không chi được hồ sơ một mình (ADR-0022): ràng buộc trên `claim_submission` và `claim` |
+| Policy | [`V9__claim_review_queue_index.sql`](../services/policy-service/src/main/resources/db/migration/V9__claim_review_queue_index.sql) | `ix_claim_submission_awaiting (created_at, id) WHERE status = 'AWAITING_REVIEW'`: hàng chờ duyệt chỉ đọc hồ sơ đang chờ, dù bảng có bao nhiêu hồ sơ đã xong |
 | Payment | [`V1__payment.sql`](../services/payment-service/src/main/resources/db/migration/V1__payment.sql) | `payment`, partial unique index chống trừ trùng, lịch sử trạng thái |
 | Payment | [`V2__idempotency_key.sql`](../services/payment-service/src/main/resources/db/migration/V2__idempotency_key.sql) | Idempotency-Key với lease |
 | Payment | [`V3__outbox.sql`](../services/payment-service/src/main/resources/db/migration/V3__outbox.sql) | Outbox phát kết quả thanh toán |
@@ -25,7 +26,7 @@ Nguồn sự thật là các file Flyway trong từng service; tài liệu này 
 | Payment (local/test) | [`V9__mock_core_bank_credit.sql`](../services/payment-service/src/main/resources/db/migration-local/V9__mock_core_bank_credit.sql) | Ngân hàng giả lập nhận lệnh ghi có: `credit_request` idempotent theo `external_ref` |
 | Payment (local/test) | [`V10__mock_core_bank_account_opened.sql`](../services/payment-service/src/main/resources/db/migration-local/V10__mock_core_bank_account_opened.sql) | `account.opened_on` (tuổi tài khoản cho đặc trưng hành vi) |
 
-`V5`, `V9`, `V10` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`. Migration production tiếp theo: Policy `V9`, Payment `V11`.
+`V5`, `V9`, `V10` nằm ở `db/migration-local` và chỉ được thêm vào `spring.flyway.locations` ở profile `local`/`test`. Migration production tiếp theo: Policy `V10`, Payment `V11`.
 
 ## Mô hình dữ liệu
 

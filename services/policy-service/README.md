@@ -21,6 +21,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local     # needs `make infra-up`
 | Background pipeline: OCR → AI assessment (with bank behaviour features from Payment) → auto-approval or human review, on every pod | `ClaimSubmissionJob` → `ProcessClaimSubmissionsService` | [0007](../../docs/adr/0007-auto-debit-two-short-transactions.md), [0010](../../docs/adr/0010-deterministic-fraud-score.md) |
 | Reviewer decision on a held claim (lower the amount, never above the covered amount; fraud score ≥ 60 cannot be approved; never by the person who submitted it) | `POST /v1/claims/{claimId}/review` → `ReviewClaimService` | [0006](../../docs/adr/0006-idempotency-and-locking.md), [0022](../../docs/adr/0022-submitter-never-decides-own-claim.md) |
 | One payout per invoice: an invoice fingerprint (hash of seller tax code, symbol and number) with a partial unique index over approved claims; a duplicate gets `422 DUPLICATE_INVOICE` on every approval path | `ClaimDecisionCore`, `InvoiceFingerprint` | [0017](../../docs/adr/0017-one-payout-per-invoice.md) |
+| Review queue: claims waiting for a reviewer, oldest first, the caller's own submissions last and not counted as theirs to decide. Up to 50 rows without the AI report; only `claims:approve` can read it | `GET /v1/claims?status=AWAITING_REVIEW` | [0022](../../docs/adr/0022-submitter-never-decides-own-claim.md) |
 | Submission view (status, invoice check, AI report, money decision) and OCR result proxied from AI Service | `GET /v1/claims/{claimId}`, `GET /v1/claims/{claimId}/ocr` | |
 
 Design points:
@@ -59,7 +60,7 @@ Every alert has a rule test and a section in the [runbook](../../docs/runbook-al
 
 | Item | Location |
 | --- | --- |
-| Migrations | `src/main/resources/db/migration` V1-V8. The next migration is **V9** |
+| Migrations | `src/main/resources/db/migration` V1-V9. The next migration is **V10** |
 | Avro classes | generated from `../../contracts/events` into `target/generated-sources/avro` |
 | Architecture rules | `src/test/java/.../architecture/ArchitectureTest.java` |
 

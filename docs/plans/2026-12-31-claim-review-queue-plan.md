@@ -8,7 +8,7 @@
 
 **Công nghệ:** Java 21, Spring Boot 3.5, `JdbcTemplate`, Flyway, Testcontainers; HTML/CSS/JavaScript thuần, `node --test`, Playwright có sẵn trong AI Service. Không thêm thư viện nào.
 
-**Trạng thái:** chờ Thien duyệt.
+**Trạng thái:** Thien duyệt ngày 31/12/2026, làm native.
 
 **Thiết kế (duyệt 31/12/2026):** [2026-12-31-claim-review-queue-design.md](2026-12-31-claim-review-queue-design.md).
 

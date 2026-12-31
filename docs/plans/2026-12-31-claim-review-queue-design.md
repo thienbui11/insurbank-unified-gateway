@@ -70,7 +70,7 @@ Hồ sơ `AWAITING_REVIEW` cần một người khác người nộp quyết đ�
 
 | Trường hợp | Trả lời |
 | --- | --- |
-| Thiếu `status` | `400 MISSING_REQUIRED_INPUT` (luật chung sẵn có) |
+| Thiếu `status` | `400 MISSING_REQUIRED_INPUT` (mã sẵn có của service; endpoint này tự trả, vì bộ xử lý lỗi chung chỉ dùng mã đó khi thiếu header) |
 | `status` khác `AWAITING_REVIEW` | `400 INVALID_STATUS` (mã mới) |
 | Không có token, hoặc token hỏng | `401` |
 | Không có `claims:approve` | `403` |
