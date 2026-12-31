@@ -55,7 +55,7 @@ function rejection(report, scoped) {
 function heldLabel(claim) {
   if (claim.decision) return null;
   if (claim.rejectionReason === 'REVIEWER_REJECTED') return 'Người duyệt từ chối';
-  if (claim.invoice?.duplicateOfClaimId) return 'Hóa đơn đã được chi ở hồ sơ khác';
+  if (claim.invoice?.duplicateOfClaimId) return 'Hóa đơn đã được duyệt chi ở hồ sơ khác';
   if (claim.assessment.decision === 'SIU_REFERRAL') return 'Giữ lại vì nghi ngờ gian lận';
   return null;
 }
@@ -168,13 +168,20 @@ const EXCLUSION = {
   EXCLUDED_NO_LICENCE: 'tài xế không có bằng lái hợp lệ',
 };
 
-/** Ngân hàng từ chối lệnh chi. */
+/** Vì sao ngân hàng từ chối lệnh chi. */
 const PAYOUT_FAILURE = {
   ACCOUNT_BLOCKED: 'tài khoản nhận bị khóa',
   ACCOUNT_NOT_FOUND: 'không tìm thấy tài khoản nhận',
+  CURRENCY_MISMATCH: 'tài khoản nhận dùng loại tiền khác',
+  INSTRUCTION_EXPIRED: 'lệnh tới nơi sau khi đã hết hạn',
 };
+/** Payment tự chốt: hết hạn mà ngân hàng chưa từng nhận lệnh. Ngân hàng không từ chối gì cả. */
+const NOT_RECEIVED = 'BANK_NOT_RECEIVED';
 
 const RETAKE = 'Hãy chụp lại rõ nét, đủ bốn góc hóa đơn, rồi nộp lại.';
+
+/** Trong các lỗi OCR_* của Policy, chỉ mã này là do ảnh; các mã khác là dịch vụ đọc ảnh hỏng. */
+const UNREADABLE = 'OCR_EXTRACTION_UNPARSEABLE';
 
 /** Mức nghi ngờ mà từ đó không ai duyệt được (ApprovalChannel.requiresSiu của Policy). */
 const SIU_FROM = 60;
@@ -242,7 +249,7 @@ function reviewOf(claim, { canApprove, me }) {
     review.message = `Không thể duyệt vì mức nghi ngờ gian lận là ${score}. Từ ${SIU_FROM} điểm chỉ được từ chối.`;
   } else if (review.duplicateOf) {
     review.blocker = 'duplicate';
-    review.message = 'Không thể duyệt vì hóa đơn này đã được chi. Mỗi hóa đơn chỉ được chi một lần.';
+    review.message = 'Không thể duyệt vì hóa đơn này đã được duyệt chi ở hồ sơ khác. Mỗi hóa đơn chỉ được chi một lần.';
   } else if (score === null || !claimed || !covered || !assessment.citedClauses?.length) {
     review.blocker = 'incomplete';
     review.message = assessment?.report?.customerAction === 'REQUEST_RESUBMIT_IMAGE'
@@ -313,7 +320,7 @@ function awaitingHeadline(claim, review) {
       `Mức nghi ngờ gian lận là ${claim.assessment.fraudScore} trên 100. Từ ${SIU_FROM} điểm, hệ thống khóa nút duyệt với mọi tài khoản.`, 'stop', live);
   }
   if (review.blocker === 'duplicate') {
-    return headline('Hóa đơn này đã được chi ở hồ sơ khác', `Hồ sơ đã nhận tiền là ${review.duplicateOf}. Mỗi hóa đơn chỉ được chi một lần.`, 'stop', live);
+    return headline('Hóa đơn này đã được duyệt chi ở hồ sơ khác', `Hồ sơ được duyệt chi là ${review.duplicateOf}. Mỗi hóa đơn chỉ được chi một lần.`, 'stop', live);
   }
   if (review.blocker) {
     return headline('Chưa đủ căn cứ để chi', reasonsOf(claim)[0] ?? 'Báo cáo thẩm định thiếu số tiền, điểm hoặc điều khoản.', 'stop', live);
@@ -345,7 +352,8 @@ function approvedHeadline(claim, payout) {
         'Ngân hàng chưa xác nhận tiền đã đi hay chưa. Hệ thống không tự chi lại, để tránh chi hai lần.', 'wait', true);
     case 'FAILED':
       return headline(`Đã duyệt nhưng chưa chi được ${amount}`,
-        `Ngân hàng từ chối: ${PAYOUT_FAILURE[payout.failureCode] ?? payout.failureCode ?? 'không nêu lý do'}. Khách chưa nhận được khoản này.`, 'stop');
+        `${payout.failureCode === NOT_RECEIVED ? 'Lệnh chi không tới được ngân hàng trước khi hết hạn'
+          : `Ngân hàng từ chối: ${PAYOUT_FAILURE[payout.failureCode] ?? payout.failureCode ?? 'không nêu lý do'}`}. Khách chưa nhận được khoản này.`, 'stop');
     default:
       return headline(`Đã duyệt ${amount}, đang chuyển tiền`, by, 'work', true);
   }
@@ -368,14 +376,23 @@ function exclusionOf(claim) {
   return reason && { ...reason, name: EXCLUSION[reason.code] };
 }
 
+/** Người đọc cần biết lỗi có phải do ảnh của mình không, và nộp lại có ích gì không. */
+function failureNote({ failureCode }) {
+  if (failureCode === UNREADABLE) return `AI không đọc được ảnh. ${RETAKE}`;
+  if (failureCode === 'PRODUCT_RULES_UNKNOWN') {
+    return 'Sản phẩm của hợp đồng này chưa có bản quy tắc bồi thường, nên nộp lại cũng không xét được. Cần quản trị viên bổ sung quy tắc.';
+  }
+  return failureCode?.startsWith('OCR_') ? 'Dịch vụ đọc ảnh gặp lỗi, không phải do ảnh của bạn. Hãy nộp lại hồ sơ.'
+    : 'Một dịch vụ phía sau không trả lời sau nhiều lần thử. Hãy nộp lại hồ sơ.';
+}
+
 function headlineOf(claim, ocr, payout, review) {
   switch (claim.status) {
     case 'AWAITING_REVIEW': return awaitingHeadline(claim, review);
     case 'APPROVED': return approvedHeadline(claim, payout);
     case 'REJECTED': return rejectedHeadline(claim);
     case 'FAILED':
-      return headline('Không xử lý được hồ sơ này',
-        failedReading(claim) ? `AI không đọc được ảnh. ${RETAKE}` : 'Một dịch vụ phía sau không trả lời sau nhiều lần thử. Hãy nộp lại hồ sơ.', 'stop');
+      return headline('Không xử lý được hồ sơ này', failureNote(claim), 'stop');
     default:
       return reading(claim, ocr)
         ? headline('AI đang đọc ảnh hóa đơn', sentences('Máy không có GPU thường cần khoảng 10 phút cho một ảnh. Bạn có thể rời trang, hồ sơ vẫn chạy tiếp.', RETRIES(claim)), 'work', true)
@@ -410,17 +427,27 @@ function stepsOf({ claim, ocr, payout, review, path, now }) {
   ];
 }
 
+/** AI Service chỉ báo tổng sai khi đọc được dòng "cộng tiền hàng", nên không có phát hiện nào chưa có nghĩa là khớp. */
+function totalCheck({ line_items: lines, vat_amount: vat, total_amount: total }) {
+  const untaxed = lines.every((line) => ['KCT', '0'].includes(line.vat_rate));
+  const amounts = [...lines.map((line) => cents(line.amount)), cents(vat) ?? (untaxed ? 0n : null)];
+  const printed = cents(total);
+  if (printed === null || amounts.includes(null)) return 'chưa kiểm được tổng';
+  return amounts.reduce((a, b) => a + b, 0n) === printed ? 'cộng khớp tổng tiền' : 'không khớp tổng tiền';
+}
+
 function readingStep(claim, ocr, isReading, cuts, now) {
   const name = 'Đọc ảnh';
   if (claim.status === 'FAILED' && failedReading(claim)) return step(name, 'Không đọc được', null, 'stop');
   if (isReading) return step(name, 'Đang đọc', waited(claim.createdAt, now), 'now');
   if (cuts.length) return step(name, loss(cuts), 'không khớp các dòng', 'done');
-  if (ocr.state !== 'ready') return step(name, 'Đã đọc', null, 'done');
+  // Hỏng khi chưa có kết quả đọc thì không biết ảnh đã đọc xong hay chưa
+  if (ocr.state !== 'ready') return claim.status === 'FAILED' ? step(name, 'Chưa rõ', null, 'done') : step(name, 'Đã đọc', null, 'done');
   const { extraction, findings } = ocr.job.result;
   const lines = extraction.line_items?.length ?? 0;
   if (!lines) return step(name, 'Không rõ', 'không đọc chắc được số tiền', 'stop');
   const wrong = (findings ?? []).length;
-  return step(name, `${lines} dòng`, wrong ? `${wrong} chỗ cần xem lại` : 'cộng khớp tổng tiền', 'done');
+  return step(name, `${lines} dòng`, wrong ? `${wrong} chỗ cần xem lại` : totalCheck(extraction), 'done');
 }
 
 function assessingStep(claim, isReading, cuts) {
@@ -473,7 +500,8 @@ function receivingStep(claim, payout) {
     case undefined: case 'PENDING': case 'PROCESSING': return step(name, 'Đang chuyển', null, 'now');
     case 'SUCCEEDED': return step(name, `+${num(cents(payout.amount?.amount))}`, null, 'done');
     case 'UNKNOWN': return step(name, 'Chưa rõ', 'đang hỏi ngân hàng', 'now');
-    case 'FAILED': return step(name, 'Chưa chi được', PAYOUT_FAILURE[payout.failureCode] ?? payout.failureCode, 'stop');
+    case 'FAILED': return step(name, 'Chưa chi được', payout.failureCode === NOT_RECEIVED ? 'lệnh không tới ngân hàng'
+      : PAYOUT_FAILURE[payout.failureCode] ?? payout.failureCode, 'stop');
     default: return step(name, payout.status, null, 'now');
   }
 }
@@ -600,6 +628,7 @@ function sumsOf(claim, path, review) {
   let result = 'Được chi';
   if (claim.status === 'APPROVED') result = 'Đã duyệt chi';
   else if (suspected) result = 'Đề xuất chi';
+  else if (review.blocker && path.left) result = 'AI tính ra';   // chỉ được từ chối, nên không nói là được chi
   else if (review.mode !== 'none' && !review.blocker) result = review.suggested === null ? 'Phần được bảo hiểm' : 'AI đề xuất chi';
   rows.push(row(result, null, num(path.left), 'result'));
 
@@ -653,12 +682,13 @@ function verdictOf(claim, payout, review) {
           ['Chốt lúc', moment(claim.decidedAt)],
           ['Tiền vào tài khoản lúc', payout?.status === 'SUCCEEDED' && moment(payout.completedAt)],
           ['Mã giao dịch ngân hàng', payout?.bankReference],
+          ['Mã lỗi lệnh chi', payout?.failureCode],
         ],
       });
     case 'REJECTED':
       return verdict('Không chi khoản nào', { text: 'Hồ sơ đã đóng.', facts: [['Từ chối lúc', moment(claim.decidedAt)]] });
     case 'FAILED':
-      return verdict('Chưa có quyết định', { text: 'Hồ sơ dừng trước khi thẩm định xong. Nộp lại để hệ thống xử lý từ đầu.' });
+      return verdict('Chưa có quyết định', { text: 'Hồ sơ dừng trước khi thẩm định xong, nên không có khoản tiền nào được chi.', facts: [['Mã lỗi', claim.failureCode]] });
     default:
       return verdict('Quyết định', { text: 'Chưa cần bạn làm gì. Khi hồ sơ cần người duyệt, phần này sẽ mở.' });
   }

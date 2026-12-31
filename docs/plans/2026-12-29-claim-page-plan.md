@@ -187,7 +187,7 @@ export function requestKeys(newKey)                           // → { keyFor(si
   - POST có `X-XSRF-TOKEN` và `Idempotency-Key`; GET không có cả hai;
   - 401 gọi `onExpired` một lần rồi ném lỗi;
   - `keyFor` cùng nội dung trả cùng khóa khi `fetch` ném lỗi mạng, hoặc sau 409;
-  - khóa mới sau 202, 200, 422, 429 hoặc khi nội dung đổi;
+  - khóa mới khi nội dung đổi, hoặc khi trang đã đọc trọn câu trả lời thành công (sửa 31/12/2026: trước đó 422 và 429 cũng bỏ khóa, xem thiết kế mục 15);
   - hai hồ sơ của một lần "nộp đồng thời" có hai khóa khác nhau;
   - `problemText` với thân không phải JSON không ném lỗi.
 - [ ] **Bước 2:** hiện thực, xanh, commit `feat(gateway): keep the idempotency key when a submit is retried after a network error`.

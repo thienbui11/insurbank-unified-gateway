@@ -68,7 +68,7 @@ export const derived = {
   e3Awaiting: from('e3', 'chờ người duyệt, trước quyết định thật', awaiting),
   h4Awaiting: from('h4', 'chờ người duyệt, trước khi bị từ chối thật', awaiting),
   h5Awaiting: from('h5', 'chờ người duyệt, AI giữ số tiền', awaiting),
-  e3Duplicate: from('e3', 'hóa đơn đã được chi ở hồ sơ khác', (x) => {
+  e3Duplicate: from('e3', 'hóa đơn đã được duyệt chi ở hồ sơ khác', (x) => {
     awaiting(x);
     x.claim.invoice.duplicateOfClaimId = real.e3.claim.claimId;
   }),
@@ -100,6 +100,9 @@ export const derived = {
   }),
   e3PayoutFailed: from('e3', 'tài khoản nhận bị khóa', (x) => {
     Object.assign(x.payout, { status: 'FAILED', bankReference: null, failureCode: 'ACCOUNT_BLOCKED' });
+  }),
+  e3NeverReceived: from('e3', 'lệnh chi không tới được ngân hàng trước khi hết hạn', (x) => {
+    Object.assign(x.payout, { status: 'FAILED', bankReference: null, failureCode: 'BANK_NOT_RECEIVED' });
   }),
   e3PayoutUnavailable: from('e3', 'Payment không trả lời khi hỏi lệnh chi', (x) => {
     x.payout = { error: 'Hệ thống chưa trả lời được, thử lại sau (503)' };
@@ -153,6 +156,10 @@ export const derived = {
     reading(x);
     Object.assign(x.claim, { status: 'FAILED', failureCode: 'OCR_EXTRACTION_UNPARSEABLE', nextAttemptAt: null });
     Object.assign(x.ocr, { status: 'FAILED', failureReason: 'EXTRACTION_UNPARSEABLE' });
+  }),
+  e3NoRules: from('e3', 'hợp đồng thuộc sản phẩm chưa có bản quy tắc bồi thường', (x) => {
+    unassessed(x, 'OCR_PENDING');
+    Object.assign(x.claim, { status: 'FAILED', failureCode: 'PRODUCT_RULES_UNKNOWN', nextAttemptAt: null });
   }),
   e3Purged: from('e3', 'kết quả đọc ảnh đã bị dọn, Policy trả 410', (x) => {
     awaiting(x);

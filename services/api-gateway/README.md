@@ -27,7 +27,7 @@ Two screens share one page: submit a claim (`#nop`) and follow or decide one (`#
 | --- | --- |
 | `claim-view.js` | Pure functions from the three API responses to everything the page says: headline, five steps, money table, fraud signals, which buttons are allowed. Amounts are `BigInt`, never floating point |
 | `app.js` | DOM, polling and forms. It redraws only what changed, so polling never wipes an amount being typed, and it drops late answers for a claim that is no longer open |
-| `api.js` | `fetch` with the CSRF header, RFC 9457 errors, and idempotency keys that survive a lost connection |
+| `api.js` | `fetch` with the CSRF header, RFC 9457 errors, and idempotency keys that are kept until a successful answer has been read in full |
 | `ribbon.js` | The canvas. While the AI works it repaints a few dots, not the whole ribbon, because the model runs on the same CPU. It stands still for `prefers-reduced-motion` |
 
 Invoice text and AI output are untrusted, so they reach the page only through `textContent`. Fonts are served from the Gateway because the Content Security Policy allows no other origin.

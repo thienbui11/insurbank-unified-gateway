@@ -60,44 +60,45 @@ test('phiên hết hạn (401) thì về trang đăng nhập đúng một lần 
   assert.deepEqual(expired, ['về trang đăng nhập']);
 });
 
-test('mất mạng rồi bấm lại: cùng nội dung thì cùng khóa, máy chủ không tạo hồ sơ thứ hai', () => {
+test('khóa giữ nguyên tới khi trang báo đã nhận kết quả: bấm lại không tạo hồ sơ thứ hai', () => {
   const keys = requestKeys(counter());
 
   const first = keys.keyFor('hồ sơ A');
-  // fetch ném lỗi: không có câu trả lời nên không gọi settle
+  // Mất mạng, 409, 429 hay 5xx đều đi đường này: lần gửi trước có thể đã được ghi nên không ai gọi settle
+  assert.equal(keys.keyFor('hồ sơ A'), first);
   assert.equal(keys.keyFor('hồ sơ A'), first);
 });
 
-test('409 (yêu cầu trước còn đang xử lý) giữ khóa để hỏi lại', () => {
+test('đã nhận kết quả thì lần bấm sau là yêu cầu mới, để nộp lại một hóa đơn và thấy hệ thống chặn trùng', () => {
   const keys = requestKeys(counter());
 
-  const first = keys.keyFor('duyệt');
-  keys.settle('duyệt', 409);
+  const first = keys.keyFor('hồ sơ A');
+  const other = keys.keyFor('hồ sơ B');
+  keys.settle('hồ sơ A');
 
-  assert.equal(keys.keyFor('duyệt'), first);
+  assert.notEqual(keys.keyFor('hồ sơ A'), first);
+  assert.equal(keys.keyFor('hồ sơ B'), other);
 });
 
-for (const status of [200, 202, 400, 422, 429]) {
-  test(`đã có câu trả lời ${status} thì lần bấm sau dùng khóa mới`, () => {
-    const keys = requestKeys(counter());
-
-    const first = keys.keyFor('duyệt');
-    keys.settle('duyệt', status);
-
-    assert.notEqual(keys.keyFor('duyệt'), first);
+test('máy chủ nhận yêu cầu mà không trả lời: lượt hỏi tự bỏ cuộc và nói đúng chuyện đã xảy ra', async () => {
+  // Như fetch thật: treo mãi, chỉ dừng khi signal bị hủy
+  const hang = (path, { signal }) => new Promise((resolve, reject) => {
+    const alive = setTimeout(() => reject(new Error('không có hạn chờ')), 1000);
+    signal?.addEventListener('abort', () => { clearTimeout(alive); reject(signal.reason); });
   });
-}
+  const api = createApi({ fetch: hang, readCookie: () => '', onExpired: () => {} });
 
-for (const status of [500, 502, 503, 504]) {
-  test(`lỗi ${status} không cho biết máy chủ đã ghi hay chưa nên giữ khóa`, () => {
-    const keys = requestKeys(counter());
+  await assert.rejects(api.get('/api/payment/v1/disbursements', 20), /trả lời quá lâu/);
+});
 
-    const first = keys.keyFor('duyệt');
-    keys.settle('duyệt', status);
+test('lệnh nộp và duyệt không có hạn chờ: bỏ cuộc giữa chừng thì không biết máy chủ đã ghi chưa', async () => {
+  let sent;
+  const api = createApi({ fetch: async (path, options) => { sent = options; return new Response('{}'); }, readCookie: () => 't', onExpired: () => {} });
 
-    assert.equal(keys.keyFor('duyệt'), first);
-  });
-}
+  await api.post('/api/policy/v1/claims', { key: 'k', body: '' });
+
+  assert.equal(sent.signal, undefined);
+});
 
 test('đổi nội dung là yêu cầu mới, khóa mới', () => {
   const keys = requestKeys(counter());

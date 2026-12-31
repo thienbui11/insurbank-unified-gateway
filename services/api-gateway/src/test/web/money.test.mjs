@@ -95,7 +95,7 @@ test('người duyệt từ chối hoặc hóa đơn trùng: tiền dừng ở c
   assert.equal(path('e3ReviewerRejected').held, dong(960000));
   assert.equal(path('e3ReviewerRejected').heldLabel, 'Người duyệt từ chối');
   assert.equal(path('e3Duplicate').held, dong(960000));
-  assert.equal(path('e3Duplicate').heldLabel, 'Hóa đơn đã được chi ở hồ sơ khác');
+  assert.equal(path('e3Duplicate').heldLabel, 'Hóa đơn đã được duyệt chi ở hồ sơ khác');
 });
 
 test('mã điều chỉnh chưa từng có vẫn giữ đúng số tiền và câu của API', () => {

@@ -13,6 +13,8 @@ const DEMO_PNG_DIR = 'mock-data/claims/generated/gen1-seed20261115/demo/png/';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const POLL_MS = 2000;
 const OCR_EVERY_MS = 10_000;
+/** Lệnh chi và nội dung đọc ảnh chỉ là phần thêm vào hồ sơ: quá chừng này thì hiện hồ sơ trước, lượt sau hỏi lại. */
+const EXTRA_MS = 4000;
 const RECENT_KEY = 'insurbank.recentClaims';
 const RECENT_MAX = 20;
 const CLAIM_ID = /^CLM-\d{4}-[0-9A-F]{12}$/;
@@ -41,6 +43,8 @@ const api = createApi({ fetch: (...args) => fetch(...args), readCookie, onExpire
 const keys = requestKeys(() => crypto.randomUUID());
 const ribbon = new Ribbon($('ribbon'));
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+/** Lỗi do trang tự ném đã là câu tiếng Việt. Còn lại (mất mạng, câu trả lời đứt giữa chừng) là lỗi đường truyền. */
+const explain = (error, lost) => (error.constructor === Error ? error.message : lost);
 
 let me = { username: '', subject: null, scopes: [] };
 let turn = 0;          // tăng mỗi lần đổi màn hình: câu trả lời của lượt cũ về muộn thì bỏ
@@ -96,6 +100,8 @@ function route() {
     $('nav-claim').href = `#${id}`;
     openClaim(id, turn).catch((error) => {
       console.error(error);
+      // Đang vẽ dở thì phần còn lại vẫn là số tiền và nút duyệt của hồ sơ trước
+      $('claim-view').hidden = $('journey').hidden = true;
       heading('Không hiện được hồ sơ này', 'Tiền và quyết định của hồ sơ không bị ảnh hưởng.');
       notice('Trang không hiện được hồ sơ này vì dữ liệu khác dự kiến. Lỗi nằm trong bảng điều khiển của trình duyệt.');
     });
@@ -141,8 +147,9 @@ async function openClaim(id, mine) {
         }
         answer = { claim, payout };
       } else {
-        notice(await problemText(response));
+        const problem = await problemText(response);
         if (!current()) return;
+        notice(problem);
         if (response.status === 404) {
           heading('Không có hồ sơ này', 'Kiểm tra lại mã, hoặc chọn một hồ sơ gần đây ở trang Nộp hồ sơ.');
           again = false;
@@ -150,7 +157,7 @@ async function openClaim(id, mine) {
       }
     } catch (error) {
       if (!current()) return;
-      notice(error instanceof TypeError ? 'Mất kết nối tới máy chủ, trang đang tự thử lại.' : error.message);
+      notice(explain(error, 'Mất kết nối tới máy chủ, trang đang tự thử lại.'));
     }
     if (answer) {   // ngoài try: lỗi của trang không được báo thành lỗi mạng
       const view = claimView({ ...answer, ocr, me: me.subject, canApprove: me.scopes.includes('claims:approve'), now: Date.now() });
@@ -164,14 +171,22 @@ async function openClaim(id, mine) {
 }
 
 async function payoutOf(id) {
-  const response = await api.get(`/api/payment/v1/disbursements?claimId=${id}`);
-  if (!response.ok) return { error: await problemText(response) };
-  return (await response.json()).items[0] ?? null;
+  try {
+    const response = await api.get(`/api/payment/v1/disbursements?claimId=${id}`, EXTRA_MS);
+    if (!response.ok) return { error: await problemText(response) };
+    return (await response.json()).items[0] ?? null;
+  } catch (error) {
+    return { error: error.message };
+  }
 }
 
 async function readingOf(path) {
-  const response = await api.get(`${path}/ocr`);
-  return ocrView(response.status, await response.json().catch(() => null));
+  try {
+    const response = await api.get(`${path}/ocr`, EXTRA_MS);
+    return ocrView(response.status, await response.json().catch(() => null));
+  } catch {
+    return ocrView(null, null);
+  }
 }
 
 function showClaim(view, ocr) {
@@ -313,15 +328,15 @@ function drawDecision({ id, review, verdict, tone }) {
       const response = await api.post(`/api/policy/v1/claims/${id}/review`, {
         body, headers: { 'Content-Type': 'application/json' }, key: keys.keyFor(signature),
       });
-      keys.settle(signature, response.status);
       if (!response.ok) throw new Error(await problemText(response));
+      keys.settle(signature);
       if (shown?.id !== id) return;
       // Nút nằm dưới màn hình đầu: đưa dải tiền vào tầm nhìn để thấy kết quả
       $('headline').focus({ preventScroll: true });
       scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       nudge?.();
     } catch (error) {
-      result.textContent = error instanceof TypeError ? 'Mất kết nối. Bấm lại để gửi tiếp, hệ thống không ghi hai lần.' : error.message;
+      result.textContent = explain(error, 'Mất kết nối. Bấm lại để gửi tiếp, hệ thống không ghi hai lần.');
       for (const button of buttons) button.disabled = false;
     }
   };
@@ -351,7 +366,7 @@ function drawDecision({ id, review, verdict, tone }) {
       el('label', {}, 'Số tiền chi (₫)', amount), problem,
       el('p', { className: 'hint', id: 'amount-hint' }, `${review.suggested === null ? 'AI không đề xuất số nào' : `AI đề xuất ${vnd(review.suggested)}`}. Bạn được duyệt tối đa ${vnd(review.cap)}, là phần thuộc phạm vi bảo hiểm.`));
   } else {
-    form.append(el('p', {}, review.message), ...(review.duplicateOf ? [el('p', {}, 'Hồ sơ đã nhận tiền: ', el('a', { href: `#${review.duplicateOf}` }, review.duplicateOf))] : []));
+    form.append(el('p', {}, review.message), ...(review.duplicateOf ? [el('p', {}, 'Hồ sơ đã được duyệt chi: ', el('a', { href: `#${review.duplicateOf}` }, review.duplicateOf))] : []));
   }
   form.append(el('label', {}, 'Ghi chú', note), ...(approve ? [approve] : []), reject, result);
   form.addEventListener('submit', (event) => {
@@ -444,14 +459,12 @@ async function submitOne(image, index) {
   const body = new FormData();
   body.append('image', image);
   for (const [name, value] of Object.entries(fields)) if (value) body.append(name, value);
-  // Cùng nội dung mà chưa có câu trả lời rõ ràng thì giữ khóa: bấm lại sau khi mất mạng không tạo hồ sơ thứ hai
   const signature = JSON.stringify([index, fields, image.name, image.size, image.lastModified]);
   try {
     const response = await api.post('/api/policy/v1/claims', { body, key: keys.keyFor(signature) });
-    keys.settle(signature, response.status);
-    return response.status === 202 ? { claimId: (await response.json()).claimId } : { error: await problemText(response) };
+    return response.status === 202 ? { claimId: (await response.json()).claimId, signature } : { error: await problemText(response) };
   } catch (error) {
-    return { error: error instanceof TypeError ? 'Mất kết nối. Bấm nộp lại, hệ thống không tạo hồ sơ thứ hai.' : error.message };
+    return { error: explain(error, 'Mất kết nối. Bấm nộp lại, hệ thống không tạo hồ sơ thứ hai.') };
   }
 }
 
@@ -473,6 +486,8 @@ async function submit(count) {
   const accepted = outcomes.filter((outcome) => outcome.claimId).map((outcome) => outcome.claimId);
   accepted.forEach((claimId, index) => remember({ claimId, label, pair: accepted[1 - index] }));
   if (accepted.length === count) {
+    // Bỏ khóa khi mọi hồ sơ của lần bấm đã được nhận. Bỏ sớm hơn thì bấm lại để gửi nốt sẽ nộp thêm hồ sơ đã nhận.
+    for (const { signature } of outcomes) keys.settle(signature);
     result.replaceChildren();
     if (mine === turn) location.hash = accepted[0];   // đã mở hồ sơ khác trong lúc chờ thì để yên
     return;
@@ -548,5 +563,5 @@ async function start() {
 
 start().catch((error) => {
   heading('Chưa mở được trang', 'Tải lại trang để thử lần nữa.');
-  notice(error instanceof TypeError ? 'Mất kết nối tới máy chủ.' : error.message);
+  notice(explain(error, 'Mất kết nối tới máy chủ.'));
 });

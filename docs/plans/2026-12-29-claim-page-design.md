@@ -102,7 +102,7 @@ Ba cột thẳng hàng với các mốc phía trên. Trên điện thoại, th�
 | `OCR_PENDING` nhưng AI đã đọc xong, hoặc `ASSESSING` | AI đang đối chiếu với điều khoản hợp đồng | |
 | `AWAITING_REVIEW`, có đề xuất | Đề xuất chi 960.000 ₫, chờ bạn quyết định | Duyệt tới `coveredAmount`, từ chối |
 | … AI giữ số tiền (`approvedAmount` null) | Cần bạn xác định số tiền, tối đa 55.200.000 ₫ | Phải nhập số, từ chối |
-| … `duplicateOfClaimId` có giá trị | Hóa đơn này đã được chi ở hồ sơ khác | Chỉ từ chối; có link sang hồ sơ kia |
+| … `duplicateOfClaimId` có giá trị | Hóa đơn này đã được duyệt chi ở hồ sơ khác | Chỉ từ chối; có link sang hồ sơ kia |
 | … Fraud Score từ 60 | Hồ sơ này không duyệt được | Chỉ từ chối |
 | … thiếu số tiền, điểm, điều khoản, hoặc `coveredAmount` là 0 | Chưa đủ căn cứ để chi | Chỉ từ chối; nêu lý do (VD ảnh mờ, cần chụp lại) |
 | `APPROVED`, lệnh chi chưa có, `PENDING`, `PROCESSING` | Đã duyệt 960.000 ₫, đang chuyển tiền | |
@@ -112,7 +112,7 @@ Ba cột thẳng hàng với các mốc phía trên. Trên điện thoại, th�
 | `REJECTED`, `AI_REJECTED` | Từ chối vì tài xế có nồng độ cồn, hoặc: Không được chi theo điều khoản hợp đồng | |
 | `REJECTED`, `REVIEWER_REJECTED` | Người duyệt đã từ chối hồ sơ này | |
 | `REJECTED`, `LIMIT_EXHAUSTED` | Không chi được vì đã hết hạn mức năm | |
-| `FAILED` | Không xử lý được hồ sơ này | Hiện mã lỗi, hướng dẫn nộp lại |
+| `FAILED` | Không xử lý được hồ sơ này | Hiện mã lỗi, hướng dẫn theo từng mã (mục 15) |
 
 - **Hóa đơn hiện ra ngay khi AI đọc xong.** Policy chỉ đổi trạng thái khi thẩm định xong, nên `OCR_PENDING` gồm cả khoảng một phút thẩm định. Trong lúc chờ, trang hỏi thêm `GET /v1/claims/{id}/ocr` mỗi 10 giây (nay chỉ hỏi sau khi hết `OCR_PENDING`). Nhờ vậy câu tiêu đề đúng với việc đang diễn ra.
 - `attempts` là số lần lỗi cộng dồn, không cho biết hiện có đang lỗi không. Trang chỉ ghi chuyện đã xảy ra: "Có 1 lần dịch vụ không trả lời, hệ thống đã tự thử lại".
@@ -136,7 +136,7 @@ Ba cột: ảnh hóa đơn trên nền giấy hồng (bấm hoặc kéo thả, x
 
 ## 7. Quy tắc giữ nguyên
 
-- Không thấy access token. POST gửi `X-XSRF-TOKEN`. `Idempotency-Key` mới cho mỗi lần bấm, giữ khóa cũ khi gửi lại do lỗi mạng.
+- Không thấy access token. POST gửi `X-XSRF-TOKEN`. `Idempotency-Key` giữ nguyên cho cùng nội dung tới khi trang đọc xong câu trả lời thành công (mục 15).
 - Dữ liệu OCR và AI không tin cậy: chỉ gán bằng `textContent`. Câu lệnh giấu trong hóa đơn được tô vàng dưới dạng chữ.
 - CSP giữ nguyên, không script hay style inline, không CDN. Vị trí kim trên thang điểm đặt qua thuộc tính DOM `style.left`, CSP cho phép.
 - Hỏi API mỗi 2 giây, dừng ở trạng thái cuối hoặc 404. **Chỉ vẽ lại phần có thay đổi**, để số tiền và ghi chú đang gõ dở không mất và nút không mất focus.
@@ -219,3 +219,14 @@ Hai PR về lỗ hổng vào `main` trước trang này, nên thiết kế đổ
 | AI Service không trả `buyer_citizen_id` ra ngoài nữa, nên mục 13 đã xong | Hồ sơ mẫu bỏ khóa này. Trang vẫn xóa nó nếu gặp AI Service bản cũ |
 
 Thêm một lỗi có sẵn được sửa cùng lúc: mọi 403 từng hiện "không có quyền", kể cả khi máy chủ đã nêu lý do cụ thể. Nay 403 có thân thì hiện nguyên câu của máy chủ.
+
+## 15. Điều chỉnh ngày 31/12/2026, sau khi rà soát độc lập
+
+| Điều tìm thấy | Trang làm gì |
+| --- | --- |
+| Khóa idempotency bị bỏ sớm: hồ sơ thứ hai của một cặp mất mạng, 429 đến sau một lần mất mạng, hoặc 202 đứt giữa chừng đều làm lần bấm sau dùng khóa mới | Chỉ bỏ khóa khi đã đọc trọn câu trả lời thành công của **mọi** hồ sơ trong lần bấm. Giữ khóa sau khi bị từ chối là vô hại: Policy chỉ ghi khóa khi nhận yêu cầu |
+| Payment hoặc AI nhận yêu cầu rồi im lặng thì trang đứng, vì Gateway không đặt hạn chờ | Lượt hỏi có hạn: 4 giây cho lệnh chi và nội dung đọc ảnh, 12 giây cho hồ sơ. Quá hạn thì hiện hồ sơ và ghi "chưa hỏi được". Lệnh nộp và duyệt không có hạn, vì bỏ cuộc giữa chừng thì không biết máy chủ đã ghi chưa |
+| Lỗi giữa lúc vẽ để lại số tiền và nút duyệt của hồ sơ trước | Ẩn toàn bộ nội dung hồ sơ khi báo lỗi |
+| "Cộng khớp tổng tiền" hiện cả khi AI Service chưa kiểm được | Trang tự cộng các dòng và thuế; không đủ số thì ghi "chưa kiểm được tổng" |
+| "Ngân hàng từ chối" cho lệnh chưa từng tới ngân hàng (`BANK_NOT_RECEIVED`); "đã nhận tiền" cho hồ sơ mới được duyệt chi | Câu riêng cho từng trường hợp |
+| Hồ sơ hỏng vì dịch vụ lỗi vẫn bảo người nộp chụp lại ảnh | Chỉ `OCR_EXTRACTION_UNPARSEABLE` mới bảo chụp lại. `PRODUCT_RULES_UNKNOWN` nói rõ nộp lại không có ích. Mã lỗi hiện ở cột quyết định |

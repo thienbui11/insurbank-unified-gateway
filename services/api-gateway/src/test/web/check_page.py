@@ -71,6 +71,15 @@ LAYOUT = """() => {
     if (!n.checkVisibility() || !n.childNodes.length || n.closest('select, pre') || n.matches('.work')) continue;
     if (n.scrollWidth > n.clientWidth + 1 && n.clientWidth && getComputedStyle(n).display !== 'inline') bad.push(`chữ tràn khung: ${n.className || n.tagName}`);
   }
+  // Trình duyệt cắt chữ trong ô chọn mà không báo tràn, nên phải tự đo; 20px là mũi tên
+  const pen = document.createElement('canvas').getContext('2d');
+  for (const n of document.querySelectorAll('select')) {
+    if (!n.checkVisibility()) continue;
+    const s = getComputedStyle(n); pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const room = n.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - 20;
+    const cut = pen.measureText(n.selectedOptions[0].text).width - room;
+    if (cut > 0) bad.push(`ô chọn "${n.selectedOptions[0].text}" bị cắt ${Math.ceil(cut)}px`);
+  }
   return bad;
 }"""
 
@@ -216,6 +225,113 @@ def late_answer_is_dropped(site: Site, views: dict) -> None:
     site.checks.that("câu trả lời muộn của hồ sơ trước không hiện ra", "960.000" not in text and slow["headline"] not in text)
     page.context.close()
 
+    # Hồ sơ về kịp, nhưng lệnh chi và nội dung đọc ảnh của nó về sau khi đã sang hồ sơ khác
+    page = site.open()
+    # Chỉ làm trễ của hồ sơ trước: trễ cả hai thì hồ sơ sau vẽ sau cùng và che mất lỗi
+    page.route(re.compile(f"claimId={slow['id']}|{slow['id']}/ocr"), late)
+    with page.expect_response(re.compile(slow["id"] + "$")):
+        page.evaluate("(id) => { location.hash = id; }", slow["id"])
+    page.evaluate("(id) => { location.hash = id; }", other["id"])
+    page.wait_for_timeout(1500)
+    text = page.locator("body").inner_text()
+    site.checks.that("lệnh chi về muộn không hiện dưới hồ sơ khác", other["headline"] in text and "960.000" not in text)
+    page.context.close()
+
+    # Phần đầu của câu trả lời lỗi về kịp, phần thân về sau khi đã sang hồ sơ khác
+    page = site.open()
+    page.evaluate("""(id) => {
+      const real = window.fetch;
+      window.fetch = (url, options) => !String(url).endsWith(id) ? real(url, options) : Promise.resolve(new Response(new ReadableStream({
+        start(body) {
+          setTimeout(() => { body.enqueue(new TextEncoder().encode('{"detail":"Lỗi của hồ sơ trước"}')); body.close(); }, 1500);
+        },
+      }), { status: 503, headers: { 'Content-Type': 'application/problem+json' } }));
+      location.hash = id;
+    }""", slow["id"])
+    page.wait_for_timeout(200)
+    page.evaluate("(id) => { location.hash = id; }", other["id"])
+    expect(page.locator("h1")).to_have_text(other["headline"])
+    page.wait_for_timeout(1700)
+    site.checks.that("lỗi về muộn không hiện dưới hồ sơ khác", "Lỗi của hồ sơ trước" not in page.locator("body").inner_text())
+    page.context.close()
+
+
+def silent_service_does_not_block(site: Site, views: dict) -> None:
+    """Payment hoặc AI nhận yêu cầu rồi im lặng: kết quả duyệt vẫn phải hiện, và không đoán tiền đã đi hay chưa."""
+    page = site.open(views["e3Awaiting"]["id"])
+    expect(page.locator("#approve")).to_be_visible()
+    page.route("**/disbursements**", lambda route: None)
+    page.click("#approve")
+    expect(page.locator("h1")).to_have_text("Đã duyệt 960.000 ₫", timeout=9000)
+    expect(page.locator("#lead")).to_contain_text("Chưa hỏi được lệnh chi")
+    page.context.close()
+
+    page = site.open()
+    page.route("**/ocr", lambda route: None)
+    page.evaluate("(id) => { location.hash = id; }", views["m4"]["id"])
+    expect(page.locator("h1")).to_have_text(views["m4"]["headline"], timeout=9000)
+    expect(page.locator("#invoice")).to_contain_text("AI Service chưa trả lời")
+    page.context.close()
+
+
+def broken_claim_leaves_nothing_behind(site: Site, views: dict) -> None:
+    """Lỗi giữa lúc vẽ: số tiền và nút duyệt của hồ sơ trước không được nằm dưới tên hồ sơ này."""
+    page = site.open(views["e3Awaiting"]["id"])
+    site.broken.append(page)
+    expect(page.locator("#approve")).to_be_visible()
+    page.route("**/disbursements**", lambda route: route.fulfill(json={"items": [{"id": "x", "status": None}]}))
+    page.evaluate("(id) => { location.hash = id; }", views["e3Paying"]["id"])
+    expect(page.locator("#notice")).to_contain_text("Trang không hiện được hồ sơ này")
+    site.checks.that("không còn nút duyệt, số tiền của hồ sơ trước", page.locator("#approve").is_hidden()
+                     and page.locator("#claim-view").is_hidden() and page.locator("#journey").is_hidden())
+    page.context.close()
+
+
+def unclear_answer_keeps_the_key(site: Site, views: dict) -> None:
+    """Chưa chắc máy chủ đã ghi hay chưa thì lần bấm sau phải dùng lại khóa, không thì thành hồ sơ thứ hai."""
+    posts = []
+
+    def press(page: Page, button: str, answer) -> list[str]:
+        posts.clear()
+        page.route("**/api/policy/v1/claims", answer)
+        page.click(button)
+        expect(page.locator("#submit-one")).to_be_enabled()
+        page.unroute("**/api/policy/v1/claims")
+        return sorted(request.headers["idempotency-key"] for request in posts)
+
+    def ready(*images: dict) -> Page:
+        page = site.open("nop")
+        page.on("request", lambda request: posts.append(request) if request.method == "POST" else None)
+        page.set_input_files("#image", list(images))
+        return page
+
+    def lose_second(route) -> None:
+        lost.append(route)
+        route.abort() if len(lost) == 2 else route.continue_()
+
+    lost: list = []
+    page = ready(image("a.png"), image("b.png"))
+    first = press(page, "#submit-two", lose_second)
+    expect(page.locator("#submit-result")).to_contain_text("Mất kết nối")
+    expect(page.locator("#submit-result")).to_contain_text("Đã nhận CLM-")
+    again = press(page, "#submit-two", lambda route: route.continue_())
+    site.checks.that("nộp cặp, mất một câu trả lời: bấm lại dùng đúng hai khóa cũ", len(first) == 2 and first == again, (first, again))
+    page.context.close()
+
+    page = ready(image("c.png"))
+    first = press(page, "#submit-one", lambda route: route.abort())
+    for name, answer in {
+        "429 của Gateway": lambda route: route.fulfill(status=429),
+        "403 không có thân": lambda route: route.fulfill(status=403),
+        "202 đứt giữa chừng": lambda route: route.fulfill(status=202, body='{"claimId": "CLM-'),
+    }.items():
+        same = press(page, "#submit-one", answer)
+        site.checks.that(f"mất mạng rồi gặp {name} vẫn giữ khóa", same == first, (first, same))
+    site.checks.that("câu trả lời đứt giữa chừng thì báo mất kết nối, bằng tiếng Việt",
+                     "Mất kết nối" in page.locator("#submit-result").inner_text(), page.locator("#submit-result").inner_text())
+    site.checks.that("lần cuối vẫn khóa đó", press(page, "#submit-one", lambda route: route.continue_()) == first)
+    page.context.close()
+
 
 def approve_with_keyboard(site: Site, views: dict) -> None:
     checks = site.checks
@@ -255,7 +371,7 @@ def approve_with_keyboard(site: Site, views: dict) -> None:
 def money_arrives_then_rests(site: Site, views: dict) -> None:
     page = site.open(views["e3Duplicate"]["id"])
     link = page.locator("#decision a")
-    site.checks.that("trùng hóa đơn: có link tới hồ sơ đã nhận tiền", link.get_attribute("href") == f"#{views['e3']['id']}")
+    site.checks.that("trùng hóa đơn: có link tới hồ sơ đã được duyệt chi", link.get_attribute("href") == f"#{views['e3']['id']}")
     page.context.close()
 
     page = site.open(views["e3Awaiting"]["id"])
@@ -457,7 +573,8 @@ def submit_does_not_steal_the_screen(site: Site, views: dict) -> None:
 ALONE = (waiting_is_cheap,)  # đo CPU nên không chạy cùng phần khác
 TOGETHER = (every_state, submit_screen, money_arrives_then_rests, typing_survives_polling, late_answer_is_dropped, reduced_motion,
             focus_is_visible, approve_with_keyboard, amount_rules, submitter_cannot_decide, untrusted_text_stays_text,
-            bad_address_and_bad_data, submit_does_not_steal_the_screen)
+            bad_address_and_bad_data, submit_does_not_steal_the_screen, silent_service_does_not_block,
+            broken_claim_leaves_nothing_behind, unclear_answer_keeps_the_key)
 
 
 def run(check, views: dict) -> Checks:

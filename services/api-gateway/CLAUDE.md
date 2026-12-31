@@ -37,14 +37,15 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 
 ## Trang web (`src/main/resources/static/`)
 
-Thiết kế: [`docs/plans/2026-12-29-claim-page-design.md`](../../docs/plans/2026-12-29-claim-page-design.md) (mục 14 là điều chỉnh sau PR 64, 65).
+Thiết kế: [`docs/plans/2026-12-29-claim-page-design.md`](../../docs/plans/2026-12-29-claim-page-design.md) (mục 14 là điều chỉnh sau PR 64, 65; mục 15 sau rà soát độc lập).
 
 - HTML, CSS, ES module cùng nguồn. Không build, không `package.json`, không thư viện hay CDN, không script/style inline. Mọi dữ liệu từ server đi qua `textContent`. `static-files.test.mjs` kiểm các luật này.
 - **Câu chữ và luật hiển thị nằm ở `claim-view.js`** (hàm thuần, có test), `app.js` chỉ dựng DOM và hỏi API. Thêm trạng thái, mã tín hiệu, mã từ chối thì thêm vào bảng tên ở đó cùng test; mã lạ hiện nguyên mã, trang không hỏng.
 - Tiền là `BigInt` theo 1/100 đồng (`cents`, `vnd`), không `Number`.
 - `app.js`: mỗi phần chỉ vẽ lại khi dữ liệu của nó đổi (`part`), để lượt hỏi API không xóa chữ đang gõ. Mỗi lần đổi màn hình tăng `turn`; mọi `await` phải kiểm `current()` rồi mới ghi vào trang, không thì số tiền của hồ sơ này hiện dưới tên hồ sơ kia.
 - Hỏi hồ sơ mỗi 2 s tới trạng thái cuối, hỏi OCR mỗi 10 s tới khi có kết quả; 404 thì dừng, lỗi tạm thời thì hỏi tiếp.
-- `Idempotency-Key` (`requestKeys` trong `api.js`): cùng nội dung mà chưa có câu trả lời rõ ràng (mất mạng, 5xx, 409) thì giữ khóa, đổi nội dung hoặc đã có câu trả lời thì khóa mới.
+- `Idempotency-Key` (`requestKeys` trong `api.js`): cùng nội dung thì cùng khóa, tới khi trang đọc trọn câu trả lời thành công rồi mới gọi `settle`. Nộp cặp thì `settle` khi **cả hai** đã được nhận. Đừng bỏ khóa theo mã lỗi: 429 hay 403 có thể đến sau một lần gửi đã được ghi mà trang không hay.
+- Lời gọi GET có hạn chờ (`api.get`, Gateway không đặt hạn); POST thì không, vì bỏ cuộc giữa chừng là không biết máy chủ đã ghi chưa.
 - Nút Duyệt chỉ là giao diện: Policy kiểm lại scope, người duyệt khác người nộp (403 `CLAIM_SELF_REVIEW`, ADR-0022), trạng thái, trần số tiền và trùng hóa đơn. Trang giấu nút với người nộp nhờ `subject` của `/api/me`, và chỉ cho từ chối khi SIU, trùng hóa đơn hoặc thiếu căn cứ (`review.blocker`).
 - Nộp đồng thời 2 hồ sơ: hai ảnh thì mỗi hồ sơ một ảnh (demo hạn mức E2), một ảnh thì dùng chung (demo trùng hóa đơn). Nộp một hồ sơ chỉ nhận một ảnh.
 - `ribbon.js`: khi chờ chỉ vẽ lại vài chấm sáng vì AI chạy bằng CPU của cùng máy (`make web-check` đo dưới 10% một nhân). Đừng đổi thành vẽ lại cả dải mỗi khung hình.

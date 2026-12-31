@@ -24,7 +24,7 @@ for (const [name, headline, mode, live] of [
   ['e3Assessing', 'AI đang đối chiếu với điều khoản hợp đồng', 'none', true],
   ['e3Awaiting', 'Đề xuất chi 960.000 ₫, chờ bạn quyết định', 'approve', true],
   ['h5Awaiting', 'Cần bạn xác định số tiền, tối đa 55.200.000 ₫', 'approve', true],
-  ['e3Duplicate', 'Hóa đơn này đã được chi ở hồ sơ khác', 'rejectOnly', true],
+  ['e3Duplicate', 'Hóa đơn này đã được duyệt chi ở hồ sơ khác', 'rejectOnly', true],
   ['h4Awaiting', 'Hồ sơ này không duyệt được', 'rejectOnly', true],
   ['e3Blurred', 'Chưa đủ căn cứ để chi', 'rejectOnly', true],
   ['e3AuditUnavailable', 'Chưa đủ căn cứ để chi', 'rejectOnly', true],
@@ -32,12 +32,14 @@ for (const [name, headline, mode, live] of [
   ['e3', 'Đã chi 960.000 ₫ vào tài khoản khách', 'none', false],
   ['e3Unknown', 'Đang hỏi lại ngân hàng về khoản 960.000 ₫', 'none', true],
   ['e3PayoutFailed', 'Đã duyệt nhưng chưa chi được 960.000 ₫', 'none', false],
+  ['e3NeverReceived', 'Đã duyệt nhưng chưa chi được 960.000 ₫', 'none', false],
   ['m4', 'Từ chối vì tài xế có nồng độ cồn', 'none', false],
   ['m4AnnualLimit', 'Không được chi theo điều khoản hợp đồng', 'none', false],
   ['e3ReviewerRejected', 'Người duyệt đã từ chối hồ sơ này', 'none', false],
   ['h4', 'Người duyệt đã từ chối hồ sơ này', 'none', false],
   ['e3LimitExhausted', 'Không chi được vì đã hết hạn mức năm', 'none', false],
   ['e3Failed', 'Không xử lý được hồ sơ này', 'none', false],
+  ['e3NoRules', 'Không xử lý được hồ sơ này', 'none', false],
 ]) {
   test(`${name}: "${headline}"`, () => {
     const v = view(name);
@@ -193,6 +195,72 @@ test('lỗi không phải do đọc ảnh thì dải dừng ở Thẩm định v
   assert.match(view('e3Failed').note, /chụp lại/i);
 });
 
+/** Hồ sơ hỏng vì mã này, AI chưa có kết quả đọc. */
+function failedWith(failureCode) {
+  const x = structuredClone(all.e3Failed);
+  Object.assign(x.claim, { failureCode });
+  return claimView({ ...x, ocr: ocrView(200, x.ocr), canApprove: true, me: REVIEWER });
+}
+
+test('chỉ bảo chụp lại khi lỗi nằm ở ảnh; dịch vụ hỏng thì không đổ cho người nộp', () => {
+  assert.match(failedWith('OCR_EXTRACTION_UNPARSEABLE').note, /chụp lại/i);
+  for (const code of ['OCR_EXTRACTORS_UNAVAILABLE', 'OCR_ATTEMPTS_EXHAUSTED', 'OCR_PROCESSING_ERROR', 'OCR_JOB_NOT_FOUND', 'OCR_FAILED']) {
+    const v = failedWith(code);
+    assert.doesNotMatch(v.note, /chụp lại/i, code);
+    assert.match(v.note, /không phải do ảnh.*nộp lại/i, code);
+  }
+});
+
+test('hợp đồng chưa có quy tắc bồi thường: không bảo nộp lại, vì nộp lại vẫn hỏng', () => {
+  const { note, verdict } = view('e3NoRules');
+  assert.match(note, /quy tắc bồi thường/i);
+  assert.doesNotMatch(note + verdict.text, /hãy nộp lại|nộp lại để/i);
+});
+
+test('hồ sơ hỏng và lệnh chi hỏng đều hiện mã lỗi ngay trên trang, không giấu trong phần kỹ thuật', () => {
+  assert.deepEqual(view('e3Failed').verdict.facts, [['Mã lỗi', 'OCR_EXTRACTION_UNPARSEABLE']]);
+  assert.deepEqual(view('e3PayoutFailed').verdict.facts.at(-1), ['Mã lỗi lệnh chi', 'ACCOUNT_BLOCKED']);
+});
+
+test('dịch vụ hỏng trước khi đọc xong ảnh: không nói là đã đọc', () => {
+  assert.notEqual(failedWith('AI_UNAVAILABLE').steps[1].value, 'Đã đọc');
+});
+
+test('lệnh chi hỏng: chỉ nói ngân hàng từ chối khi ngân hàng đã trả lời', () => {
+  assert.match(view('e3PayoutFailed').note, /Ngân hàng từ chối: tài khoản nhận bị khóa/);
+  const lost = view('e3NeverReceived');
+  assert.doesNotMatch(lost.note, /từ chối/i);
+  assert.match(lost.note, /không tới được ngân hàng.*chưa nhận được/i);
+  assert.equal(lost.steps[4].detail, 'lệnh không tới ngân hàng');
+  for (const failureCode of ['INSTRUCTION_EXPIRED', 'CURRENCY_MISMATCH']) {
+    const x = structuredClone(all.e3PayoutFailed);
+    x.payout.failureCode = failureCode;
+    assert.doesNotMatch(claimView({ ...x, ocr: ocrView(200, x.ocr), canApprove: true, me: REVIEWER }).note, /[A-Z]{3,}_/, failureCode);
+  }
+});
+
+test('hóa đơn trùng: hồ sơ kia mới được duyệt chi, chưa chắc tiền đã tới, nên không nói đã nhận tiền', () => {
+  const v = view('e3Duplicate');
+  assert.doesNotMatch(json([v.headline, v.note, v.review.message, v.sums]), /đã nhận tiền|đã được chi/i);
+});
+
+test('chỉ nói cộng khớp khi các dòng và thuế thật sự cộng ra tổng', () => {
+  const detail = (name, change) => {
+    const x = structuredClone(all[name]);
+    change?.(x.ocr.result.extraction);
+    return claimView({ ...x, ocr: ocrView(200, x.ocr), canApprove: true, me: REVIEWER }).steps[1].detail;
+  };
+  assert.equal(detail('e3'), 'cộng khớp tổng tiền');
+  assert.equal(detail('m4'), 'cộng khớp tổng tiền');   // 11.454.545 tiền hàng và 1.145.455 thuế
+  assert.equal(detail('e3', (x) => { x.vat_amount = null; }), 'cộng khớp tổng tiền');   // KCT: không có thuế để đọc
+  // AI Service chỉ so tổng khi đọc được cộng tiền hàng: thiếu nó thì không có phát hiện nào, dù tổng sai
+  assert.equal(detail('e3', (x) => { x.subtotal = null; x.total_amount = '9200000'; }), 'không khớp tổng tiền');
+  for (const unread of [(x) => { x.total_amount = null; }, (x) => { x.line_items[1].amount = null; }]) {
+    assert.equal(detail('e3', unread), 'chưa kiểm được tổng');
+  }
+  assert.equal(detail('m4', (x) => { x.vat_amount = null; }), 'chưa kiểm được tổng');
+});
+
 /* ---------- Ai được bấm nút ---------- */
 
 test('người không có quyền duyệt: tiêu đề không giao việc cho họ, không có nút', () => {
@@ -221,7 +289,7 @@ test('không biết người xem là ai thì vẫn cho duyệt, vì Policy mới
 
 test('khóa nút duyệt theo đúng các điều kiện của Policy và nêu lý do', () => {
   assert.match(view('h4Awaiting').review.message, /từ 60/i);
-  assert.match(view('e3Duplicate').review.message, /đã được chi/);
+  assert.match(view('e3Duplicate').review.message, /đã được duyệt chi/);
   assert.equal(view('e3Duplicate').review.duplicateOf, all.e3.claim.claimId);
   assert.match(view('e3Blurred').review.message, /chụp lại/);
 
@@ -280,7 +348,7 @@ test('cột quyết định khi không có nút: ai chốt, lúc nào, tiền t�
   assert.equal(view('e3Unknown').verdict.facts.length, 2, 'chưa có xác nhận thì không ghi giờ tiền tới');
   assert.match(view('e3Reading').verdict.text, /Chưa cần bạn làm gì/);
   assert.equal(view('m4').verdict.title, 'Không chi khoản nào');
-  assert.match(view('e3Failed').verdict.text, /nộp lại/i);
+  assert.match(view('e3Failed').verdict.text, /không có khoản tiền nào được chi/i);
   assert.match(view('e3Awaiting', { me: OFFICER }).verdict.text, /Bạn là người nộp/);
   assert.equal(view('e3Awaiting').verdict, null, 'có nút bấm thì không có câu kết');
 });
@@ -373,6 +441,14 @@ test('vì sao là số tiền đó: từng khoản trừ, câu của API và đi
   ]);
   assert.equal(view('e3').sums.rows.at(-1).name, 'Đã duyệt chi');
   assert.equal(view('h5Awaiting').sums.rows.at(-1).name, 'Phần được bảo hiểm');
+});
+
+test('có số tiền nhưng thiếu điều khoản nên không ai duyệt được: cột lý do không nói là được chi', () => {
+  const x = structuredClone(all.e3Awaiting);
+  x.claim.assessment.citedClauses = [];
+  const { review, sums } = claimView({ ...x, ocr: ocrView(200, x.ocr), canApprove: true, me: REVIEWER });
+  assert.equal(review.mode, 'rejectOnly');
+  assert.deepEqual([sums.rows.at(-1).name, sums.rows.at(-1).amount], ['AI tính ra', '960.000']);
 });
 
 test('không được chi thì tiêu đề cột lý do cũng nói vậy', () => {
@@ -475,7 +551,9 @@ test('mọi hồ sơ, mọi người xem: không lộ undefined, NaN, null, mã 
       const { technical, ribbon, ...shown } = view(name, ocrState ? { ocr: { state: ocrState, job: null } } : who);
       const text = json({ ...shown, note2: ribbon.strandValue });
       assert.doesNotMatch(text, /undefined|NaN|null ₫|null\u00a0₫|\[object/, name);
-      const words = json([shown.headline, shown.note, shown.steps, shown.sums, shown.bank, shown.verdict, shown.review.message]);
+      // Mã lỗi chỉ được đứng ở dòng ghi rõ "Mã lỗi", không lẫn vào câu chữ
+      const facts = shown.verdict?.facts.filter(([label]) => !label.startsWith('Mã lỗi'));
+      const words = json([shown.headline, shown.note, shown.steps, shown.sums, shown.bank, shown.verdict?.text, facts, shown.review.message]);
       if (name !== 'e3NewCodes') assert.doesNotMatch(words, /\b[A-Z]{3,}_[A-Z_]+\b/, name);
     }
   }
