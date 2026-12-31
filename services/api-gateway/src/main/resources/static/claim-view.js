@@ -776,6 +776,7 @@ export function claimView({ claim, ocr, payout = null, canApprove, me = null, no
     bank: bankOf(claim),
     review,
     verdict: verdictOf(claim, payout, review),
+    decidedBy: claim.reviewedBy ?? null,
     pending: claim.status === 'FAILED' ? {
       invoice: 'Không có nội dung đọc được từ ảnh.',
       sums: 'Hồ sơ dừng trước khi thẩm định xong, nên không có số tiền và mức nghi ngờ gian lận.',

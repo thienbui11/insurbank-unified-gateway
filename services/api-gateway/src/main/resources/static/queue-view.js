@@ -89,10 +89,12 @@ export function queueView({ queue, me, now }) {
 }
 
 /** Hồ sơ nên mở sau khi quyết định xong hồ sơ current. Hồ sơ có báo cáo hỏng chỉ được chọn khi không còn hồ sơ nào khác. */
-export function nextView({ queue, me, current }) {
+export function nextView({ queue, me, current, decidedBy }) {
+  const other = !decidedBy || decidedBy === me ? [] : ['Người khác vừa quyết định hồ sơ này.'];
+  if (!queue) return other.length ? { text: other[0], id: null } : null;
   const others = queue.items.filter((item) => item.submittedBy !== me);
   const waiting = others.filter((item) => item.claimId !== current);
-  if (!waiting.length) return { text: 'Không còn hồ sơ nào chờ bạn duyệt.', id: null };
+  if (!waiting.length) return { text: [...other, 'Không còn hồ sơ nào chờ bạn duyệt.'].join(' '), id: null };
   const left = queue.decidable - (others.length - waiting.length);
-  return { text: `Còn ${left} hồ sơ chờ bạn.`, id: (waiting.find((item) => item.assessment) ?? waiting[0]).claimId };
+  return { text: [...other, `Còn ${left} hồ sơ chờ bạn.`].join(' '), id: (waiting.find((item) => item.assessment) ?? waiting[0]).claimId };
 }

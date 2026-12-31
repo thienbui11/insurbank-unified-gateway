@@ -19,6 +19,7 @@ const OFFICER = '5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a01';
 const REVIEWER = '5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02';
 const USERS = {
   reviewer: { username: 'reviewer', subject: REVIEWER, scopes: ['claims:approve', 'claims:submit'] },
+  colleague: { username: 'reviewer2', subject: '7c0e4b1a-2d63-4f58-8a7e-1f9b3c5d6e03', scopes: ['claims:approve', 'claims:submit'] },
   officer: { username: 'officer', subject: OFFICER, scopes: ['claims:submit'] },
   owner: { username: 'officer', subject: OFFICER, scopes: ['claims:approve', 'claims:submit'] },
 };

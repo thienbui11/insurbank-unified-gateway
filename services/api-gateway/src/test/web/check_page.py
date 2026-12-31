@@ -200,12 +200,14 @@ def amount_rules(site: Site, views: dict) -> None:
     page.fill("#review-amount", "1100000")
     expect(button).to_have_text("Duyệt chi 1.100.000 ₫")
     page.fill("#review-amount", "1300000")
+    expect(page.locator("#reject")).to_be_enabled()  # qua giây khóa đầu, không thì nút khóa vì lý do khác
     site.checks.that("quá trần thì không bấm được và có lời giải thích",
                      button.is_disabled() and page.locator("#amount-error").inner_text(), button.inner_text())
     page.screenshot(path=SHOTS / "over-cap.png")
     page.context.close()
 
     page = site.open(views["h5Awaiting"]["id"])
+    expect(page.locator("#reject")).to_be_enabled()
     site.checks.that("AI giữ số tiền thì ô để trống, chưa bấm được",
                      page.locator("#review-amount").input_value() == "" and page.locator("#approve").is_disabled())
     page.context.close()
@@ -349,6 +351,8 @@ def approve_with_keyboard(site: Site, views: dict) -> None:
     posts = []
     page.on("request", lambda request: posts.append(request) if request.method == "POST" else None)
     expect(page.locator("#review-amount")).to_be_visible()
+
+    expect(page.locator("#reject")).to_be_enabled()  # nút khóa trong giây đầu
 
     # Mất mạng ở lần bấm đầu: gửi lại phải giữ khóa, không thì có thể thành hai quyết định
     page.route("**/review", lambda route: route.abort())
@@ -620,7 +624,7 @@ def queue_screen(site: Site, views: dict) -> None:
     checks.that("đăng nhập xong là ở hàng chờ, ba nơi nói cùng một con số",
                 said == (f"{count} hồ sơ chờ bạn duyệt", f"Chờ duyệt ({count})", count), said)
     checks.that("thanh điều hướng chỉ đúng màn đang mở", page.evaluate(
-        "[...document.querySelectorAll('nav a[aria-current]')].map((a) => a.id)") == ["nav-queue"])
+        "[...document.querySelectorAll('nav a[aria-current=page]')].map((a) => a.id)") == ["nav-queue"])
     checks.that("không có hồ sơ tự nộp thì không có nhóm đó", page.locator("#own-title").is_hidden())
     page.locator(f'#queue a[href="#{views["e3Awaiting"]["id"]}"]').click()
     expect(page.locator("h1")).to_have_text(views["e3Awaiting"]["headline"])
@@ -653,6 +657,13 @@ def queue_screen(site: Site, views: dict) -> None:
     page.click("#nav-queue")
     expect(page.locator("#own-queue li")).to_have_count(1)
     page.evaluate("document.fonts.ready")
+    wanted = page.evaluate("""async ({ items, me }) => {
+      const { rows, own } = (await import('/queue-view.js')).queueView({ queue: { total: items.length, decidable: items.length, items }, me, now: Date.now() });
+      return [...rows, ...own].map((row) => [`#${row.id}`, row.amount, row.amountNote, row.reason, row.detail].filter(Boolean));
+    }""", {"items": queue.items, "me": REVIEWER})
+    drawn = page.evaluate("""() => [...document.querySelectorAll('#queue-view li a')].map((link) =>
+      [link.hash, link.querySelector('.offer').firstChild.textContent, ...[...link.querySelectorAll('.offer small, b, .why small')].map((node) => node.textContent)])""")
+    checks.that("mỗi dòng ghi đúng số tiền, lý do của chính hồ sơ đó", drawn == wanted and len({row[1] for row in drawn}) > 3, (drawn, wanted))
     text = page.locator("body").inner_text()
     checks.that("nhóm hồ sơ tự nộp có tên", "Bạn nộp, chờ người khác duyệt" in text)
     checks.that("dòng có báo cáo hỏng vẫn hiện", "Không đọc được báo cáo thẩm định" in text)
@@ -733,8 +744,13 @@ def queue_survives_an_outage(site: Site, views: dict) -> None:
     expect(rows).to_have_count(len(queue.items))
     queue.down = True
     next_poll(page)
-    checks.that("API lỗi: các dòng còn nguyên và có thông báo", rows.count() == len(queue.items)
-                and "(503)" in page.locator("#notice").inner_text(), page.locator("#notice").inner_text())
+    said = page.locator("#notice").inner_text()
+    checks.that("API lỗi: các dòng còn nguyên, báo danh sách có thể đã cũ", rows.count() == len(queue.items)
+                and said.startswith("Danh sách có thể đã cũ, trang đang tự thử lại.") and "(503)" in said, said)
+    page.evaluate("""() => { window.spoken = 0; new MutationObserver((list) => { window.spoken += list.length; })
+      .observe(document.getElementById('notice'), { childList: true, characterData: true, subtree: true }); }""")
+    next_poll(page)
+    checks.that("vẫn lỗi: trình đọc màn hình không phải đọc lại cùng một câu", page.evaluate("window.spoken") == 0)
     queue.down = False
     next_poll(page)
     checks.that("API sống lại: thông báo mất", page.locator("#notice").is_hidden() and rows.count() == len(queue.items))
@@ -785,6 +801,117 @@ def late_queue_is_dropped(site: Site, views: dict) -> None:
     page.context.close()
 
 
+def late_next_is_dropped(site: Site, views: dict) -> None:
+    checks = site.checks
+    old = FakeQueue(site)
+    held: list = []
+    hold = [True]
+    page = site.open(views["h4Awaiting"]["id"])
+    expect(page.locator("#nav-queue")).to_contain_text("(")  # câu hỏi lúc mở trang đã xong, không lẫn vào câu bị giữ
+    page.route(QUEUE, lambda route: held.append(route) if hold[0] else route.continue_())
+    page.click("#reject")
+    expect(page.locator("h1")).to_have_text("Người duyệt đã từ chối hồ sơ này")
+    page.wait_for_timeout(300)
+    checks.that("quyết định xong thì hỏi hồ sơ kế tiếp một lần", len(held) == 1, len(held))
+    hold[0] = False
+    page.click("#nav-queue")
+    expect(page.locator("#queue li").first).to_be_visible()
+    held[0].fulfill(json={"total": 99, "decidable": 99, "items": old.items})
+    page.wait_for_timeout(300)
+    checks.that("lời mời về muộn không đổi số của danh sách đang mở", "99" not in page.locator("#nav-queue").inner_text(),
+                page.locator("#nav-queue").inner_text())
+    page.evaluate("(id) => { location.hash = id; }", views["m4"]["id"])
+    expect(page.locator("h1")).to_have_text(views["m4"]["headline"])
+    checks.that("lời mời về muộn không hiện ở hồ sơ khác", page.locator("#next").inner_text() == "", page.locator("#next").inner_text())
+    page.context.close()
+
+    # Mở hồ sơ thì hỏi số đang chờ; câu đó về sau câu hỏi của hồ sơ kế tiếp thì là số cũ
+    held.clear()
+    page = site.open("nop")
+    expect(page.locator("#nav-queue")).to_contain_text("(")
+    page.route(QUEUE, lambda route: route.continue_() if held else held.append(route))
+    page.evaluate("(id) => { location.hash = id; }", views["h5Awaiting"]["id"])
+    page.click("#reject")
+    expect(page.locator("#next a")).to_be_visible()
+    count = page.locator("#nav-queue").inner_text()
+    held[0].fulfill(json={"total": 99, "decidable": 99, "items": old.items})
+    page.wait_for_timeout(300)
+    checks.that("số ở thanh điều hướng không lùi về số cũ", page.locator("#nav-queue").inner_text() == count, page.locator("#nav-queue").inner_text())
+    page.context.close()
+
+
+def one_decision_at_a_time(site: Site, views: dict) -> None:
+    page = site.open(views["e3Awaiting"]["id"])
+    held: list = []
+    page.route("**/review", lambda route: held.append(route))
+    page.click("#approve")
+    page.wait_for_timeout(200)
+    page.fill("#review-amount", "900000")
+    page.press("#review-amount", "Enter")
+    page.wait_for_timeout(200)
+    site.checks.that("đang gửi mà sửa số tiền: hai nút vẫn khóa, không gửi lệnh thứ hai", len(held) == 1
+                     and page.locator("#approve").is_disabled() and page.locator("#reject").is_disabled(), len(held))
+    held[0].abort()
+    expect(page.locator("#review-result")).to_contain_text("Mất kết nối")
+    site.checks.that("gửi hỏng thì bấm lại được", page.locator("#approve").is_enabled() and page.locator("#reject").is_enabled())
+    page.context.close()
+
+
+def double_click_decides_nothing(site: Site, views: dict) -> None:
+    """Cú bấm đầu mở hồ sơ, cú thứ hai rơi đúng nút vừa hiện ra. Chưa ai kịp đọc thì không được gửi quyết định nào."""
+    checks = site.checks
+    size = {"width": 1920, "height": 1080}
+    posts: list = []
+
+    def middle(page: Page, selector: str) -> tuple[float, float]:
+        expect(page.locator(selector)).to_be_visible()
+        box = page.locator(selector).bounding_box()
+        return box["x"] + 40, box["y"] + box["height"] / 2
+
+    def twice(page: Page, x: float, y: float) -> str:
+        page.mouse.click(x, y)
+        expect(page.locator("#reject")).to_be_visible()
+        under = page.evaluate("([x, y]) => document.elementFromPoint(x, y)?.id", [x, y])
+        page.mouse.click(x, y)
+        page.wait_for_timeout(1500)  # đủ để lệnh lỡ gửi kịp tới máy chủ, và qua lúc nút mở khóa
+        return under
+
+    for case, button in (("e3Awaiting", "approve"), ("e3Awaiting", "reject"), ("h4Awaiting", "reject")):
+        page = site.open(views[case]["id"], viewport=size)
+        page.on("request", lambda request: posts.append(request.url) if request.method == "POST" else None)
+        x, y = middle(page, f"#{button}")
+        queue = FakeQueue(site)
+        queue.items = [next(item for item in queue.items if item["claimId"] == views[case]["id"])] * 14
+        queue.serve(page)
+        page.click("#nav-queue")
+        expect(page.locator("#queue li")).to_have_count(14)
+        under = twice(page, x, y)
+        checks.that(f"bấm đúp một dòng, trúng nút {button} của {case}: không gửi gì", under == button and not posts, (under, posts))
+        checks.that("một giây sau thì nút dùng được", page.locator(f"#{button}").is_enabled())
+        page.context.close()
+
+    page = site.open(views["h4Awaiting"]["id"], viewport=size)
+    x, y = middle(page, "#reject")
+    queue = FakeQueue(site)
+    queue.items = [item for item in queue.items if item["claimId"] == views["h4Awaiting"]["id"]]
+    queue.serve(page)
+    page.evaluate("(id) => { location.hash = id; }", views["e3Awaiting"]["id"])
+    page.click("#approve")
+    expect(page.locator("#next a")).to_be_visible()
+    expect(page.locator(".steps li").nth(4)).to_have_class(re.compile("arrived"), timeout=8000)
+    page.wait_for_timeout(800)  # trang cuộn êm về đầu sau khi quyết định
+    page.set_viewport_size({"width": 1920, "height": 900})  # thấp hơn thì mới cuộn được link tới chỗ nút
+    page.mouse.move(x, y)
+    page.mouse.wheel(0, middle(page, "#next a")[1] - y)
+    page.wait_for_timeout(300)
+    over = page.evaluate("([x, y]) => document.elementFromPoint(x, y)?.hash", [x, y])
+    page.on("request", lambda request: posts.append(request.url) if request.method == "POST" else None)
+    under = twice(page, x, y)
+    checks.that("bấm đúp link hồ sơ kế tiếp, trúng nút Từ chối: không gửi gì",
+                over == f"#{views['h4Awaiting']['id']}" and under == "reject" and not posts, (over, under, posts))
+    page.context.close()
+
+
 def submitter_has_no_queue(site: Site, views: dict) -> None:
     asked: list = []
     page = site.open(user="officer")
@@ -820,6 +947,7 @@ def decide_two_in_a_row(site: Site, views: dict) -> None:
     page.keyboard.press("Enter")
     expect(page.locator("#approve")).to_be_visible()
     checks.that("chưa quyết định thì chưa mời sang hồ sơ khác", page.locator("#next").inner_text() == "")
+    expect(page.locator("#approve")).to_be_enabled()
     checks.that("Tab tới nút Duyệt", tab_to(page, "at.id === 'approve'"))
     page.keyboard.press("Enter")
     expect(page.locator("#next")).to_have_text(f"Còn {count - 1} hồ sơ chờ bạn. Mở hồ sơ kế tiếp")
@@ -839,6 +967,7 @@ def decide_two_in_a_row(site: Site, views: dict) -> None:
     expect(page.locator("#subject")).to_contain_text(second)
     expect(page.locator("#reject")).to_be_visible()
     checks.that("sang hồ sơ mới thì lời mời cũ mất", page.locator("#next").inner_text() == "")
+    expect(page.locator("#reject")).to_be_enabled()
     checks.that("Tab tới nút Từ chối", tab_to(page, "at.id === 'reject'"))
     page.keyboard.press("Enter")
     expect(page.locator("#next")).to_contain_text(f"Còn {count - 2} hồ sơ chờ bạn.")
@@ -853,6 +982,28 @@ def decide_two_in_a_row(site: Site, views: dict) -> None:
 
 
 def someone_else_was_faster(site: Site, views: dict) -> None:
+    def colleague_rejects(claim: str) -> None:
+        urllib.request.urlopen(urllib.request.Request(
+            f"{site.url}/api/policy/v1/claims/{claim}/review", data=b'{"decision": "REJECT"}',
+            headers={"Cookie": "XSRF-TOKEN=t; preview_user=colleague", "X-XSRF-TOKEN": "t", "Idempotency-Key": claim})).close()
+
+    # Thường gặp nhất: đang đọc, đang gõ ghi chú, chưa bấm gì
+    page = site.open(views["e3Duplicate"]["id"])
+    page.fill("#review-note", "Đang đối chiếu")
+    waiting = int(re.search(r"\d+", page.locator("#nav-queue").inner_text()).group())
+    colleague_rejects(views["e3Duplicate"]["id"])
+    expect(page.locator("#next")).to_have_text(f"Người khác vừa quyết định hồ sơ này. Còn {waiting - 1} hồ sơ chờ bạn. Mở hồ sơ kế tiếp")
+    site.checks.that("đang gõ mà ô biến mất: tiêu điểm về tiêu đề, số ở thanh điều hướng giảm 1", page.evaluate("document.activeElement.id") == "headline"
+                     and page.locator("#nav-queue").inner_text() == f"Chờ duyệt ({waiting - 1})", page.locator("#nav-queue").inner_text())
+    page.context.close()
+
+    # Quyết định của mình đã ghi nhưng câu trả lời bị đứt: vẫn là của mình, và vẫn có đường đi tiếp
+    page = site.open(views["e3NewCodes"]["id"])
+    page.route("**/review", lambda route: (route.fetch(), route.abort()))
+    page.click("#reject")
+    expect(page.locator("#next")).to_have_text(re.compile(r"^Còn \d+ hồ sơ chờ bạn\. Mở hồ sơ kế tiếp$"))
+    page.context.close()
+
     target = views["e3Awaiting"]["id"]
     page = site.open(target)
     expect(page.locator("#reject")).to_be_visible()
@@ -861,9 +1012,7 @@ def someone_else_was_faster(site: Site, views: dict) -> None:
     page.route(re.compile(target + "$"), lambda route: held.append(route) if slow[0] else route.continue_())
     while not held:
         page.wait_for_timeout(100)
-    urllib.request.urlopen(urllib.request.Request(
-        f"{site.url}/api/policy/v1/claims/{target}/review", data=b'{"decision": "REJECT"}',
-        headers={"Cookie": "XSRF-TOKEN=t; preview_user=reviewer", "X-XSRF-TOKEN": "t", "Idempotency-Key": "nguoi-khac"})).close()
+    colleague_rejects(target)
     with page.expect_response(re.compile("/review$")) as answer:
         page.click("#approve")
     site.checks.that("người khác đã quyết định thì Policy trả 409", answer.value.status == 409, answer.value.status)
@@ -871,6 +1020,7 @@ def someone_else_was_faster(site: Site, views: dict) -> None:
     held[0].continue_()
     expect(page.locator("h1")).to_have_text("Người duyệt đã từ chối hồ sơ này")
     expect(page.locator("#next a")).to_have_text("Mở hồ sơ kế tiếp")
+    expect(page.locator("#next")).to_contain_text("Người khác vừa quyết định hồ sơ này.")
     page.context.close()
 
     # Không hỏi được danh sách: quyết định đã xong, nên không báo lỗi gì
@@ -898,8 +1048,8 @@ TOGETHER = (every_state, submit_screen, money_arrives_then_rests, typing_survive
             focus_is_visible, approve_with_keyboard, amount_rules, submitter_cannot_decide, untrusted_text_stays_text,
             bad_address_and_bad_data, submit_does_not_steal_the_screen, silent_service_does_not_block,
             broken_claim_leaves_nothing_behind, unclear_answer_keeps_the_key, queue_screen, queue_empty_and_full,
-            queue_keeps_the_keyboard, queue_survives_an_outage, queue_rests_when_hidden, late_queue_is_dropped, submitter_has_no_queue,
-            decide_two_in_a_row, someone_else_was_faster)
+            queue_keeps_the_keyboard, queue_survives_an_outage, queue_rests_when_hidden, late_queue_is_dropped, late_next_is_dropped,
+            double_click_decides_nothing, one_decision_at_a_time, submitter_has_no_queue, decide_two_in_a_row, someone_else_was_faster)
 
 
 def run(check, views: dict) -> Checks:

@@ -167,6 +167,17 @@ test('hồ sơ kế tiếp: bỏ hồ sơ vừa quyết định và hồ sơ t�
   assert.deepEqual(next(queueOf(['h5Awaiting'], { change: mine }), id('e3Awaiting')), { text: 'Không còn hồ sơ nào chờ bạn duyệt.', id: null });
 });
 
+test('hồ sơ kế tiếp: người khác quyết định trước thì nói ra, kể cả khi chưa hỏi được danh sách', () => {
+  const queue = queueOf(['h4Awaiting']);
+  const next = (decidedBy, answer = queue) => nextView({ queue: answer, me: REVIEWER, current: null, decidedBy });
+  const id = all.h4Awaiting.claim.claimId;
+  assert.deepEqual(next(OFFICER), { text: 'Người khác vừa quyết định hồ sơ này. Còn 1 hồ sơ chờ bạn.', id });
+  assert.deepEqual(next(OFFICER, null), { text: 'Người khác vừa quyết định hồ sơ này.', id: null });
+  assert.deepEqual(next(REVIEWER), { text: 'Còn 1 hồ sơ chờ bạn.', id });
+  assert.equal(next(REVIEWER, null), null);
+  assert.equal(next(null).text, 'Còn 1 hồ sơ chờ bạn.', 'không rõ ai quyết định thì không đoán');
+});
+
 test('hồ sơ kế tiếp bỏ qua hồ sơ có báo cáo hỏng khi còn hồ sơ khác: mở nó ra chỉ thấy lỗi', () => {
   const broken = (item, name) => { if (name === 'e3Awaiting') item.assessment = null; };
   const next = (names) => nextView({ queue: queueOf(names, { change: broken }), me: REVIEWER, current: null });
