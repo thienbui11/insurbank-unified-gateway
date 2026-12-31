@@ -3,150 +3,126 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>InsurBank · Bồi thường</title>
+  <title>InsurBank</title>
   <link rel="stylesheet" href="/app.css">
-  <script src="/app.js" defer></script>
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <strong>InsurBank</strong>
-    <span>Bồi thường bancassurance · chỉ dữ liệu giả lập</span>
-  </div>
-  <div class="session">
-    <span id="user-name">…</span>
-    <span id="user-scopes" class="scopes"></span>
+<div class="stage">
+  <header class="top">
+    <a class="brand" href="/#nop">InsurBank</a>
+    <nav aria-label="Chính">
+      <a href="#nop" id="nav-submit">Nộp hồ sơ</a>
+      <a href="#" id="nav-claim" hidden>Hồ sơ đang xem</a>
+    </nav>
+    <p class="synthetic">Mọi khách hàng và số tiền đều là dữ liệu giả lập</p>
+    <p id="who" class="who"></p>
     <form id="logout-form" method="post" action="/logout">
       <input type="hidden" name="_csrf" id="logout-csrf">
-      <button type="submit" class="secondary">Đăng xuất</button>
+      <button type="submit" class="quiet">Đăng xuất</button>
     </form>
-  </div>
-</header>
+  </header>
+
+  <section class="hero" aria-labelledby="headline">
+    <p id="subject" class="subject" hidden></p>
+    <h1 id="headline" tabindex="-1" aria-live="polite">Đang mở trang</h1>
+    <p id="lead" class="lead"></p>
+    <p id="notice" class="notice" role="alert" hidden></p>
+    <div id="journey" hidden>
+      <div id="ribbon-box" class="ribbon-box"><canvas id="ribbon" aria-hidden="true"></canvas></div>
+      <ol id="steps" class="steps" aria-label="Đường đi của tiền"></ol>
+      <p id="strand" class="strand"></p>
+    </div>
+  </section>
+</div>
 
 <main>
-  <section class="column" aria-labelledby="submit-title">
-    <div class="card">
-      <h2 id="submit-title">Nộp hồ sơ</h2>
-      <form id="submit-form" novalidate>
-        <label>Ca demo
-          <select id="demo-case"></select>
+  <div id="submit-view" class="work" hidden>
+    <form id="submit-form" class="columns" novalidate>
+      <section class="evidence" aria-label="Ảnh hóa đơn">
+        <label class="invoice photo">
+          <span class="photo-title">Ảnh hóa đơn</span>
+          <span class="ids">PNG hoặc JPEG, tối đa 5 MB mỗi ảnh</span>
+          <span id="photo-preview" class="photo-preview" hidden></span>
+          <span id="photo-empty" class="photo-empty">Bấm để chọn ảnh, hoặc kéo ảnh vào đây</span>
+          <input type="file" id="image" accept="image/png,image/jpeg" multiple>
         </label>
-        <p id="case-note" class="hint"></p>
-        <label>Hợp đồng (policyId)
-          <input id="policy-id" required autocomplete="off" spellcheck="false">
-        </label>
-        <div class="row">
+        <p id="image-hint" class="check"></p>
+      </section>
+      <section class="reasons" aria-labelledby="fields-title">
+        <h2 id="fields-title">Thông tin hồ sơ</h2>
+        <div class="fields">
+          <label class="wide">Điền sẵn từ ca demo
+            <select id="demo-case"></select>
+          </label>
+          <p id="case-note" class="hint wide"></p>
+          <label class="wide">Mã hợp đồng
+            <input id="policy-id" autocomplete="off" spellcheck="false">
+          </label>
           <label>Quyền lợi
             <select id="benefit">
-              <option value="INPATIENT">Nội trú</option>
-              <option value="OUTPATIENT">Ngoại trú</option>
+              <option value="OUTPATIENT">Khám ngoại trú</option>
+              <option value="INPATIENT">Điều trị nội trú</option>
               <option value="MOTOR">Xe cơ giới</option>
             </select>
           </label>
-          <label>Ngày nhập viện / tai nạn
-            <input type="date" id="event-date" required>
+          <label><span id="event-label">Ngày khám</span>
+            <input type="date" id="event-date">
           </label>
         </div>
-        <fieldset id="incident" hidden>
-          <legend>Dữ kiện sự cố xe (khai báo)</legend>
-          <div class="row">
-            <label>Nồng độ cồn (mg/l khí thở)
-              <input id="alcohol" inputmode="decimal" placeholder="trống = không có">
-            </label>
-            <label>Ngày báo sự cố
-              <input type="date" id="declared-date">
-            </label>
-          </div>
-          <div class="row">
-            <label>Bằng lái hợp lệ
-              <select id="licence-valid"><option value="">Không rõ</option><option value="true">Có</option><option value="false">Không</option></select>
-            </label>
-            <label>Garage liên kết
-              <select id="garage-partner"><option value="">Không rõ</option><option value="true">Có</option><option value="false">Không</option></select>
-            </label>
-            <label>Giám định trước sửa
-              <select id="pre-repair"><option value="">Không rõ</option><option value="true">Có</option><option value="false">Không</option></select>
-            </label>
-          </div>
+        <fieldset id="incident" class="fields" hidden>
+          <legend>Khai báo về vụ tai nạn</legend>
+          <label>Nồng độ cồn, mg/l khí thở
+            <input id="alcohol" inputmode="decimal" autocomplete="off" placeholder="Để trống nếu không đo">
+          </label>
+          <label>Ngày báo sự cố
+            <input type="date" id="declared-date">
+          </label>
+          <label>Bằng lái còn hợp lệ
+            <select id="licence-valid"><option value="">Không rõ</option><option value="true">Có</option><option value="false">Không</option></select>
+          </label>
+          <label>Garage trong mạng lưới
+            <select id="garage-partner"><option value="">Không rõ</option><option value="true">Có</option><option value="false">Không</option></select>
+          </label>
+          <label>Giám định trước khi sửa
+            <select id="pre-repair"><option value="">Không rõ</option><option value="true">Có</option><option value="false">Không</option></select>
+          </label>
         </fieldset>
-        <label>Ảnh hóa đơn (PNG hoặc JPEG, tối đa 5 MB mỗi ảnh; nộp đồng thời thì chọn được hai ảnh)
-          <input type="file" id="image" accept="image/png,image/jpeg" multiple required>
-        </label>
-        <p id="image-hint" class="hint"></p>
-        <div class="actions">
-          <button type="submit" id="submit-one">Nộp hồ sơ</button>
-          <button type="button" id="submit-two" class="secondary" title="Hai hồ sơ cùng lúc trên một hợp đồng: chỉ Java (khóa dòng policy) quyết định ai được trừ hạn mức">Nộp đồng thời 2 hồ sơ</button>
-        </div>
-      </form>
-      <div id="submit-result" class="result" role="status" aria-live="polite"></div>
-    </div>
-
-    <div class="card">
+      </section>
+    </form>
+    <section class="side" aria-label="Nộp và hồ sơ gần đây">
+      <button type="submit" form="submit-form" id="submit-one" class="go">Nộp hồ sơ</button>
+      <button type="button" id="submit-two" class="plain">Nộp đồng thời 2 hồ sơ</button>
+      <div id="submit-result" class="result" role="alert"></div>
       <h2>Hồ sơ gần đây</h2>
       <ul id="recent" class="recent"></ul>
-      <form id="open-form" class="row">
-        <input id="open-id" placeholder="CLM-2026-…" autocomplete="off" spellcheck="false" aria-label="Mã hồ sơ">
-        <button type="submit" class="secondary">Mở</button>
-      </form>
-    </div>
-  </section>
-
-  <section id="claim" class="column wide" hidden aria-live="polite">
-    <div class="card">
-      <div class="claim-head">
-        <h2 id="claim-id"></h2>
-        <span id="claim-status" class="badge"></span>
-      </div>
-      <ol id="steps" class="steps"></ol>
-      <dl id="claim-meta" class="meta"></dl>
-    </div>
-
-    <div id="review" class="card review" hidden>
-      <h2>Người duyệt</h2>
-      <p id="review-cap" class="hint"></p>
-      <form id="review-form">
-        <label>Số tiền chi (VND, chỉ được hạ so với đề xuất)
-          <input id="review-amount" inputmode="decimal" autocomplete="off">
+      <form id="open-form" class="open">
+        <label>Mở hồ sơ theo mã
+          <input id="open-id" autocomplete="off" spellcheck="false" placeholder="CLM-2026-0123456789AB">
         </label>
-        <label>Ghi chú
-          <textarea id="review-note" maxlength="500" rows="2"></textarea>
-        </label>
-        <div class="actions">
-          <button type="submit" id="approve">Duyệt</button>
-          <button type="button" id="reject" class="danger">Từ chối</button>
-        </div>
+        <button type="submit" class="plain">Mở</button>
       </form>
-      <div id="review-result" class="result" role="status"></div>
-    </div>
+    </section>
+  </div>
 
-    <div class="grid">
-      <div class="card">
-        <h3>Thẩm định (AI đề xuất)</h3>
-        <div id="assessment" class="empty">Chưa có</div>
-      </div>
-      <div class="card">
-        <h3>Fraud Score</h3>
-        <div id="fraud" class="empty">Chưa có</div>
-      </div>
-      <div class="card">
-        <h3>Dữ liệu ngân hàng (Payment)</h3>
-        <div id="behavior" class="empty">Chưa có</div>
-      </div>
-      <div class="card">
-        <h3>Quyết định tiền (Java)</h3>
-        <div id="decision" class="empty">Chưa có</div>
-      </div>
-      <div class="card">
-        <h3>Chi tiền</h3>
-        <div id="payout" class="empty">Chưa có</div>
-      </div>
-      <div class="card">
-        <h3>Kết quả OCR</h3>
-        <div id="invoice-check"></div>
-        <div id="ocr" class="empty">Chưa có</div>
-      </div>
-    </div>
-  </section>
+  <div id="claim-view" class="work" hidden>
+    <section class="evidence" aria-label="Hóa đơn">
+      <article id="invoice" class="invoice"></article>
+      <p id="invoice-check" class="check"></p>
+    </section>
+    <section class="reasons" aria-label="Lý do">
+      <div id="sums"></div>
+      <div id="fraud"></div>
+    </section>
+    <section id="decision" class="decision" aria-label="Quyết định"></section>
+    <details id="technical" class="technical">
+      <summary>Chi tiết kỹ thuật</summary>
+      <dl id="technical-facts" class="facts"></dl>
+      <h3>JSON đọc từ ảnh</h3>
+      <p class="hint">Dữ liệu không tin cậy, chỉ để đối chiếu.</p>
+      <pre id="technical-ocr" tabindex="0"></pre>
+    </details>
+  </div>
 </main>
 </body>
 </html>
