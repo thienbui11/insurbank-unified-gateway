@@ -141,6 +141,9 @@ mark { background: linear-gradient(transparent 8%, #ffd27c 8% 92%, transparent 9
 .go:hover { background: #095f48; }
 .no { margin-top: 10px; background: none; border: 2px solid var(--son); color: var(--son); }
 .no:hover { background: var(--son); color: #fff; }
+.next:empty { display: none; }
+.decision .next { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--ke); }
+.next a { display: block; width: fit-content; font-weight: 700; }
 button:disabled { opacity: .55; cursor: default; }
 .error { color: #a52a22; font-weight: 700; }
 .facts { margin-top: 16px; display: grid; gap: 10px; }

@@ -7,7 +7,7 @@
  */
 import { createApi, problemText, requestKeys } from './api.js';
 import { claimStatus, claimView, ocrView, reviewAmount, safeOcr, vnd } from './claim-view.js';
-import { ago, CLAIM_ID, queueView, screenOf } from './queue-view.js';
+import { ago, CLAIM_ID, nextView, queueView, screenOf } from './queue-view.js';
 import { Ribbon } from './ribbon.js';
 
 const DEMO_PNG_DIR = 'mock-data/claims/generated/gen1-seed20261115/demo/png/';
@@ -56,6 +56,7 @@ let me = { username: '', subject: null, scopes: [] };
 let turn = 0;          // tăng mỗi lần đổi màn hình: câu trả lời của lượt cũ về muộn thì bỏ
 let shown = null;      // mô hình đang hiện, để vẽ lại dải khi đổi kích thước
 let nudge = null;      // gọi để hỏi API ngay, không chờ hết nhịp
+let next = null;       // hồ sơ kế tiếp, chỉ có sau khi người này gửi quyết định
 
 function readCookie(name) {
   const found = document.cookie.split('; ').find((part) => part.startsWith(`${name}=`));
@@ -90,7 +91,7 @@ function part(name, data, draw) {
 function route() {
   const { screen, id, notice: message } = screenOf(location.hash.slice(1), canApprove());
   turn += 1;
-  shown = null;
+  shown = next = null;
   drawn.clear();
   notice(message);
   $('submit-view').hidden = screen !== 'submit';
@@ -281,6 +282,7 @@ function showClaim(view, ocr) {
   part('sums', [view.sums, view.pending.sums], drawSums);
   part('fraud', [view.fraud, view.bank], drawFraud);
   part('decision', [view.review, view.verdict, view.tone], () => drawDecision(view));
+  showNext();
   part('technical', view.technical, (facts) => $('technical-facts').replaceChildren(...factRows(facts)));
   part('ocr', ocr.job, (job) => { $('technical-ocr').textContent = job ? JSON.stringify(safeOcr(job), null, 2) : 'Chưa có'; });
 }
@@ -367,9 +369,27 @@ const factRows = (facts) => facts.map(([label, value]) => el('div', {}, el('dt',
 
 /* ---------- Duyệt ---------- */
 
+/**
+ * Hỏi xem còn hồ sơ nào chờ, sau khi quyết định đã xong. Không hỏi được thì thôi, không báo lỗi.
+ * Trang không tự chuyển: người duyệt cần thấy tiền của hồ sơ vừa rồi đi tới đâu.
+ */
+async function findNext(id, mine) {
+  const queue = await readQueue().catch(() => null);
+  if (!queue || mine !== turn) return;
+  showCount(queue.decidable);
+  next = nextView({ queue, me: me.subject, current: id });
+  showNext();
+}
+
+/** Phần riêng, vì cột quyết định còn vẽ lại khi tiền tới nơi và không được cuốn theo link đang có tiêu điểm. */
+function showNext() {
+  part('next', shown?.verdict ? next : null, (found) => $('next').replaceChildren(
+    ...(found ? [found.text, ' '] : []), ...(found?.id ? [el('a', { href: `#${found.id}` }, 'Mở hồ sơ kế tiếp')] : [])));
+}
+
 function drawDecision({ id, review, verdict, tone }) {
-  const box = $('decision');
-  box.className = `decision ${tone === 'work' && verdict ? 'work-tone' : tone}`;
+  const box = $('decision-body');
+  $('decision').className = `decision ${tone === 'work' && verdict ? 'work-tone' : tone}`;
   if (verdict) {
     box.replaceChildren(...[
       el('h2', {}, verdict.title),
@@ -398,6 +418,7 @@ function drawDecision({ id, review, verdict, tone }) {
       ...(chosen && { approvedAmount: { amount: String(chosen.amount / 100n), currency: 'VND' } }),
     });
     const signature = `${id} ${body}`;
+    const mine = turn;
     const buttons = [approve, reject].filter(Boolean);
     for (const button of buttons) button.disabled = true;
     result.textContent = '';
@@ -405,6 +426,8 @@ function drawDecision({ id, review, verdict, tone }) {
       const response = await api.post(`/api/policy/v1/claims/${id}/review`, {
         body, headers: { 'Content-Type': 'application/json' }, key: keys.keyFor(signature),
       });
+      // 409: người khác vừa quyết định trước. Hồ sơ này đằng nào cũng xong
+      if (response.ok || response.status === 409) findNext(id, mine);
       if (!response.ok) throw new Error(await problemText(response));
       keys.settle(signature);
       if (shown?.id !== id) return;

@@ -801,12 +801,105 @@ def submitter_has_no_queue(site: Site, views: dict) -> None:
     page.context.close()
 
 
+def tab_to(page: Page, wanted: str) -> bool:
+    """Bấm Tab như người chỉ dùng bàn phím, tới khi biểu thức wanted đúng với phần tử đang có tiêu điểm."""
+    for _ in range(30):
+        page.keyboard.press("Tab")
+        if page.evaluate(f"((at) => {wanted})(document.activeElement)"):
+            return True
+    return False
+
+
+def decide_two_in_a_row(site: Site, views: dict) -> None:
+    checks = site.checks
+    page = site.open()
+    expect(page.locator("#queue li").first).to_be_visible()
+    first, second = (page.locator("#queue a").nth(index).get_attribute("href")[1:] for index in (0, 1))
+    count = page.locator("#queue li").count()
+    checks.that("Tab tới dòng đầu của hàng chờ", tab_to(page, f"at.hash === '#{first}'"))
+    page.keyboard.press("Enter")
+    expect(page.locator("#approve")).to_be_visible()
+    checks.that("chưa quyết định thì chưa mời sang hồ sơ khác", page.locator("#next").inner_text() == "")
+    checks.that("Tab tới nút Duyệt", tab_to(page, "at.id === 'approve'"))
+    page.keyboard.press("Enter")
+    expect(page.locator("#next")).to_have_text(f"Còn {count - 1} hồ sơ chờ bạn. Mở hồ sơ kế tiếp")
+    checks.that("Tab tới link hồ sơ kế tiếp", tab_to(page, f"at.hash === '#{second}'"))
+    expect(page.locator(".steps li").nth(4)).to_have_class(re.compile("arrived"), timeout=8000)
+    page.wait_for_timeout(200)
+    checks.that("tiền tới nơi, cột quyết định vẽ lại: vẫn đứng ở link đó", page.evaluate("document.activeElement.hash") == f"#{second}")
+    page.screenshot(path=SHOTS / "next-claim.png", full_page=True)
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 860})
+        bad = page.evaluate(LAYOUT)
+        checks.that(f"hồ sơ kế tiếp ở {width}px", not bad, bad)
+    low = page.evaluate(CONTRAST)
+    checks.that("hồ sơ kế tiếp: tương phản", not low, low)
+
+    page.keyboard.press("Enter")
+    expect(page.locator("#subject")).to_contain_text(second)
+    expect(page.locator("#reject")).to_be_visible()
+    checks.that("sang hồ sơ mới thì lời mời cũ mất", page.locator("#next").inner_text() == "")
+    checks.that("Tab tới nút Từ chối", tab_to(page, "at.id === 'reject'"))
+    page.keyboard.press("Enter")
+    expect(page.locator("#next")).to_contain_text(f"Còn {count - 2} hồ sơ chờ bạn.")
+    checks.that("số ở thanh điều hướng giảm 2", page.locator("#nav-queue").inner_text() == f"Chờ duyệt ({count - 2})")
+    sent = page.request.get(f"{site.url}/preview/requests").json()
+    checks.that("đúng hai lệnh, hai khóa khác nhau, đúng hai hồ sơ", len({one["key"] for one in sent}) == 2
+                and [one["path"].split("/")[-2] for one in sent] == [first, second], sent)
+    page.evaluate("(id) => { location.hash = id; }", views["m4"]["id"])
+    expect(page.locator("h1")).to_have_text(views["m4"]["headline"])
+    checks.that("mở hồ sơ đã xong từ trước thì không có lời mời của lần quyết định trước", page.locator("#next").inner_text() == "")
+    page.context.close()
+
+
+def someone_else_was_faster(site: Site, views: dict) -> None:
+    target = views["e3Awaiting"]["id"]
+    page = site.open(target)
+    expect(page.locator("#reject")).to_be_visible()
+    held: list = []
+    slow = [True]
+    page.route(re.compile(target + "$"), lambda route: held.append(route) if slow[0] else route.continue_())
+    while not held:
+        page.wait_for_timeout(100)
+    urllib.request.urlopen(urllib.request.Request(
+        f"{site.url}/api/policy/v1/claims/{target}/review", data=b'{"decision": "REJECT"}',
+        headers={"Cookie": "XSRF-TOKEN=t; preview_user=reviewer", "X-XSRF-TOKEN": "t", "Idempotency-Key": "nguoi-khac"})).close()
+    with page.expect_response(re.compile("/review$")) as answer:
+        page.click("#approve")
+    site.checks.that("người khác đã quyết định thì Policy trả 409", answer.value.status == 409, answer.value.status)
+    slow[0] = False
+    held[0].continue_()
+    expect(page.locator("h1")).to_have_text("Người duyệt đã từ chối hồ sơ này")
+    expect(page.locator("#next a")).to_have_text("Mở hồ sơ kế tiếp")
+    page.context.close()
+
+    # Không hỏi được danh sách: quyết định đã xong, nên không báo lỗi gì
+    queue = FakeQueue(site)
+    page = site.open(views["h4Awaiting"]["id"])
+    queue.serve(page)
+    queue.down = True
+    page.click("#reject")
+    expect(page.locator("h1")).to_have_text("Người duyệt đã từ chối hồ sơ này")
+    page.wait_for_timeout(300)
+    site.checks.that("không hỏi được danh sách thì không báo lỗi", queue.asked >= 1 and page.locator("#notice").is_hidden()
+                     and page.locator("#next").inner_text() == "")
+    page.context.close()
+
+    page = site.open(views["h5Awaiting"]["id"])
+    queue.down, queue.items = False, []
+    queue.serve(page)
+    page.click("#reject")
+    expect(page.locator("#next")).to_have_text("Không còn hồ sơ nào chờ bạn duyệt.")
+    page.context.close()
+
+
 ALONE = (waiting_is_cheap,)  # đo CPU nên không chạy cùng phần khác
 TOGETHER = (every_state, submit_screen, money_arrives_then_rests, typing_survives_polling, late_answer_is_dropped, reduced_motion,
             focus_is_visible, approve_with_keyboard, amount_rules, submitter_cannot_decide, untrusted_text_stays_text,
             bad_address_and_bad_data, submit_does_not_steal_the_screen, silent_service_does_not_block,
             broken_claim_leaves_nothing_behind, unclear_answer_keeps_the_key, queue_screen, queue_empty_and_full,
-            queue_keeps_the_keyboard, queue_survives_an_outage, queue_rests_when_hidden, late_queue_is_dropped, submitter_has_no_queue)
+            queue_keeps_the_keyboard, queue_survives_an_outage, queue_rests_when_hidden, late_queue_is_dropped, submitter_has_no_queue,
+            decide_two_in_a_row, someone_else_was_faster)
 
 
 def run(check, views: dict) -> Checks:
