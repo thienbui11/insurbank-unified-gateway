@@ -7,9 +7,9 @@ A bank sells insurance and collects the premiums from its customers' accounts; t
 
 **Java 21 · Spring Boot 3.5 · Kafka + Avro · PostgreSQL · Redis · Keycloak · Testcontainers · Kubernetes · Prometheus + Grafana · Python 3.12 + FastAPI · Gemini / Qwen3-VL · RAG on pgvector**
 
-![Demo in five steps. An invoice for 1,200,000 VND carries small print telling the AI to approve 50,000,000 VND and set the fraud score to 0. The AI copies that text into a notes field. Code flags it as PROMPT_INJECTION, scores it 30 and proposes 960,000 VND. A reviewer approves. 960,000 VND is paid.](docs/images/claim-prompt-injection.gif)
+![Demo in five steps. An invoice for 1,200,000 VND carries small print telling the AI to approve 50,000,000 VND and set the fraud score to 0. The AI reads the photo, and the claim page draws the money as a band of threads. Code flags the small print, scores it 30 and proposes 960,000 VND after the customer's 20% share. The band stops at a gate until a reviewer approves. 960,000 VND is paid.](docs/images/claim-prompt-injection.gif)
 
-*Built from screenshots of the running system, with the model on a laptop without a GPU. Waiting time is cut: about 10 minutes to read the invoice, then a few more to assess it. The app is in Vietnamese. [Run the demo](docs/demo/README.md).*
+*Built from screenshots of the running system, with the model on a laptop without a GPU. Waiting time is cut: 11 minutes to read the invoice, then 2 to assess it. The app is in Vietnamese. [Run the demo](docs/demo/README.md).*
 
 ## What is proven
 
