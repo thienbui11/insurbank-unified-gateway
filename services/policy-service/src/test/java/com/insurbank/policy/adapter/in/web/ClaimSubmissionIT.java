@@ -6,6 +6,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -36,11 +37,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.authority.AuthorityUtils;
@@ -312,6 +315,22 @@ class ClaimSubmissionIT extends AbstractPolicyIT {
         mvc.perform(submit(policy, key(), PNG, APPROVE)).andExpect(status().isForbidden());
         String claimId = submitted(policy);
         mvc.perform(review(claimId, key(), "{\"decision\":\"REJECT\"}", SUBMIT)).andExpect(status().isForbidden());
+    }
+
+    /** HEAD: Spring trả lời bằng hàm xử lý GET, nên luật chỉ ghi GET sẽ để lọt nó xuống {@code authenticated()}. */
+    @ParameterizedTest
+    @CsvSource({"GET, ''", "HEAD, ''", "GET, /ocr", "HEAD, /ocr"})
+    @DisplayName("Thiếu scope hồ sơ thì không dò được hồ sơ có tồn tại, không kéo theo lần gọi AI nào")
+    void shouldRefuseReadingClaimWithoutClaimScope(String method, String resource) throws Exception {
+        String path = "/v1/claims/" + submitted(healthPolicy("ACTIVE")) + resource;
+
+        for (String scope : List.of("SCOPE_payments:collect", "SCOPE_claims:approve:auto")) {
+            mvc.perform(request(HttpMethod.valueOf(method), path)
+                            .with(jwt().authorities(new SimpleGrantedAuthority(scope))))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(request(HttpMethod.valueOf(method), path)).andExpect(status().isUnauthorized());
+        assertThat(STUBS.requests("GET", "/v1/ocr/jobs/")).isEmpty();
     }
 
     // ------------------------------------------------------------------ job: đồng thời, hạn giữ, lỗi
