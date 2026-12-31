@@ -40,6 +40,13 @@ public final class ClaimAssessmentJson {
             JsonNode fraud = node.path("fraud");
             List<String> clauses = new ArrayList<>();
             node.path("citedClauses").forEach(c -> clauses.add(c.asText()));
+            List<String> signals = new ArrayList<>();
+            for (JsonNode signal : fraud.path("signals")) {
+                String code = text(signal, "code");
+                if (code != null) {
+                    signals.add(code);
+                }
+            }
             return new Assessment(
                     UUID.fromString(required(node, "assessmentId")),
                     AssessmentDecision.valueOf(required(node, "decision")),
@@ -48,6 +55,7 @@ public final class ClaimAssessmentJson {
                     money(node, "approvedAmount", currency),
                     fraud.isObject() ? fraud.path("score").intValue() : null,
                     clauses,
+                    signals,
                     raw);
         } catch (JsonProcessingException | RuntimeException e) {
             throw new IllegalArgumentException("Báo cáo thẩm định sai hợp đồng: " + e.getMessage(), e);

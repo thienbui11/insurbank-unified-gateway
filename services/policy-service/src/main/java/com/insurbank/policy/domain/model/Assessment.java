@@ -15,6 +15,8 @@ import java.util.UUID;
  * @param covered phần thuộc phạm vi bảo hiểm sau loại trừ, trần, hạn mức: trần của người duyệt
  * @param approved số AI đề xuất chi; {@code null} khi AI tạm giữ (VD H5) hoặc không dùng được LLM
  * @param fraudScore {@code null} khi báo cáo không có phần gian lận
+ * @param signals mã tín hiệu gian lận theo thứ tự báo cáo, chỉ để người duyệt đọc: không luật nào ở đây dựa vào nó. Là
+ *     chuỗi chứ không phải enum, để tín hiệu mới của AI không làm hỏng việc đọc báo cáo
  */
 public record Assessment(
         UUID assessmentId,
@@ -24,12 +26,14 @@ public record Assessment(
         Money approved,
         Integer fraudScore,
         List<String> citedClauses,
+        List<String> signals,
         String rawJson) {
 
     public Assessment {
         Objects.requireNonNull(assessmentId, "assessmentId");
         Objects.requireNonNull(decision, "decision");
         citedClauses = List.copyOf(Objects.requireNonNull(citedClauses, "citedClauses"));
+        signals = List.copyOf(Objects.requireNonNull(signals, "signals"));
         Objects.requireNonNull(rawJson, "rawJson");
         if (fraudScore != null && (fraudScore < 0 || fraudScore > 100)) {
             throw new IllegalArgumentException("Fraud Score ngoài 0-100: " + fraudScore);

@@ -27,7 +27,7 @@ class ClaimSubmissionTest {
 
     private static Assessment approveAssessment() {
         return new Assessment(UUID.randomUUID(), AssessmentDecision.APPROVE, Money.of("100", "VND"),
-                Money.of("100", "VND"), Money.of("100", "VND"), 0, List.of("SK-4.3"), "{}");
+                Money.of("100", "VND"), Money.of("100", "VND"), 0, List.of("SK-4.3"), List.of(), "{}");
     }
 
     @Test
