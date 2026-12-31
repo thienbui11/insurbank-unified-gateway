@@ -8,7 +8,10 @@ import java.util.UUID;
 
 /**
  * Ảnh chụp lệnh chi trả cho client (schema {@code Disbursement} trong {@code contracts/openapi/payment.yaml}). Không có
- * token tài khoản nhận hay {@code customerRef} (G7), không có thông điệp lỗi chi tiết của ngân hàng.
+ * token tài khoản nhận hay {@code customerRef} (G7), không có thông điệp lỗi chi tiết của ngân hàng, không có người bấm
+ * chi lại.
+ *
+ * @param retryOf lệnh thất bại mà lệnh này chi lại, {@code null} nếu là lần chi đầu
  */
 public record DisbursementView(
         UUID id,
@@ -18,6 +21,7 @@ public record DisbursementView(
         Money amount,
         String bankReference,
         String failureCode,
+        UUID retryOf,
         Instant createdAt,
         Instant completedAt) {
 
@@ -30,6 +34,7 @@ public record DisbursementView(
                 d.amount(),
                 d.bankReference(),
                 d.failureCode(),
+                d.retryOf(),
                 d.createdAt(),
                 d.completedAt());
     }

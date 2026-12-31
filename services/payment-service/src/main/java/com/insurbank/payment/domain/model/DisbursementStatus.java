@@ -5,14 +5,14 @@ import java.util.Set;
 
 /**
  * Trạng thái lệnh chi bồi thường, khớp {@code CHECK} trong V8__disbursement.sql. Cùng máy trạng thái với
- * {@link PaymentStatus} (ADR-0007) nhưng là enum riêng: lệnh chi không có khái niệm "còn hiệu lực theo kỳ phí", mỗi
- * claim chỉ có đúng một lệnh chi suốt đời (unique {@code claim:{claimId}}).
+ * {@link PaymentStatus} (ADR-0007) nhưng là enum riêng: "còn hiệu lực" ở đây là khác {@code FAILED}, tính theo claim
+ * (V11, ADR-0023), còn payment tính theo kỳ phí.
  *
  * <ul>
  *   <li>{@code PENDING}: đã ghi ý định, chắc chắn CHƯA gọi ngân hàng.</li>
  *   <li>{@code PROCESSING}: có thể đã gọi ngân hàng.</li>
  *   <li>{@code UNKNOWN}: gọi ngân hàng không có câu trả lời chắc chắn. Không tự gửi lại, chờ đối soát.</li>
- *   <li>{@code SUCCEEDED}, {@code FAILED}: trạng thái cuối.</li>
+ *   <li>{@code SUCCEEDED}, {@code FAILED}: trạng thái cuối. Chi lại một lệnh {@code FAILED} là tạo lệnh mới.</li>
  * </ul>
  */
 public enum DisbursementStatus {

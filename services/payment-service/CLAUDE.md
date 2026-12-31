@@ -75,11 +75,28 @@ Thiết kế: [`docs/plans/2026-12-18-claim-payout-week9-design.md`](../../docs/
 | Test | `DisbursementTest`, `ExecuteDisbursementServiceTest`, `ClaimApprovedConsumerTest`, `ExecuteDisbursementIT` (10 luồng cùng sự kiện, 10 sự kiện cùng claim, tài khoản khóa, CHECK), `DisbursementBankTimeoutIT`, `ClaimApprovedConsumerIT` |
 
 - Luồng: đọc theo `claim:{claimId}` → TX1 (inbox + INSERT `disbursement` `PENDING → PROCESSING`) → `credit` ngoài transaction → TX2 (`SUCCEEDED` / `FAILED` / `UNKNOWN`).
-- **Không Redis lock**: chống chi trùng bằng inbox, unique `uq_disbursement_idempotency` và ngân hàng idempotent theo `external_ref`.
-- `insertIfAbsent` dùng `ON CONFLICT (idempotency_key) DO NOTHING` chứ không bắt lỗi trùng khóa: lỗi ràng buộc hủy cả TX1 (mất dòng inbox).
-- Lệnh chi đã có ở bất kỳ trạng thái nào (kể cả `PROCESSING`, `UNKNOWN`, `FAILED`) thì không gọi ngân hàng lại. `FAILED` không tự tạo lệnh mới (khác payment): chi lại là thủ tục có người duyệt.
+- **Không Redis lock**: chống chi trùng bằng inbox, hai unique index (`uq_disbursement_idempotency`, `uq_disbursement_active_per_claim`) và ngân hàng idempotent theo `external_ref`.
+- `insertIfAbsent` dùng `ON CONFLICT DO NOTHING` **không nêu cột**, chứ không bắt lỗi trùng khóa: lỗi ràng buộc hủy cả TX1 (mất dòng inbox). Nêu một index thì hai luồng chèn cùng lúc gặp lỗi trùng khóa hoặc deadlock ở index kia.
+- Lệnh chi đã có ở bất kỳ trạng thái nào (kể cả `PROCESSING`, `UNKNOWN`, `FAILED`) thì sự kiện giao lại không gọi ngân hàng nữa. `FAILED` không tự tạo lệnh mới: phải có người duyệt bấm chi lại (mục dưới).
 - Payment chi đúng `approvedAmount` Policy đã chốt. Command từ chối quyết định khác `APPROVE`/`PARTIAL` và Fraud Score ngoài `[0, 60)` → consumer ném `InvalidMessageException` → DLT.
 - Không phát sự kiện kết quả (chưa có `ClaimPaid`).
+
+### Chi lại khoản thất bại (ADR-0023)
+
+| Thành phần | File |
+| --- | --- |
+| Domain | `Disbursement.retry(id, requestedBy, now)` (chỉ nhận `FAILED`), `retryKeyOf`, `DisbursementNotRetryableException` |
+| Use case | `RetryDisbursementUseCase` → `application/service/RetryDisbursementService.java`; `BankCreditStep` (gọi ngân hàng + TX2) dùng chung với lần chi đầu |
+| API | `POST /v1/disbursements/{id}/retry`, scope `claims:approve`, luật riêng trong `SecurityConfig` (thiếu nó thì mọi token hợp lệ chi lại được) |
+| Migration | `V11__disbursement_retry.sql`: `retry_of`, `requested_by`, `uq_disbursement_active_per_claim`, hai index đọc |
+| Giám sát | Gauge `payment.disbursement.failed.unresolved`, cảnh báo `ClaimPayoutFailed` |
+| Test | `RetryDisbursementServiceTest`, `RetryDisbursementIT` (50 luồng), `DisbursementConstraintsIT`, `RetryDisbursementApiIT`, `FailedPayoutMetricsIT`, `ManualPayoutRunbookIT`, e2e `ClaimPayoutEndToEndIT` (hai pod) |
+
+- Mỗi lần chi lại là một dòng mới, khóa `retry:{id lệnh thất bại}`, `id` mới (= `external_ref`). Không bao giờ mở lại hay sửa dòng `FAILED`.
+- `UNKNOWN`, `PROCESSING` không chi lại được (409): tiền có thể đã đi, chờ đối soát.
+- Bấm lại nhận đúng lệnh đã có (`Idempotent-Replayed: true`). 201 khi lệnh đã có kết quả cuối, 202 khi chưa.
+- Không trả `requested_by` ra API, không ghi nó vào log hay nhãn số liệu.
+- **Câu SQL chi tay nằm trong `docs/runbook-alerts.md`**, `ManualPayoutRunbookIT` đọc và chạy chính câu đó. Đổi bảng `disbursement` thì sửa cả runbook.
 
 ### Đối soát lệnh chi (Tuần 9, PR 9c)
 
@@ -104,7 +121,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 | --- | --- |
 | Đặc trưng hành vi | `domain/model/BehaviorFeatures` (công thức), `AccountActivity`; `GetBehaviorFeaturesQuery` → `GetBehaviorFeaturesService` (không transaction) |
 | Port ra | `AccountActivityPort` (lịch sử tài khoản đã lọc), hiện thực `MockAccountActivityAdapter` (`@Profile local/test`, đọc `mock_core_bank`) |
-| API | `AccountController`: `GET /v1/accounts/{accountRef}/behavior-features?asOf=` (scope `accounts:behavior:read`); `DisbursementController`: `GET /v1/disbursements?claimId=` (scope `claims:submit` hoặc `claims:approve`) |
+| API | `AccountController`: `GET /v1/accounts/{accountRef}/behavior-features?asOf=` (scope `accounts:behavior:read`); `DisbursementController`: `GET /v1/disbursements?claimId=` (scope `claims:submit` hoặc `claims:approve`), mọi lần chi của hồ sơ, mới nhất trước |
 | Migration | `db/migration-local/V10__mock_core_bank_account_opened.sql`: `account.opened_on` |
 | Test | `BehaviorFeaturesTest`, `GetBehaviorFeaturesServiceTest`, `ClaimSupportApiIT` (sổ cái H5 → 39 / 0 / true, biên cửa sổ theo giờ Việt Nam) |
 | Seed demo | `DemoSeedIT` nạp chính `mock-data/seed/payment_seed.sql`: đặc trưng hành vi của 6 ca demo tại ngày sự cố (chỉ H5 bất thường), mọi tài khoản demo `ACTIVE`, số dư khớp sổ cái, chạy lại không nhân đôi. Sửa seed thì chạy test này (CI Payment chạy cả khi file seed đổi) |
@@ -146,8 +163,8 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Migration
 
-- `db/migration`: V1-V4, V6-V8 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập, V9 lệnh ghi có của ngân hàng giả lập, V10 ngày mở tài khoản (`opened_on`, cho đặc trưng hành vi).
-- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V11** (V9, V10 đã dùng ở `db/migration-local`, Flyway gộp hai location nên version không được trùng).
+- `db/migration`: V1-V4, V6-V8, V11 (bất biến khi đã lên `main`). `db/migration-local`: V5 ngân hàng giả lập, V9 lệnh ghi có của ngân hàng giả lập, V10 ngày mở tài khoản (`opened_on`, cho đặc trưng hành vi).
+- V6 (index cho job dọn) và V7 (`ix_payment_schedule`) dùng `CREATE INDEX CONCURRENTLY`: Flyway tự chạy ngoài transaction, nên file đó chỉ chứa câu CONCURRENTLY. **Bắt buộc** `spring.flyway.postgresql.transactional-lock: false`; để mặc định thì Flyway giữ một transaction mở làm khóa và CONCURRENTLY chờ nó mãi (migrate treo, không báo lỗi). Migration production tiếp theo là **V12** (V9, V10 đã dùng ở `db/migration-local`, Flyway gộp hai location nên version không được trùng).
 - `config/MigrateDatabase` chỉ chạy Flyway rồi thoát: Job trên Kubernetes chạy nó trước khi thay pod (ADR-0021). Trong cụm, pod tắt Flyway (`SPRING_FLYWAY_ENABLED=false`); chạy ở máy hay Compose thì service vẫn tự migrate khi khởi động.
 - Test Testcontainers cần profile `test` có `spring.flyway.locations: classpath:db/migration,classpath:db/migration-local` (tạo `application-test.yml` khi viết IT đầu tiên).
 

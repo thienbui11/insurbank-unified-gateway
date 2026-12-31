@@ -1,5 +1,6 @@
 package com.insurbank.payment.domain.model;
 
+import com.insurbank.payment.domain.exception.DisbursementNotRetryableException;
 import com.insurbank.payment.domain.exception.InvalidDisbursementTransitionException;
 import java.time.Duration;
 import java.time.Instant;
@@ -15,15 +16,23 @@ import java.util.UUID;
  * {@code completedAt}), nên adapter không dựng được một lệnh chi sai.
  *
  * <p>{@code id} (UUIDv7) đồng thời là {@code external_ref} gửi ngân hàng: ngân hàng idempotent theo nó, là lớp thứ ba
- * chống chi trùng sau inbox và unique {@code claim:{claimId}}.
+ * chống chi trùng sau inbox và hai unique index ở DB.
  *
- * @param sourceEventId {@code ClaimApproved.eventId} đã tạo ra lệnh chi, để truy vết
+ * <p>Mỗi claim có tối đa một lệnh chi <b>chưa thất bại</b> (V11, ADR-0023). Lệnh {@code FAILED} được chi lại bằng một
+ * lệnh mới ({@link #retry}), không mở lại lệnh cũ: ngân hàng nhận diện lệnh theo {@code id}, gửi lại mã cũ chỉ nhận lại
+ * lời từ chối cũ.
+ *
+ * @param sourceEventId {@code ClaimApproved.eventId} đã tạo ra lệnh chi đầu tiên, để truy vết
+ * @param retryOf lệnh {@code FAILED} mà lệnh này chi lại, {@code null} nếu là lần chi đầu
+ * @param requestedBy {@code sub} của người bấm chi lại, {@code null} nếu là lần chi đầu (tự động)
  * @param version giá trị optimistic lock đọc từ DB, {@code null} khi chưa lưu
  */
 public record Disbursement(
         UUID id,
         ClaimPayout payout,
         UUID sourceEventId,
+        UUID retryOf,
+        String requestedBy,
         DisbursementStatus status,
         String bankReference,
         String failureCode,
@@ -42,7 +51,11 @@ public record Disbursement(
 
     public static final int MAX_FAILURE_MESSAGE_LENGTH = 500;
 
+    /** {@code payment.disbursement.requested_by VARCHAR(64)}. */
+    public static final int MAX_REQUESTED_BY_LENGTH = 64;
+
     private static final String IDEMPOTENCY_PREFIX = "claim:";
+    private static final String RETRY_PREFIX = "retry:";
 
     public Disbursement {
         Objects.requireNonNull(id, "id");
@@ -51,6 +64,9 @@ public record Disbursement(
         Objects.requireNonNull(status, "status");
         Objects.requireNonNull(createdAt, "createdAt");
         Objects.requireNonNull(updatedAt, "updatedAt");
+        if ((retryOf == null) != (requestedBy == null)) {
+            throw new IllegalStateException("requestedBy chỉ có ở lệnh chi lại (ck_disbursement_requested_by)");
+        }
         if ((status == DisbursementStatus.SUCCEEDED) != (bankReference != null)) {
             throw new IllegalStateException("bankReference chỉ có ở SUCCEEDED (ck_disbursement_succeeded_ref)");
         }
@@ -62,15 +78,39 @@ public record Disbursement(
         }
     }
 
-    /** Khóa idempotency nghiệp vụ (ADR-0006): mỗi claim chỉ có một lệnh chi, dù sự kiện được giao bao nhiêu lần. */
+    /** Khóa của lần chi đầu (ADR-0006): mỗi claim chỉ có một, dù sự kiện được giao bao nhiêu lần. */
     public static String idempotencyKeyOf(String claimId) {
         return IDEMPOTENCY_PREFIX + claimId;
+    }
+
+    /** Khóa của lệnh chi lại (ADR-0023): một lệnh thất bại chỉ sinh một lệnh chi lại, dù bao nhiêu người cùng bấm. */
+    public static String retryKeyOf(UUID failedId) {
+        return RETRY_PREFIX + failedId;
     }
 
     /** Lệnh chi mới ở {@code PENDING}: ghi ý định trước khi chạm vào tiền. */
     public static Disbursement initiate(UUID id, ClaimPayout payout, UUID sourceEventId, Instant now) {
         return new Disbursement(
-                id, payout, sourceEventId, DisbursementStatus.PENDING, null, null, null, null, now, now, null);
+                id, payout, sourceEventId, null, null, DisbursementStatus.PENDING, null, null, null, null, now, now, null);
+    }
+
+    /**
+     * Lệnh mới ở {@code PENDING} chi lại lệnh {@code FAILED} này: cùng hồ sơ, tài khoản và số tiền, nên người bấm không
+     * đổi được tiền đi đâu hay bao nhiêu. Hạn hiệu lực tính lại từ {@code now}.
+     *
+     * @throws DisbursementNotRetryableException lệnh chưa {@code FAILED}: tiền đã đi, hoặc có thể đã đi
+     */
+    public Disbursement retry(UUID newId, String requestedBy, Instant now) {
+        if (status != DisbursementStatus.FAILED) {
+            throw new DisbursementNotRetryableException(id, status);
+        }
+        requireText(requestedBy, "requestedBy");
+        if (requestedBy.length() > MAX_REQUESTED_BY_LENGTH) {
+            throw new IllegalArgumentException("requestedBy dài hơn " + MAX_REQUESTED_BY_LENGTH + " ký tự");
+        }
+        return new Disbursement(
+                newId, payout, sourceEventId, id, requestedBy, DisbursementStatus.PENDING, null, null, null, null, now,
+                now, null);
     }
 
     // ------------------------------------------------------------------ chuyển trạng thái
@@ -111,6 +151,8 @@ public record Disbursement(
                 id,
                 payout,
                 sourceEventId,
+                retryOf,
+                requestedBy,
                 target,
                 newBankReference,
                 newFailureCode,
@@ -124,7 +166,7 @@ public record Disbursement(
     // ------------------------------------------------------------------ truy cập
 
     public String idempotencyKey() {
-        return idempotencyKeyOf(payout.claimId());
+        return retryOf == null ? idempotencyKeyOf(payout.claimId()) : retryKeyOf(retryOf);
     }
 
     public String claimId() {
@@ -154,6 +196,8 @@ public record Disbursement(
                 id,
                 payout,
                 sourceEventId,
+                retryOf,
+                requestedBy,
                 status,
                 bankReference,
                 failureCode,
@@ -164,11 +208,11 @@ public record Disbursement(
                 completedAt);
     }
 
-    /** Không in token tài khoản ra log (G7). */
+    /** Không in token tài khoản, cũng không in người bấm chi lại ra log (G7). */
     @Override
     public String toString() {
-        return "Disbursement[id=" + id + ", claimId=" + payout.claimId() + ", status=" + status + ", amount="
-                + payout.amount() + ", version=" + version + "]";
+        return "Disbursement[id=" + id + ", claimId=" + payout.claimId() + ", retryOf=" + retryOf + ", status="
+                + status + ", amount=" + payout.amount() + ", version=" + version + "]";
     }
 
     private static void requireText(String value, String name) {

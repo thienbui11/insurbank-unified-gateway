@@ -75,7 +75,7 @@ Chạy demo đủ luồng (Keycloak, 3 service, Gateway, trang web): `docs/demo/
 ## Quy ước dữ liệu (ADR-0008, G1-G7)
 
 - **Flyway** quản lý schema, `ddl-auto: validate`. Migration đã có trên `main` là **bất biến**: muốn đổi thì tạo version mới.
-- Payment: `V5`, `V9`, `V10` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`: tài khoản và sổ cái, lệnh ghi có, ngày mở tài khoản). Migration production tiếp theo của Payment là **`V11`** (V6, V7 là index tạo bằng `CONCURRENTLY`, V8 là bảng `disbursement`); không dùng lại V5, V9, V10 vì Flyway gộp hai location nên version không được trùng.
+- Payment: `V5`, `V9`, `V10` nằm ở `db/migration-local` (ngân hàng giả lập, chỉ profile `local`/`test`: tài khoản và sổ cái, lệnh ghi có, ngày mở tài khoản). Migration production tiếp theo của Payment là **`V12`** (V6, V7 là index tạo bằng `CONCURRENTLY`, V8 là bảng `disbursement`, V11 là chi lại, ADR-0023); không dùng lại V5, V9, V10 vì Flyway gộp hai location nên version không được trùng.
 - Policy: chỉ có `db/migration`; V6 là hồ sơ nộp qua web (`claim_submission`), V7 là dấu vân tay hóa đơn (một hóa đơn một lần chi, ADR-0017), V8 là ràng buộc bốn mắt (một người không chi được hồ sơ một mình, ADR-0022). Migration tiếp theo: **`V9`**.
 - Migration mới phải chạy được với **bản code liền trước** (lúc thay pod, và sau khi quay lui): bỏ hay đổi tên cột cần hai lần phát hành (ADR-0021).
 - Khóa chính **UUIDv7 sinh ở ứng dụng** (qua port `IdGenerator`), không `UUID.randomUUID()`, không `SERIAL`.
@@ -107,7 +107,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - **Self-invocation**: gọi method `@Transactional` trong cùng class sẽ KHÔNG mở transaction. Hai transaction ngắn dùng `TransactionTemplate` hoặc tách bean.
 - Constructor injection (`final` field), không `@Autowired` trên field. Không Lombok trong `domain`.
 - Lỗi HTTP theo RFC 9457 `ProblemDetail` (`type` = `https://insurbank.dev/problems/<ma-loi>`), không lộ stack trace hay SQL.
-- Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client.
+- Endpoint thay đổi tiền **bắt buộc** header `Idempotency-Key`; `client_id` lấy từ JWT (`azp`/`sub`), không tin header client. Ngoại lệ duy nhất: `POST /v1/disbursements/{id}/retry`, id của lệnh thất bại đã là khóa (ADR-0023).
 - Kafka: key = `policyId`; header `event_id`, `traceparent`, `correlation_id`; consumer `enable-auto-commit: false`. Listener chạy luồng thường, không luồng ảo (`KafkaConsumerConfig`): trên Java 21 luồng ảo bị ghim trong Kafka client có thể làm đứng cả pod.
 - `KafkaConsumerConfig` chỉ được có **một** bean `ContainerCustomizer`: Spring Boot lấy bằng `getIfUnique()`, thêm bean thứ hai thì nó bỏ qua cả hai và listener quay lại luồng ảo. Muốn thêm tùy chỉnh thì sửa bean `listenerContainerCustomizer`.
 - Đổi tên hoặc bỏ một số liệu, hay một giá trị nhãn mà rule lọc theo, thì sửa rule và dashboard ở `infra/observability` cùng PR (`MonitoringContractIT` kiểm; AI Service: `test_monitoring_contract.py`). Dùng số liệu có tiền tố mới thì thêm vào `OWNERS` trong `infra/observability/check.py` và `OWNED_PREFIXES` của test tương ứng. Nhãn chỉ nhận giá trị từ tập đóng, không có định danh khách hàng, hợp đồng, claim, hóa đơn.
@@ -122,7 +122,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 
 - `*Test`: unit test, JUnit 5 + AssertJ (+ Mockito cho port), **không** khởi động Spring, không Docker. Chạy ở `mvn test` và hook Stop.
 - `*IT`: integration test với Testcontainers (`@ServiceConnection`, PostgreSQL 16, Kafka), chạy bằng failsafe ở `mvn verify` và CI.
-- `tests/e2e`: kịch bản xuyên service (thu bình thường, thu lại sau thiếu số dư, mất phản hồi ngân hàng → đối soát, chi bồi thường, hồ sơ nộp qua web H1/H5). Đổi luồng thu phí hay hồ sơ, hợp đồng Avro, client AI/Payment hay cấu hình Kafka thì chạy `make e2e`. Rút ngắn thời gian bằng tham số dòng lệnh, không sửa code service vì test.
+- `tests/e2e`: kịch bản xuyên service (thu bình thường, thu lại sau thiếu số dư, mất phản hồi ngân hàng → đối soát, chi bồi thường, chi lại khoản thất bại, hồ sơ nộp qua web H1/H5). Đổi luồng thu phí hay hồ sơ, hợp đồng Avro, client AI/Payment hay cấu hình Kafka thì chạy `make e2e`. Rút ngắn thời gian bằng tham số dòng lệnh, không sửa code service vì test.
 - Mỗi bất biến tiền phải có test chứng minh, đặc biệt **test đồng thời** (VD 50 luồng cùng trừ một kỳ phí → đúng 1 payment `SUCCEEDED`, số dư trừ đúng một lần).
 - Tên test mô tả hành vi: `shouldRejectSecondActivePaymentForSameInstallment`. Có thể thêm `@DisplayName` tiếng Việt.
 - Python: `pytest`, marker `integration` (Docker) và `evals` (LLM thật) bị loại khỏi lần chạy mặc định.

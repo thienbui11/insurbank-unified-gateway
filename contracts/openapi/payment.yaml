@@ -3,13 +3,16 @@ info:
   title: InsurBank Payment Service API
   version: 0.1.0
   description: |
-    Thu phí bảo hiểm và chi bồi thường. Mọi lệnh tạo giao dịch bắt buộc header `Idempotency-Key` (ADR-0006).
+    Thu phí bảo hiểm và chi bồi thường. Mọi lệnh tạo giao dịch bắt buộc header `Idempotency-Key` (ADR-0006), trừ
+    `POST /v1/disbursements/{disbursementId}/retry` (ADR-0023): id của lệnh thất bại trong đường dẫn đã là khóa, và chặn
+    được cả hai người khác nhau cùng bấm, điều mà khóa do client tự sinh không làm được.
     Lỗi trả về theo RFC 9457 (`application/problem+json`).
 
     Phân quyền theo scope trong JWT (Keycloak chỉ cấp scope qua vai trò): `/v1/payments` và `/v1/payments/{paymentId}`
     cần `payments:collect` (vai trò `payments-collector`, tách khỏi vai trò bồi thường);
     `/v1/accounts/{accountRef}/behavior-features` cần `accounts:behavior:read` (chỉ client `policy-service`);
-    `GET /v1/disbursements` cần `claims:submit` hoặc `claims:approve`.
+    `GET /v1/disbursements` cần `claims:submit` hoặc `claims:approve`;
+    `POST /v1/disbursements/{disbursementId}/retry` cần `claims:approve`.
 servers:
   - url: http://localhost:8080/payment
     description: Qua API Gateway (local)
@@ -165,8 +168,11 @@ paths:
   /v1/disbursements:
     get:
       operationId: listDisbursements
-      summary: Lệnh chi bồi thường của một hồ sơ (0 hoặc 1 phần tử)
+      summary: Mọi lần chi bồi thường của một hồ sơ, mới nhất trước
       description: |
+        Phần tử đầu là tình trạng hiện tại. Nhiều phần tử khi lần chi trước thất bại và đã được chi lại (`retryOf`); mỗi
+        hồ sơ có tối đa một lệnh chưa `FAILED`.
+
         "Chưa có lệnh chi" là trạng thái bình thường (chưa duyệt, hoặc `ClaimApproved` đang trên Kafka) nên trả
         `items` rỗng thay vì 404. Không có tài khoản nhận.
       parameters:
@@ -185,7 +191,6 @@ paths:
                 properties:
                   items:
                     type: array
-                    maxItems: 1
                     items: { $ref: '#/components/schemas/Disbursement' }
         '400':
           description: Thiếu hoặc sai `claimId` (`INVALID_CLAIM_ID`)
@@ -196,6 +201,61 @@ paths:
           description: Thiếu hoặc sai JWT
         '403':
           description: Token không có scope `claims:submit` hay `claims:approve`
+  /v1/disbursements/{disbursementId}/retry:
+    post:
+      operationId: retryDisbursement
+      summary: Chi lại một lệnh chi bồi thường đã thất bại
+      description: |
+        Tạo một lệnh chi mới, cùng hồ sơ, tài khoản nhận và số tiền với lệnh `FAILED` (ADR-0023). Không có body: người gọi
+        không đổi được tiền đi đâu hay bao nhiêu.
+
+        Không dùng `Idempotency-Key`. Một lệnh thất bại chỉ sinh một lệnh chi lại: gọi lại, hoặc nhiều người cùng gọi, đều
+        nhận lệnh đó với `Idempotent-Replayed: true` và ngân hàng không bị gọi thêm. Lần chi lại cũng thất bại thì chi lại
+        từ id của lệnh mới nhất.
+      parameters:
+        - name: disbursementId
+          in: path
+          required: true
+          description: Id của lệnh chi đã `FAILED`
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Lệnh chi lại đã có kết quả cuối (`SUCCEEDED` hoặc `FAILED`), kể cả khi trả lại lệnh đã có
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Disbursement' }
+        '202':
+          description: |
+            Chưa có kết quả cuối (`UNKNOWN`, hoặc `PROCESSING` khi người khác vừa bấm), job đối soát sẽ chốt (ADR-0012);
+            tra lại bằng `GET /v1/disbursements?claimId=`
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Disbursement' }
+        '400':
+          description: Id không phải UUID, hoặc token không có `sub` dùng được (`INVALID_CLIENT`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          description: Thiếu hoặc sai JWT
+        '403':
+          description: Token không có scope `claims:approve`. Không tạo lệnh chi.
+        '404':
+          description: Không có lệnh chi này (`DISBURSEMENT_NOT_FOUND`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: |
+            Lệnh chưa thất bại nên không chi lại. `CLAIM_ALREADY_PAID`: đã `SUCCEEDED`. `PAYOUT_IN_PROGRESS`: chưa có kết
+            quả cuối, tiền có thể đã đi, chờ đối soát.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/customers/{customerRef}/transaction-summary:
     get:
       operationId: getTransactionSummary
@@ -225,7 +285,7 @@ components:
       description: /v1/payments/{paymentId}
       schema: { type: string }
     IdempotentReplayed:
-      description: true nếu response được trả lại từ lần xử lý trước cùng Idempotency-Key
+      description: true nếu response là của lần xử lý trước (cùng Idempotency-Key, hoặc cùng lệnh thất bại khi chi lại)
       schema: { type: boolean }
   parameters:
     IdempotencyKey:
@@ -291,6 +351,10 @@ components:
         amount: { $ref: '#/components/schemas/Money' }
         bankReference: { type: [string, 'null'], description: Có khi `SUCCEEDED`. }
         failureCode: { type: [string, 'null'], examples: [ACCOUNT_BLOCKED, BANK_NOT_RECEIVED] }
+        retryOf:
+          type: [string, 'null']
+          format: uuid
+          description: Id của lệnh thất bại mà lệnh này chi lại; null ở lần chi đầu.
         createdAt: { type: string, format: date-time }
         completedAt: { type: [string, 'null'], format: date-time }
     TransactionSummary:

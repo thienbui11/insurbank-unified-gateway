@@ -6,6 +6,7 @@ on:
     paths:
       - "services/payment-service/**"
       - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
+      - "docs/runbook-alerts.md"          # ManualPayoutRunbookIT chạy câu SQL chi tay trong runbook
       - "contracts/events/**"
       - "mock-data/seed/payment_seed.sql"
       - "infra/docker/**"                 # job image khởi động service bằng Compose
@@ -18,6 +19,7 @@ on:
     paths:
       - "services/payment-service/**"
       - "infra/observability/**"          # MonitoringContractIT đọc rule và dashboard
+      - "docs/runbook-alerts.md"          # ManualPayoutRunbookIT chạy câu SQL chi tay trong runbook
       - "contracts/events/**"
       - "mock-data/seed/payment_seed.sql"
       - "infra/docker/**"                 # job image khởi động service bằng Compose
