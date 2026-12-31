@@ -3,6 +3,7 @@ package com.insurbank.policy.application.port.out;
 import com.insurbank.policy.domain.model.ClaimSubmission;
 import com.insurbank.policy.domain.model.ClaimSubmissionStatus;
 import com.insurbank.policy.domain.model.Money;
+import com.insurbank.policy.domain.model.ReviewQueue;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
@@ -20,6 +21,12 @@ public interface ClaimSubmissionPersistencePort {
 
     /** Hồ sơ đã được người duyệt quyết định bằng khóa idempotency này (của client này). */
     Optional<ClaimSubmission> findSubmissionByReviewKey(String clientId, String idempotencyKey);
+
+    /**
+     * Hồ sơ {@code AWAITING_REVIEW}: của người khác nộp trước, của {@code reviewer} tự nộp xuống cuối, trong mỗi nhóm nộp
+     * sớm nhất trước. Trả tối đa {@code limit} hồ sơ, hai con số vẫn đếm đủ.
+     */
+    ReviewQueue findAwaitingReview(String reviewer, int limit);
 
     /** {@code SELECT ... FOR UPDATE} tới hết transaction hiện tại (đường người duyệt). */
     Optional<ClaimSubmission> lockSubmission(String claimId);

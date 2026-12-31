@@ -23,6 +23,7 @@ import com.insurbank.policy.domain.model.PolicyCoverage;
 import com.insurbank.policy.domain.model.PolicyStatusChange;
 import com.insurbank.policy.domain.model.PolicyTransition;
 import com.insurbank.policy.domain.model.PremiumSchedule;
+import com.insurbank.policy.domain.model.ReviewQueue;
 import com.insurbank.policy.domain.model.RequestKey;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -332,6 +333,11 @@ final class InMemoryPolicyStore
                 .filter(s -> s.reviewKey() != null && s.reviewKey().clientId().equals(clientId)
                         && s.reviewKey().idempotencyKey().equals(idempotencyKey))
                 .findFirst();
+    }
+
+    @Override
+    public ReviewQueue findAwaitingReview(String reviewer, int limit) {
+        throw new UnsupportedOperationException("Hàng chờ là một câu SQL: kiểm bằng ReviewQueueIT");
     }
 
     @Override

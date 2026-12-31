@@ -12,12 +12,14 @@ import com.insurbank.policy.domain.model.InvoiceFingerprint;
 import com.insurbank.policy.domain.model.InvoiceIdentity;
 import com.insurbank.policy.domain.model.InvoiceType;
 import com.insurbank.policy.domain.model.RequestKey;
+import com.insurbank.policy.domain.model.ReviewQueue;
 import com.insurbank.policy.domain.model.SubmissionRejection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -47,6 +49,23 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
             """;
 
     private static final String SELECT = "SELECT " + COLUMNS + " FROM policy.claim_submission ";
+
+    /**
+     * Một câu lệnh cho cả danh sách lẫn hai con số, nên chúng luôn cùng một thời điểm ({@code count(*) OVER ()} đếm trước
+     * {@code LIMIT}). Truy vấn con tra hóa đơn trùng chỉ chạy cho các dòng trả về, và trả tối đa một dòng nhờ
+     * {@code uq_claim_approved_per_invoice}. Index một phần {@code ix_claim_submission_awaiting} phục vụ điều kiện trạng thái.
+     */
+    private static final String AWAITING_REVIEW = "SELECT " + COLUMNS + """
+            , (SELECT c.claim_id FROM policy.claim c
+               WHERE c.invoice_fingerprint = claim_submission.invoice_fingerprint
+                 AND c.status = 'APPROVED' AND c.claim_id <> claim_submission.claim_id) AS duplicate_of,
+            count(*) OVER () AS total,
+            count(*) FILTER (WHERE submitted_by <> ?) OVER () AS decidable
+            FROM policy.claim_submission
+            WHERE status = 'AWAITING_REVIEW'
+            ORDER BY (submitted_by = ?), created_at, id
+            LIMIT ?
+            """;
 
     private static final String INSERT = """
             INSERT INTO policy.claim_submission
@@ -215,6 +234,21 @@ class JdbcClaimSubmissionPersistenceAdapter implements ClaimSubmissionPersistenc
                 change.amount() == null ? null : change.amount().currencyCode(),
                 change.changedBy(),
                 ts(saved.updatedAt()));
+    }
+
+    @Override
+    public ReviewQueue findAwaitingReview(String reviewer, int limit) {
+        return jdbc.query(AWAITING_REVIEW, rs -> {
+            List<ReviewQueue.Waiting> items = new ArrayList<>();
+            int total = 0;
+            int decidable = 0;
+            while (rs.next()) {
+                total = rs.getInt("total");
+                decidable = rs.getInt("decidable");
+                items.add(new ReviewQueue.Waiting(toSubmission(rs, items.size()), rs.getString("duplicate_of")));
+            }
+            return new ReviewQueue(total, decidable, items);
+        }, reviewer, reviewer, limit);
     }
 
     private Optional<ClaimSubmission> first(String sql, Object... args) {

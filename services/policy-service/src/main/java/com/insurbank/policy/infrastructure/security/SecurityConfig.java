@@ -35,6 +35,10 @@ class SecurityConfig {
                         // Hồ sơ nộp qua web (Tuần 10): người nhập nộp, người duyệt quyết định
                         .requestMatchers(HttpMethod.POST, "/v1/claims")
                         .hasAuthority("SCOPE_claims:submit")
+                        // Hàng chờ duyệt: chỉ người duyệt. Không ghi phương thức vì Spring trả lời HEAD bằng hàm xử lý
+                        // GET; luật chỉ ghi GET thì HEAD lọt xuống anyRequest(). Phải đứng sau luật POST ở trên
+                        .requestMatchers("/v1/claims")
+                        .hasAuthority("SCOPE_claims:approve")
                         .requestMatchers(HttpMethod.POST, "/v1/claims/*/review")
                         .hasAuthority("SCOPE_claims:approve")
                         // Công cụ nội bộ: nhân viên có một trong hai quyền xem được mọi hồ sơ (chưa giới hạn người nộp)
