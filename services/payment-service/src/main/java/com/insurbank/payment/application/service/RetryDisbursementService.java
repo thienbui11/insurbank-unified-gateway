@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.transaction.support.TransactionOperations;
 
 /**
@@ -81,12 +82,17 @@ public class RetryDisbursementService implements RetryDisbursementUseCase {
                             ? Reason.CLAIM_ALREADY_PAID
                             : Reason.PAYOUT_IN_PROGRESS);
         }
-        if (before.earlierRetry().isPresent()) {
-            return replay(failed, before.earlierRetry().get());
+        // Log của lượt này và lời gọi ngân hàng lần theo được bằng mã hồ sơ, như lần chi đầu
+        try (MDC.MDCCloseable ignored = MDC.putCloseable("correlation_id", failed.claimId())) {
+            return before.earlierRetry()
+                    .map(existing -> replay(failed, existing))
+                    .orElseGet(() -> creditAgain(failed, command.requestedBy()));
         }
+    }
 
+    private RetryDisbursementResult creditAgain(Disbursement failed, String requestedBy) {
         // Bước 1 (TX1): ghi ý định trước khi chạm vào tiền
-        Started started = tx.execute(s -> start(failed, command.requestedBy()));
+        Started started = tx.execute(s -> start(failed, requestedBy));
         if (started.alreadyHandled()) {
             return replay(failed, started.disbursement());
         }

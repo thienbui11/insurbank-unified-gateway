@@ -26,11 +26,13 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.MDC;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -94,6 +96,23 @@ class ReconcileDisbursementsServiceTest {
         Disbursement saved = captureUpdate(DisbursementStatus.PROCESSING);
         assertThat(saved.status()).isEqualTo(DisbursementStatus.FAILED);
         assertThat(saved.failureCode()).isEqualTo("ACCOUNT_BLOCKED");
+    }
+
+    @Test
+    @DisplayName("Mỗi lệnh chi được đối soát dưới mã hồ sơ của nó; xong lượt thì log không còn mang mã")
+    void shouldReconcileUnderClaimId() {
+        Disbursement unknown = unknown(1);
+        givenCandidates(unknown);
+        AtomicReference<String> duringBankCall = new AtomicReference<>();
+        when(coreBank.inquireCredit(unknown.id())).thenAnswer(call -> {
+            duringBankCall.set(MDC.get("correlation_id"));
+            return new CreditInquiry.Credited("MCB-C-0042");
+        });
+
+        service(CERTAIN_AFTER).reconcileStuckDisbursements();
+
+        assertThat(duringBankCall).hasValue(unknown.claimId());
+        assertThat(MDC.get("correlation_id")).isNull();
     }
 
     @Test

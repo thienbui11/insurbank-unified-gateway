@@ -8,6 +8,7 @@ import com.insurbank.policy.application.port.in.PaymentResultOutcome;
 import com.insurbank.policy.application.port.in.RecordPaymentResultUseCase;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.infrastructure.messaging.InvalidMessageException;
+import com.insurbank.policy.infrastructure.tracing.Traces;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
@@ -45,10 +46,12 @@ class PaymentResultConsumer {
     private static final Logger log = LoggerFactory.getLogger(PaymentResultConsumer.class);
 
     private final RecordPaymentResultUseCase useCase;
+    private final Traces traces;
     private final Map<String, Map<PaymentResultOutcome, Counter>> results;
 
-    PaymentResultConsumer(RecordPaymentResultUseCase useCase, MeterRegistry meters) {
+    PaymentResultConsumer(RecordPaymentResultUseCase useCase, MeterRegistry meters, Traces traces) {
         this.useCase = useCase;
+        this.traces = traces;
         this.results = Map.of(SUCCEEDED, counters(SUCCEEDED, meters), FAILED, counters(FAILED, meters));
     }
 
@@ -78,7 +81,7 @@ class PaymentResultConsumer {
         // Giữ correlation_id xuyên Policy → Payment → Policy (JdbcOutboxAdapter của Payment chép sang header)
         String correlationId = header(record, CORRELATION_ID);
         String mdcValue = correlationId != null ? correlationId : String.valueOf(eventId);
-        try (MDC.MDCCloseable ignored = MDC.putCloseable(CORRELATION_ID, mdcValue)) {
+        try (MDC.MDCCloseable ignored = traces.correlate(mdcValue)) {
             PaymentResultOutcome outcome = action.get();
             results.get(eventType).get(outcome).increment();
             if (outcome.needsAttention()) {

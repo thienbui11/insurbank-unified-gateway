@@ -83,20 +83,20 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
 
     /** Gửi như Policy Service: Avro, key = policyId, header event_id (+ correlation_id). */
     protected void publishPremiumDue(PremiumDue event, String correlationId) {
-        publishAvro(PREMIUM_DUE, event.getPolicyId().toString(), event, event.getEventId().toString(), correlationId);
+        Map<String, String> headers = correlationId == null
+                ? Map.of("event_id", event.getEventId().toString())
+                : Map.of("event_id", event.getEventId().toString(), "correlation_id", correlationId);
+        publishAvro(PREMIUM_DUE, event.getPolicyId().toString(), event, headers);
     }
 
     /** Gửi như Policy Service (OutboxRelay): Avro, key = policyId, header event_id. */
     protected void publishClaimApproved(ClaimApproved event) {
-        publishAvro(CLAIM_APPROVED, event.getPolicyId().toString(), event, event.getEventId().toString(), null);
+        publishAvro(CLAIM_APPROVED, event.getPolicyId().toString(), event, Map.of("event_id", event.getEventId().toString()));
     }
 
-    private void publishAvro(String topic, String key, Object event, String eventId, String correlationId) {
+    protected void publishAvro(String topic, String key, Object event, Map<String, String> headers) {
         ProducerRecord<String, Object> record = new ProducerRecord<>(topic, key, event);
-        record.headers().add("event_id", eventId.getBytes(StandardCharsets.UTF_8));
-        if (correlationId != null) {
-            record.headers().add("correlation_id", correlationId.getBytes(StandardCharsets.UTF_8));
-        }
+        headers.forEach((name, value) -> record.headers().add(name, value.getBytes(StandardCharsets.UTF_8)));
         KafkaAvroSerializer serializer = new KafkaAvroSerializer();
         serializer.configure(Map.of(
                 "schema.registry.url", REGISTRY_URL,
@@ -240,6 +240,19 @@ public abstract class AbstractKafkaIT extends AbstractPaymentIT {
 
     protected static List<TopicPartition> partitions(String topic) {
         return IntStream.range(0, PARTITIONS).mapToObj(p -> new TopicPartition(topic, p)).toList();
+    }
+
+    /** Tạo thêm topic riêng (kèm {@code .DLT}) cho lớp IT cần listener của chính nó, không tranh message với context khác. */
+    protected static void addTopic(String topic, String contractName) {
+        List<String> names = List.of(topic, topic + ".DLT");
+        try (Admin admin = admin()) {
+            admin.createTopics(names.stream().map(t -> new NewTopic(t, PARTITIONS, (short) 1)).toList()).all().get();
+            for (String name : names) {
+                MockSchemaRegistry.getClientForScope(REGISTRY_SCOPE).register(name + "-value", contract(contractName));
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Không tạo được topic " + topic, e);
+        }
     }
 
     private static void createTopics() {

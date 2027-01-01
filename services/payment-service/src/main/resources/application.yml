@@ -74,6 +74,7 @@ spring:
     listener:
       ack-mode: record                    # commit offset sau từng record: pod chết chỉ xử lý lại tối đa 1 record
       concurrency: 3                      # = số partition của topic premium-due
+      observation-enabled: true           # đọc traceparent từ header, mỗi lần giao một span (ADR-0025)
     properties:
       schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
   security:
@@ -118,6 +119,11 @@ insurbank:
     processed-event-retention: 30d        # > retention của topic Kafka
     batch-size: 5000
     max-batches-per-run: 200
+
+logging:
+  pattern:
+    # Mỗi dòng log có mã vết (tìm trên Jaeger) và mã nghiệp vụ (kỳ phí, hồ sơ). Trống khi không thuộc giao dịch nào
+    correlation: "[trace=%X{traceId:-} span=%X{spanId:-} corr=%X{correlation_id:-}] "
 
 management:
   endpoints:

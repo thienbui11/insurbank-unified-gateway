@@ -26,10 +26,12 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.slf4j.MDC;
 
 /** Unit test luồng chi lại (ADR-0023) với port giả trong bộ nhớ: không Spring, không DB. */
 class RetryDisbursementServiceTest {
@@ -81,6 +83,22 @@ class RetryDisbursementServiceTest {
         assertThat(store.findById(FIRST)).hasValueSatisfying(
                 d -> assertThat(d.status()).as("lệnh cũ giữ nguyên làm bằng chứng").isEqualTo(DisbursementStatus.FAILED));
         assertThat(store.history).containsExactly("null>PENDING", "PENDING>PROCESSING", "PROCESSING>SUCCEEDED");
+    }
+
+    @Test
+    @DisplayName("Log của lượt chi lại, kể cả lúc gọi ngân hàng, mang mã hồ sơ; xong thì trả luồng về như cũ")
+    void shouldRetryUnderClaimId() {
+        given(DisbursementStatus.FAILED);
+        AtomicReference<String> duringBankCall = new AtomicReference<>();
+        bank.respond = in -> {
+            duringBankCall.set(MDC.get("correlation_id"));
+            return new BankCreditOutcome.Credited("MCB-2");
+        };
+
+        processed(retry(FIRST));
+
+        assertThat(duringBankCall).hasValue("CLM-2026-1102");
+        assertThat(MDC.get("correlation_id")).isNull();
     }
 
     @Test

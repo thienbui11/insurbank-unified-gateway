@@ -13,6 +13,7 @@ import com.insurbank.policy.application.command.RecordPaymentSucceededCommand;
 import com.insurbank.policy.application.port.in.PaymentResultOutcome;
 import com.insurbank.policy.application.port.in.RecordPaymentResultUseCase;
 import com.insurbank.policy.infrastructure.messaging.InvalidMessageException;
+import com.insurbank.policy.infrastructure.tracing.TracingHarness;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -30,7 +31,7 @@ class PaymentResultConsumerTest {
 
     private final RecordPaymentResultUseCase useCase = mock(RecordPaymentResultUseCase.class);
     private final MeterRegistry meters = new SimpleMeterRegistry();
-    private final PaymentResultConsumer consumer = new PaymentResultConsumer(useCase, meters);
+    private final PaymentResultConsumer consumer = new PaymentResultConsumer(useCase, meters, TracingHarness.broken());
 
     private static PaymentSucceeded.Builder succeeded() {
         return PaymentSucceeded.newBuilder()

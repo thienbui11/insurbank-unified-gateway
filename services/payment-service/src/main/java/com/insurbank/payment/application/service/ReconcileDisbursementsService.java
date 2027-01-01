@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -125,7 +126,13 @@ public class ReconcileDisbursementsService implements ReconcileDisbursementsUseC
             return Outcome.SKIPPED;
         }
         Disbursement current = fresh.get();
+        // Cùng mã với lần chi đầu (ClaimApprovedConsumer): tìm log theo hồ sơ là thấy cả lượt đối soát
+        try (MDC.MDCCloseable ignored = MDC.putCloseable("correlation_id", current.claimId())) {
+            return settle(current);
+        }
+    }
 
+    private Outcome settle(Disbursement current) {
         CreditInquiry answer = coreBank.inquireCredit(current.id());
         // Cùng độ chính xác với TIMESTAMPTZ như lúc chi (ExecuteDisbursementService)
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);

@@ -15,6 +15,7 @@ import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
 import com.insurbank.payment.domain.model.Money;
 import com.insurbank.payment.domain.model.PaymentStatus;
 import com.insurbank.payment.infrastructure.messaging.InvalidMessageException;
+import com.insurbank.payment.infrastructure.tracing.TracingHarness;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -35,7 +36,7 @@ class PremiumDueConsumerTest {
     private static final String TOPIC = "insurbank.policy.premium-due.v1";
 
     private final ExecuteAutoDebitUseCase useCase = mock(ExecuteAutoDebitUseCase.class);
-    private final PremiumDueConsumer consumer = new PremiumDueConsumer(useCase);
+    private final PremiumDueConsumer consumer = new PremiumDueConsumer(useCase, TracingHarness.broken());
 
     @Test
     void mapsEveryContractFieldToCommand() {
