@@ -15,7 +15,7 @@ Run every command from the repository root. Requirements: Docker 24+, Java 21, M
 cp .env.example .env                 # replace every change-me value (Windows: copy .env.example .env)
 make infra-up                        # PostgreSQL x3, Redis, Kafka (KRaft), Schema Registry, Kafka UI, Keycloak
 make infra-up-llm                    # adds Ollama (fallback Vision LLM); then `ollama pull qwen3-vl:8b-instruct` (~6 GB)
-make infra-up-obs                    # adds Prometheus, Grafana and kafka-exporter
+make infra-up-obs                    # adds Prometheus, Grafana, kafka-exporter and Jaeger
 make infra-ps
 make infra-down
 ```
@@ -33,8 +33,21 @@ make infra-down
 | Ollama | 11434 | `llm` profile |
 | Prometheus | 9090 (localhost only) | `observability` profile; firing alerts at <http://localhost:9090/alerts> |
 | Grafana | 3000 (localhost only) | `observability` profile; dashboards *Money flow* and *Claims & AI*, user `admin` with `GRAFANA_ADMIN_PASSWORD` |
+| Jaeger | 16686, 4318 (localhost only) | `observability` profile; traces at <http://localhost:16686>, kept in memory. Services send them only when [tracing is on](#follow-one-transaction) |
 
 Docker Compose stops with "required variable ... is missing" until every variable it needs is set in `.env`, including the Keycloak secrets, the demo passwords and `GRAFANA_ADMIN_PASSWORD` (needed even without the `observability` profile).
+
+## Follow one transaction
+
+Tracing is off by default. Start the services with this variable and Jaeger shows one premium as one trace, from the moment Policy asks for it to the moment Policy records it as paid:
+
+```bash
+MANAGEMENT_OTLP_TRACING_ENDPOINT=http://localhost:4318/v1/traces
+```
+
+Open <http://localhost:16686>, pick `policy-service`, and search by tag: `installment_id=<premium_schedule.id>`, or `correlation_id=<claim id>` for a payout. The bar named `outbox …` is the time the event waited in the database; `bank.debit` and `bank.credit` carry the bank's answer. Every log line prints the same ids: `[trace=… span=… corr=…]`. If Jaeger is down, traces are lost and nothing else changes ([ADR-0025](../docs/adr/0025-trace-transactions-across-services.md)).
+
+The API Gateway, the claim job and the AI Service do not send traces yet.
 
 ## Build and test
 

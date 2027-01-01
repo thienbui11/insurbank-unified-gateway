@@ -51,6 +51,10 @@ A request rejected for a missing scope (`403`) never reaches the use case: nothi
 
 `MeteredCoreBank` wraps the bank adapter and records the timer `payment.bank.calls{operation, outcome}` (`debit`, `credit`, `inquire`, `inquire_credit`), so a real bank adapter is measured without changing it. It returns the bank's answer and rethrows the bank's exception untouched, and it swallows its own recording errors: the use case treats any exception as "we do not know whether the money moved", so a metrics failure after a successful debit would otherwise turn a collected premium into `UNKNOWN`.
 
+### Tracing
+
+A premium is one trace across both services ([ADR-0025](../../docs/adr/0025-trace-transactions-across-services.md)). The outbox stores the trace id with the event, and the relay continues it, so the trace also shows how long the event waited. Each bank call is a span written after the bank has answered. Tags go through an allowlist: no account reference, amount or error message leaves the service. Off by default; [how to turn it on](../../infra/README.md#follow-one-transaction). `AutoDebitWithDeadTraceReceiverIT` delivers one event 50 times at once while the trace receiver is down: the customer is debited once.
+
 ### Scheduled jobs
 
 Every `@Scheduled` job has its own platform thread, so reconciliation waiting for a slow bank never delays the outbox relay. Spring Boot's default scheduler with virtual threads runs all fixed-delay jobs on a single thread; `SlowJobIsolationIT` reproduces that stall and `SchedulerPoolSizeTest` fails when a job is added without a thread for it.

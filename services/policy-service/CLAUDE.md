@@ -115,7 +115,7 @@ V1-V9 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
 
 ## Kafka
 
-- Produce qua outbox: `insurbank.policy.premium-due.v1`, `insurbank.claim.approved.v1` (aggregate `Claim`), key `policyId`. Ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020).
+- Produce qua outbox: `insurbank.policy.premium-due.v1`, `insurbank.claim.approved.v1` (aggregate `Claim`), key `policyId`. Sự kiện ghi ngoài một vết (job phát kỳ phí) tự mở vết mới, tên là loại sự kiện (ADR-0025). Ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020).
 - Consume: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, group `policy-service`. DLT: `<topic>.DLT`. Header `kafka_dlt-original-consumer-group` phân biệt khi AI Service cũng consume `payment.succeeded`.
 
 ## Test
@@ -127,6 +127,7 @@ V1-V9 trong `db/migration` là bất biến khi đã lên `main`. Migration ti�
   - `PolicyKafkaIT`: outbox → Kafka (`PremiumDue`, `ClaimApproved`), consumer, DLT.
   - `ProducerSchemaIT` (Schema Registry thật): Registry đã có bản mới hơn thì vẫn gửi được, đúng số tiền; DLT cũng vậy.
   - `ClaimSubmissionMetricsIT`, `MonitoringContractIT`: tuổi hồ sơ chờ; mọi số liệu và giá trị nhãn mà rule, dashboard dùng đều có thật; DB treo thì scrape vẫn kịp hạn.
+  - `OutboxTracingIT`, `ConsumerTracingIT` (nền `AbstractTracingIT`, vì `@SpringBootTest` mặc định tắt lần vết): mã vết đi qua outbox, Kafka và consumer; mã hỏng trong DB thì sự kiện vẫn được gửi.
   - `SlowJobIsolationIT`: job chạy bằng scheduler thật; AI chưa trả lời thì `OutboxRelay` và `DuePremiumJob` vẫn chạy, `ClaimSubmissionJob` không chạy chồng lên chính nó.
   - `ClaimApprovalApiIT`: E2 50 luồng × 2 claim → tổng chi đúng 8 triệu; idempotency; quyền theo scope và Fraud Score; CHECK hạn mức; **50 luồng cùng một hóa đơn trên hai hợp đồng → đúng 1 `APPROVED`, 1 `ClaimApproved`**, hạn mức bên thua không đổi.
   - `ClaimSubmissionIT` (AI, Payment, endpoint token giả bằng `support/ServiceStubs`, JDK `HttpServer`): nộp → tự duyệt → `ClaimApproved`; hợp đồng client AI (token, `Content-Length`, body assess); 5 pod × 10 hồ sơ mỗi hồ sơ thẩm định và duyệt một lần; mất hạn giữ; AI 5xx rồi hồi; Payment 404 → `AWAITING_REVIEW`; người duyệt (thiếu số, quá trần, SIU, từ chối, replay, 409, người nộp tự duyệt); trùng hóa đơn (nộp lại, hai hồ sơ cùng qua thẩm định), hóa đơn chưa xác minh không tự duyệt; proxy OCR và 410.

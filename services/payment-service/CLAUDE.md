@@ -155,7 +155,7 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 
 ## Ngân hàng giả lập (`mock_core_bank`, chỉ profile local/test)
 
-- Bean `coreBank` (`PaymentConfig`) = `MockCoreBankAdapter` bọc trong `MeteredCoreBank`, là bean `CoreBankPort` duy nhất. `MeteredCoreBank` ghi timer `payment.bank.calls{operation, outcome}` và **nuốt lỗi của chính việc ghi số liệu**: để lỗi đó lọt ra thì `BankDebitStep` ghi `UNKNOWN` cho một lần thu đã thành công. Adapter thật cũng phải được bọc như vậy.
+- Bean `coreBank` (`PaymentConfig`) = `MockCoreBankAdapter` bọc trong `MeteredCoreBank`, là bean `CoreBankPort` duy nhất. `MeteredCoreBank` ghi timer `payment.bank.calls{operation, outcome}`, ghi thanh `bank.<operation>` vào vết đang chạy (ADR-0025), và **nuốt lỗi của chính việc ghi**: để lỗi đó lọt ra thì `BankDebitStep` ghi `UNKNOWN` cho một lần thu đã thành công. Adapter thật cũng phải được bọc như vậy.
 - `MockCoreBankAdapter` hiện thực `CoreBankPort`, idempotent theo `external_ref` (bảng `debit_request` cho trích nợ, `credit_request` cho ghi có, V9). Ghi có: tài khoản `FROZEN`/`CLOSED` → `ACCOUNT_BLOCKED`, sổ cái chiều `C`, nhóm `CLAIM_PAYOUT`. `inquire` đọc `debit_request`; lệnh quá `expiresAt` bị từ chối và không ghi bản ghi.
 - `insurbank.mock-bank.lost-response-account-refs` (mặc định rỗng): với các tài khoản này ngân hàng giả lập commit lệnh trừ rồi ném `SimulatedLostResponseException`, để test end-to-end đi qua luồng `UNKNOWN` → đối soát. Chỉ tồn tại cùng ngân hàng giả lập (profile `local`/`test`).
 - Trừ số dư: `SELECT ... FOR UPDATE` trên `account` (dòng nóng), hoặc UPDATE có điều kiện `WHERE balance >= :amt`. `CHECK (balance >= 0)` là lưới an toàn cuối.
@@ -172,8 +172,9 @@ Mọi chuyển trạng thái khác ném `InvalidPaymentTransitionException`. M�
 ## Kafka
 
 - Consume: `insurbank.policy.premium-due.v1` (thu phí), `insurbank.claim.approved.v1` (chi bồi thường). Cùng group `payment-service`, cùng bảng inbox.
-- Produce qua outbox: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, key `policyId`, header `event_id` (= `outbox_event.id`) + header lưu trong cột `headers` (`correlation_id`).
+- Produce qua outbox: `insurbank.payment.succeeded.v1`, `insurbank.payment.failed.v1`, key `policyId`, header `event_id` (= `outbox_event.id`) + header lưu trong cột `headers` (`correlation_id`). `headers.traceparent` không chép thẳng ra Kafka: relay mở span `outbox <eventType>` từ `created_at` rồi gửi mã của span đó (ADR-0025).
 - `auto.register.schemas: false` ở mặc định; chỉ profile local bật true. Ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020, `ProducerSchemaIT` với Registry thật). Subject `insurbank.policy.premium-due.v1.DLT-value` và `insurbank.claim.approved.v1.DLT-value` cũng phải được đăng ký (cùng schema với topic gốc).
 - Lỗi consumer (`KafkaConsumerConfig`): lỗi tạm thời retry vô hạn, backoff 1 s → 60 s; `InvalidMessageException` / deserialize lỗi → `<topic>.DLT`. Ack từng record, `max-poll-records: 20`. Commit offset đầu tiên ngay khi được giao partition để lag luôn đo được (ADR-0018).
 - Relay: lỗi Kafka giữ `NEW` (`attempts` + `last_error`); payload không chuyển được sang Avro → `FAILED`. Metric `outbox.oldest.new.age` (giây), `outbox.relay.events{result}`.
 - Profile `test` tắt listener và relay (`insurbank.kafka.listeners.auto-startup`, `insurbank.outbox.relay.enabled`); `AbstractKafkaIT` bật lại. Relay trong IT không tự chạy, test gọi `relayPending()`; riêng `SlowJobIsolationIT` cho job tự chạy để kiểm ngân hàng chậm không chặn relay.
+- Lần vết: `@SpringBootTest` mặc định tắt, IT cần vết thì kế thừa `AbstractTracingIT` (topic `traced.*` và consumer group riêng). `AutoDebitWithDeadTraceReceiverIT` giữ bất biến: nơi nhận vết chết thì vẫn trừ tiền đúng một lần.

@@ -121,6 +121,10 @@ SET status = 'PAID', paid_at = now(), last_payment_id = :paymentId,
 WHERE id = :scheduleId AND status <> 'PAID';
 ```
 
+## Cột `outbox_event.headers`
+
+JSONB, không có `CHECK` định dạng. `correlation_id` được chép nguyên ra header Kafka. `traceparent` (ADR-0025) là mã vết lúc ghi sự kiện: `OutboxRelay` nối tiếp nó và gửi mã của span mới. Thiếu hoặc hỏng thì sự kiện vẫn được gửi, chỉ mất vết.
+
 ## Bảo trì
 
 - Job dọn `idempotency_key` theo `expires_at` (theo lô, `LIMIT 5000`).

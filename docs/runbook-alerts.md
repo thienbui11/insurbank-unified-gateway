@@ -24,6 +24,8 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   FROM payment.outbox_event WHERE status = 'NEW' ORDER BY created_at LIMIT 10;  -- Policy: policy.outbox_event
   ```
 
+  Sự kiện đã đi rồi mà cần biết nó chờ bao lâu (và Jaeger đang bật): tìm vết theo thẻ `correlation_id` hoặc `installment_id`, xem độ dài của thanh `outbox …` và thẻ `attempts`. Sự kiện còn kẹt thì chưa có thanh đó.
+
 - **Làm gì:**
   - Có `retry`: khôi phục Kafka hoặc Schema Registry. Relay tự gửi tiếp, sự kiện cũ trước, không cần thao tác nào khác.
   - `last_error` có `Error retrieving Avro schema`: Registry vẫn trả lời, nhưng schema của bản đang chạy chưa đăng ký (ADR-0020). Đăng ký file `.avsc` của đúng bản đó cho subject `<topic>-value`; relay tự gửi tiếp, không cần khởi động lại.

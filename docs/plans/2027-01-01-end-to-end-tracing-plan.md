@@ -8,7 +8,7 @@
 
 **Công nghệ:** Micrometer Tracing + bridge OpenTelemetry 1.69.1 (Java), OpenTelemetry SDK khớp bản `opentelemetry-api` trong `uv.lock` (Python), OTLP/HTTP, Jaeger 2.23.0.
 
-**Trạng thái:** chờ Thien duyệt.
+**Trạng thái:** Thien duyệt ngày 01/01/2027, làm trong một phiên với một reviewer độc lập cuối mỗi PR.
 
 **Thiết kế (duyệt 01/01/2027):** [2027-01-01-end-to-end-tracing-design.md](2027-01-01-end-to-end-tracing-design.md).
 

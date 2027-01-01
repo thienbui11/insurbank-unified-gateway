@@ -173,7 +173,7 @@ Payment phát `PaymentSucceeded` → AI Service consume (confluent-kafka + AvroD
 | `insurbank.payment.succeeded.v1.DLT`, `insurbank.payment.failed.v1.DLT` | Policy (message hỏng hoặc không khớp kỳ phí) | Vận hành, phát lại tay | `policyId` | Schema gốc hoặc byte gốc |
 | `insurbank.claim.approved.v1` | Policy | Payment | `policyId` | `ClaimApproved.avsc` |
 
-Key là `policyId` để sự kiện của cùng một hợp đồng vào cùng partition trong mỗi topic. **Thứ tự sự kiện không được bảo đảm từ đầu tới cuối**: Kafka không giữ thứ tự giữa hai topic (`succeeded` và `failed`), và trong một topic thì hai pod cùng gửi outbox (`SKIP LOCKED`) hay một dòng phải gửi lại đều có thể đảo thứ tự. Nghiệp vụ không dựa vào thứ tự đó: mỗi kỳ phí và mỗi hồ sơ được xử lý độc lập, và `PaymentFailed` đến sau khi kỳ đã `PAID` thì bị bỏ qua (`RecordPaymentResultServiceTest`). Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`) và `correlation_id`. Subject naming: `TopicNameStrategy`, compatibility `FULL` (ADR-0019). Producer ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020), nên hợp đồng phải được đăng ký trước khi deploy.
+Key là `policyId` để sự kiện của cùng một hợp đồng vào cùng partition trong mỗi topic. **Thứ tự sự kiện không được bảo đảm từ đầu tới cuối**: Kafka không giữ thứ tự giữa hai topic (`succeeded` và `failed`), và trong một topic thì hai pod cùng gửi outbox (`SKIP LOCKED`) hay một dòng phải gửi lại đều có thể đảo thứ tự. Nghiệp vụ không dựa vào thứ tự đó: mỗi kỳ phí và mỗi hồ sơ được xử lý độc lập, và `PaymentFailed` đến sau khi kỳ đã `PAID` thì bị bỏ qua (`RecordPaymentResultServiceTest`). Producer bật `enable.idempotence=true`, `acks=all`. Header Kafka mang `event_id` (= `outbox_event.id`), `correlation_id`, và `traceparent` của lần gửi (ADR-0025). Subject naming: `TopicNameStrategy`, compatibility `FULL` (ADR-0019). Producer ghi bằng schema của chính bản code đang chạy, không phải bản mới nhất trên Registry (ADR-0020), nên hợp đồng phải được đăng ký trước khi deploy.
 
 ## 8. Bảo mật
 
@@ -188,10 +188,11 @@ Key là `policyId` để sự kiện của cùng một hợp đồng vào cùng 
 
 ## 9. Quan sát (Observability)
 
-- Log có `correlation_id` (MDC bên Java, structlog JSON bên Python).
+- Mỗi dòng log của Policy và Payment in `[trace=… span=… corr=…]`; AI Service ghi `correlation_id` trong JSON. Khi bật lần vết, mã `corr` cũng là thẻ tìm kiếm trên Jaeger.
 - Metrics Micrometer ở `/actuator/prometheus` (Gateway: cổng quản trị 8084, không phải 8080), Prometheus đọc mỗi 15 giây: độ trễ outbox (now − created_at của bản ghi `NEW` cũ nhất), tuổi payment và lệnh chi chờ đối soát, số khoản bồi thường chi thất bại chưa ai xử lý (ADR-0023), kết quả và thời gian gọi ngân hàng, tuổi hồ sơ bồi thường đang xử lý, circuit breaker, khoản thu không khớp nghĩa vụ phí. Lag của consumer đo từ offset đã commit ở broker bằng kafka-exporter (ADR-0018). AI Service có `/metrics` riêng ở cổng 8083 (`prometheus-client`): thời gian và kết quả từng lời gọi model (kể cả lời gọi bị hủy vì quá trần thời gian), số lần chuyển sang model local kèm lý do, số token.
 - Cảnh báo là file rule có test (`infra/observability/prometheus`), cách xử lý ở [runbook](runbook-alerts.md). Hai dashboard Grafana "Money flow" và "Claims & AI" nạp từ repo. Chưa có Alertmanager nên chưa ai được nhắn tin.
-- **Chưa làm:** tracing OpenTelemetry (W3C `traceparent` truyền qua header Kafka). Hiện lần theo một giao dịch bằng `correlation_id`.
+- Lần vết (ADR-0025): `traceparent` được lưu trong `outbox_event.headers` cùng transaction với sự kiện, `OutboxRelay` nối tiếp rồi gửi qua header Kafka, nên một kỳ phí là một vết qua cả Policy và Payment. Mỗi lời gọi ngân hàng là một thanh. Chỉ sự kiện nghiệp vụ mới mở vết; thẻ không có trong danh sách cho phép bị bỏ trước khi gửi. Tắt mặc định, bật bằng `MANAGEMENT_OTLP_TRACING_ENDPOINT`; Jaeger nằm trong profile `observability`.
+- **Chưa làm:** Gateway, job xử lý hồ sơ và AI Service chưa lần vết: vết của một hồ sơ hiện bắt đầu từ sự kiện `ClaimApproved`. Các bước trước đó lần bằng `correlation_id` trong log.
 
 ## 10. Câu hỏi còn mở
 
