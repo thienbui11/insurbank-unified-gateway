@@ -151,6 +151,9 @@ management:
     health:
       probes:
         enabled: true                     # /actuator/health/liveness, /readiness cho Kubernetes
-  tracing:
-    sampling:
-      probability: 1.0
+  # Lần vết (ADR-0025): bật bằng biến MANAGEMENT_OTLP_TRACING_ENDPOINT. Không khai endpoint ở đây, kể cả rỗng: Spring Boot
+  # bật bộ gửi khi thuộc tính tồn tại. Cái gì được lấy mẫu do EventRootSampler quyết định, không theo tỷ lệ
+  otlp:
+    tracing:
+      connect-timeout: 1s                 # nơi nhận chết không được kéo dài lúc tắt pod
+      timeout: 2s
