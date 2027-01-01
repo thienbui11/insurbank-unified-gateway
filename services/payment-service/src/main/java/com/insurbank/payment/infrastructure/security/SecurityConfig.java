@@ -20,6 +20,8 @@ import org.springframework.security.web.SecurityFilterChain;
  * hồ sơ bồi thường đăng nhập qua cùng Gateway nhưng không trừ được tiền của khách (tách nhiệm vụ).
  *
  * <p>Endpoint chưa liệt kê ở đây chỉ cần token hợp lệ: thêm endpoint chạm tới tiền thì phải thêm luật và test 403.
+ * Luật cho API đọc không ghi phương thức: Spring trả lời HEAD bằng hàm xử lý GET, nên luật chỉ ghi GET thì HEAD lọt
+ * xuống {@code anyRequest()}.
  *
  * <p>Stateless, không session, không CSRF (API thuần bearer token, không cookie). Chỉ health/info/prometheus mở cho
  * Kubernetes và Prometheus.
@@ -44,14 +46,15 @@ class SecurityConfig {
                         .requestMatchers("/v1/payments", "/v1/payments/**")
                         .hasAuthority(SCOPE_PAYMENTS_COLLECT)
                         // Đặc trưng hành vi tài khoản: chỉ Policy Service (client credentials), không người dùng nào
-                        .requestMatchers(HttpMethod.GET, "/v1/accounts/*/behavior-features")
+                        .requestMatchers("/v1/accounts/*/behavior-features")
                         .hasAuthority(SCOPE_BEHAVIOR_READ)
-                        // Trạng thái chi theo claim: nhân viên nộp hoặc duyệt hồ sơ (trang web qua Gateway)
-                        .requestMatchers(HttpMethod.GET, "/v1/disbursements")
-                        .hasAnyAuthority(SCOPE_CLAIMS_SUBMIT, SCOPE_CLAIMS_APPROVE)
                         // Chi lại khoản đã thất bại (ADR-0023): chỉ người duyệt. Mọi POST, kể cả endpoint thêm sau
                         .requestMatchers(HttpMethod.POST, "/v1/disbursements", "/v1/disbursements/**")
                         .hasAuthority(SCOPE_CLAIMS_APPROVE)
+                        // Trạng thái chi theo claim: nhân viên nộp hoặc duyệt hồ sơ (trang web qua Gateway). Phải đứng
+                        // sau luật POST ở trên, nếu không người nộp qua được cả POST
+                        .requestMatchers("/v1/disbursements")
+                        .hasAnyAuthority(SCOPE_CLAIMS_SUBMIT, SCOPE_CLAIMS_APPROVE)
                         .anyRequest()
                         .authenticated())
                 .oauth2ResourceServer(o -> o.jwt(withDefaults()))

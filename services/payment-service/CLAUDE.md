@@ -130,6 +130,7 @@ Thiết kế: [`docs/plans/2026-12-21-claim-submission-week10-design.md`](../../
 - Cửa sổ 3 tháng `[asOf - 3 tháng, asOf]` theo ngày giờ Việt Nam (`insurbank.mock-bank.business-zone`). "Tiền bên thứ ba vào trước khi đóng phí" = khoản `TRANSFER_IN` trong 7 ngày trước (hoặc cùng ngày) một lần trích phí.
 - `opened_on` NULL → `accountAgeDays = null` (AI coi là không có tín hiệu), không đoán.
 - `GET /v1/disbursements` không trả tài khoản nhận tiền.
+- Luật cho API đọc ở `SecurityConfig` **không ghi `HttpMethod.GET`** và đứng sau luật `POST` cùng đường dẫn: Spring trả lời `HEAD` bằng hàm xử lý `GET`, luật chỉ ghi `GET` thì `HEAD` lọt xuống `anyRequest()`; test 403 gọi cả hai phương thức (`ClaimSupportApiIT`).
 
 ## Máy trạng thái `payment.status`
 

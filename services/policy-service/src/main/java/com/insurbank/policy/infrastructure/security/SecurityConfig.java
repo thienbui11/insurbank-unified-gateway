@@ -41,8 +41,9 @@ class SecurityConfig {
                         .hasAuthority("SCOPE_claims:approve")
                         .requestMatchers(HttpMethod.POST, "/v1/claims/*/review")
                         .hasAuthority("SCOPE_claims:approve")
-                        // Công cụ nội bộ: nhân viên có một trong hai quyền xem được mọi hồ sơ (chưa giới hạn người nộp)
-                        .requestMatchers(HttpMethod.GET, "/v1/claims/*", "/v1/claims/*/ocr")
+                        // Công cụ nội bộ: nhân viên có một trong hai quyền xem được mọi hồ sơ (chưa giới hạn người nộp).
+                        // Không ghi phương thức vì HEAD, như hàng chờ ở trên
+                        .requestMatchers("/v1/claims/*", "/v1/claims/*/ocr")
                         .hasAnyAuthority("SCOPE_claims:submit", "SCOPE_claims:approve")
                         .anyRequest()
                         .authenticated())
