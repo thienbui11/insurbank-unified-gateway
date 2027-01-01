@@ -1,7 +1,7 @@
 # Lần vết một giao dịch qua mọi service
 
 - **Ngày:** 01/01/2027
-- **Trạng thái:** Thien chọn hướng A ngày 01/01/2027. Bản thiết kế này chờ duyệt.
+- **Trạng thái:** Thien chọn hướng A và duyệt bản thiết kế này ngày 01/01/2027. Kế hoạch: [2027-01-01-end-to-end-tracing-plan.md](2027-01-01-end-to-end-tracing-plan.md).
 - **Service:** Policy, Payment, Gateway, AI Service. Hai cột mới (Policy `V10`, AI `0005`), không đổi hợp đồng sự kiện hay OpenAPI.
 - **ADR:** viết mới ADR-0025. ADR-0018 từng loại bộ OpenTelemetry đầy đủ vì nó không giúp *phát hiện* thêm sự cố; việc này trả lời câu hỏi khác: đã biết có chuyện, thì chuyện nằm ở đâu.
 
