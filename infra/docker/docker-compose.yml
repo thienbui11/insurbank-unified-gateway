@@ -221,6 +221,18 @@ services:
       - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     mem_limit: 512m
 
+  # Nhận vết của một giao dịch qua các service (ADR-0025): giao diện ở 16686, service gửi tới 4318 (OTLP/HTTP).
+  # Lưu trong bộ nhớ: dừng container là mất vết, số liệu và DB mới là nơi giữ lâu dài.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: ["observability"]
+    # Mặc định giữ 100.000 vết, vượt mem_limit thì container bị giết.
+    command: ["--set=extensions.jaeger_storage.backends.some_storage.memory.max_traces=5000"]
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
+    mem_limit: 256m
+
 volumes:
   policy-db-data:
   payment-db-data:

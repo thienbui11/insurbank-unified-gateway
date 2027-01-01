@@ -38,6 +38,7 @@ ClaimSubmissionJob (every pod): OCR job status ─▶ Payment: behaviour feature
 | Redis 7 | Container used for Payment's distributed lock |
 | Kafka (KRaft) | `apache/kafka-native` container; 3 partitions per topic, plus `.DLT` topics |
 | Schema Registry | `confluentinc/cp-schema-registry:7.9.1` container |
+| Jaeger | `jaegertracing/jaeger:2.23.0` container; every pod sends its traces to it, and the tests read them back (`E2eJaeger`) |
 | Token issuer | `E2eIssuer`, an in-test HTTP server that serves OIDC discovery, a JWKS and a client-credentials token endpoint, and signs RS256 access tokens (stands in for Keycloak) |
 | AI Service | `E2eAiStub`, an in-test HTTP server with the contract shape of `POST /v1/ocr/invoices`, `GET /v1/ocr/jobs/{jobId}` and `POST /v1/claims/assess` (`contracts/openapi/ai-service.yaml`). It returns the golden-case reports for H1 and H5, and a `DUP_INVOICE` report when Policy names the claim that already used the invoice |
 
@@ -50,6 +51,9 @@ Everything runs in Testcontainers, so the tests need Docker but not `make infra-
 | `shouldCollectEveryDueInstallmentExactlyOnce` | 20 due installments, with 2 pods of each service competing: every installment is `PAID`, exactly one `PremiumDue` is sent per installment, and each account is debited exactly once. |
 | `shouldRecollectAfterInsufficientFundsAndReactivatePolicy` | With a zero balance, the payment fails with `INSUFFICIENT_FUNDS`, the installment goes `OVERDUE` and the policy enters `GRACE`. After a top-up, the scheduler re-collects on its own: the installment is `PAID`, the policy is back to `ACTIVE`, and the account is debited once (ADR-0014). |
 | `shouldSettleLostBankResponseByReconciliationWithoutSecondDebit` | The bank debits the account, but its response is lost. The payment becomes `UNKNOWN`, which blocks any second payment for the installment. Reconciliation, often on the other pod, asks the bank, settles the payment as `SUCCEEDED` and emits `PaymentSucceeded`. Policy marks the installment `PAID`, and the account is debited once (ADR-0007, ADR-0012). |
+| `shouldShowOneInstallmentAsOneTrace` | One premium is one trace with exactly six spans, from `PremiumDue` in Policy through the outbox, Kafka and the bank debit back to Policy. Every span except the first has its parent in the trace (ADR-0025). |
+| `shouldStaySilentWhileIdle` | For 30 seconds without a transaction, the scheduled jobs and the readiness probes add no trace. |
+| `shouldKeepAccountAndCustomerOutOfTraces` | After one successful and one failed collection, nothing Jaeger holds contains the account reference, the customer reference, the amount or a full URL. |
 
 | Claim payout | What it proves |
 | --- | --- |
@@ -57,6 +61,7 @@ Everything runs in Testcontainers, so the tests need Docker but not `make infra-
 | `shouldNeverPayMoreThanRemainingLimitUnderConcurrentApprovals` | Case E2: 8,000,000 VND of the annual limit is left. Two claims (15 and 6 million) are each sent 10 times at once, spread over both Policy pods. Every retry of a claim gets the same decision, the limit ends exactly used up, and Payment credits exactly 8,000,000 VND in total, one credit per approved claim. |
 | `shouldSettleLostCreditResponseByReconciliationWithoutSecondPayout` | The bank credits the account, but its response is lost. The disbursement becomes `UNKNOWN` and is never sent again. The reconciliation job asks the bank (`inquireCredit`) and settles it as `SUCCEEDED`: history `PENDING → PROCESSING → UNKNOWN → SUCCEEDED`, one credit, one ledger entry. |
 | `shouldPayBlockedAccountAfterRetryFromEitherPod` | The bank rejects the payout because the account is blocked. A claims officer's token cannot retry it (`403`). After the account is unblocked, ten retries at once, spread over both Payment pods, all return the same new disbursement. The bank credits once, and the claim limit stays charged once (ADR-0023). |
+| `shouldTraceApprovalFromCallerToBankCredit` | The caller sends its own `traceparent` with the approval. The same trace holds the HTTP request, the outbox wait, the Kafka consumer and the bank credit (ADR-0025). |
 
 | Claim submission | What it proves |
 | --- | --- |

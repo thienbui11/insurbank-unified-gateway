@@ -49,6 +49,7 @@ import org.testcontainers.lifecycle.Startables;
  *       Payment, như với Keycloak.
  *   <li>AI Service giả {@link E2eAiStub} (OCR + thẩm định ca vàng H1, H5): AI thật cần Ollama/Gemini và chạy hàng chục
  *       phút trên CPU, còn e2e chỉ cần chứng minh phần Java quanh nó.
+ *   <li>{@link E2eJaeger} nhận vết của mọi pod (ADR-0025).
  * </ul>
  */
 final class E2eEnvironment implements AutoCloseable {
@@ -104,6 +105,8 @@ final class E2eEnvironment implements AutoCloseable {
             .dependsOn(kafka)
             .waitingFor(Wait.forHttp("/subjects").forStatusCode(200).withStartupTimeout(Duration.ofMinutes(2)));
 
+    private final E2eJaeger jaeger = new E2eJaeger();
+
     private final List<ServiceProcess> services = new ArrayList<>();
     /** Sinh mỗi lượt chạy: không có secret cố định nào trong repo, kể cả của test. */
     private final String policyClientSecret = "e2e-" + UUID.randomUUID();
@@ -118,7 +121,7 @@ final class E2eEnvironment implements AutoCloseable {
      * @param lostResponseAccountRef tài khoản mà ngân hàng giả lập trừ tiền xong thì "mất phản hồi"
      */
     void start(String lostResponseAccountRef) throws Exception {
-        Startables.deepStart(policyDb, paymentDb, redis, kafka, schemaRegistry).get(5, TimeUnit.MINUTES);
+        Startables.deepStart(policyDb, paymentDb, redis, kafka, schemaRegistry, jaeger.container()).get(5, TimeUnit.MINUTES);
         issuer = E2eIssuer.start();
         issuer.registerClient(POLICY_CLIENT, policyClientSecret, BEHAVIOR_SCOPE);
         aiStub = E2eAiStub.start(issuer);
@@ -179,6 +182,10 @@ final class E2eEnvironment implements AutoCloseable {
         return aiStub;
     }
 
+    E2eJaeger jaeger() {
+        return jaeger;
+    }
+
     /** Tổng số message đã vào các topic {@code .DLT}: luồng chạy đúng thì phải bằng 0. */
     long deadLetterCount() throws Exception {
         try (Admin admin = admin()) {
@@ -201,6 +208,7 @@ final class E2eEnvironment implements AutoCloseable {
         if (issuer != null) {
             issuer.close();
         }
+        jaeger.close();
         Stream.of(schemaRegistry, kafka, redis, paymentDb, policyDb).forEach(GenericContainer::stop);
         network.close();
     }
@@ -267,6 +275,7 @@ final class E2eEnvironment implements AutoCloseable {
                 // Như production: schema đã đăng ký từ contracts/, producer không tự đăng ký (profile local thì có)
                 "--spring.kafka.producer.properties.auto.register.schemas=false",
                 "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + issuer.issuerUri(),
+                "--management.otlp.tracing.endpoint=" + jaeger.otlpEndpoint(),
                 "--insurbank.outbox.relay.initial-delay-ms=1000",
                 "--insurbank.outbox.relay.poll-interval-ms=200",
                 "--logging.level.com.insurbank=INFO"));

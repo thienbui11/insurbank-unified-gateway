@@ -3,6 +3,7 @@ package com.insurbank.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.insurbank.e2e.E2eJaeger.JaegerSpan;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Timestamp;
@@ -10,9 +11,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -111,10 +115,7 @@ class PremiumCollectionEndToEndIT {
                 .containsEntry("failure_code", "INSUFFICIENT_FUNDS");
 
         BigDecimal topUp = new BigDecimal("1000000.00");
-        paymentDb().update(
-                "UPDATE mock_core_bank.account SET balance = balance + ? WHERE account_ref = ?",
-                topUp,
-                installment.accountRef());
+        topUp(installment, topUp);
 
         await("thu lại thành công").atMost(Duration.ofSeconds(90)).untilAsserted(() -> {
             assertThat(scheduleStatus(installment)).isEqualTo("PAID");
@@ -152,6 +153,105 @@ class PremiumCollectionEndToEndIT {
         assertThat(collectAttempts(installment)).as("Policy không phát PremiumDue lần hai").isEqualTo(1);
         assertPaidExactlyOnce(installment, opening);
         assertThat(policyHistory(installment)).as("hợp đồng không vào ân hạn").isEmpty();
+    }
+
+    // ------------------------------------------------------------------ lần vết (ADR-0025)
+
+    @Test
+    @DisplayName("Một kỳ phí là một vết duy nhất, từ lúc Policy phát tới lúc Policy ghi nhận đã thu, không đứt đoạn nào")
+    void shouldShowOneInstallmentAsOneTrace() {
+        Installment installment = seedDueInstallment(newAccountRef(), new BigDecimal("1000000.00"));
+        await("kỳ PAID").atMost(Duration.ofSeconds(90))
+                .until(() -> "PAID".equals(scheduleStatus(installment)));
+
+        List<JaegerSpan> trace = awaitTraceOf(installment);
+
+        assertThat(trace).extracting(span -> span.service() + ": " + span.name()).containsExactlyInAnyOrder(
+                "policy-service: PremiumDue",
+                "policy-service: outbox PremiumDue",
+                "payment-service: " + E2eEnvironment.PREMIUM_DUE + " receive",
+                "payment-service: bank.debit",
+                "payment-service: outbox PaymentSucceeded",
+                "policy-service: " + E2eEnvironment.PAYMENT_SUCCEEDED + " receive");
+        Set<String> spanIds = trace.stream().map(JaegerSpan::spanId).collect(Collectors.toSet());
+        assertThat(trace).filteredOn(span -> span.parentId() == null).extracting(JaegerSpan::name)
+                .containsExactly("PremiumDue");
+        assertThat(trace).filteredOn(span -> span.parentId() != null)
+                .allSatisfy(span -> assertThat(spanIds).contains(span.parentId()));
+        assertThat(trace).filteredOn(span -> span.name().equals("bank.debit")).singleElement()
+                .satisfies(span -> assertThat(span.tags()).containsEntry("outcome", "approved"));
+    }
+
+    @Test
+    @DisplayName("Không có giao dịch thì không có vết: job quét và /actuator không lấp đầy nơi lưu")
+    void shouldStaySilentWhileIdle() {
+        Installment last = seedDueInstallment(newAccountRef(), new BigDecimal("1000000.00"));
+        await("giao dịch cuối đã lên Jaeger đủ").atMost(Duration.ofSeconds(90)).untilAsserted(() -> {
+            assertThat(scheduleStatus(last)).isEqualTo("PAID");
+            awaitTraceOf(last);
+        });
+        await("các giao dịch trước đã lên hết").during(Duration.ofSeconds(5)).atMost(Duration.ofSeconds(60))
+                .untilAsserted(() -> assertThat(unsentEvents()).isZero());
+        int before = env.jaeger().traceCount();
+        assertThat(before).isPositive();
+
+        await("30 giây yên lặng").during(Duration.ofSeconds(30)).atMost(Duration.ofSeconds(40))
+                .pollInterval(Duration.ofSeconds(5)).untilAsserted(() -> {
+                    env.services().forEach(ServiceProcess::isReady);
+                    assertThat(env.jaeger().traceCount()).isEqualTo(before);
+                });
+    }
+
+    @Test
+    @DisplayName("Vết không chứa mã tài khoản, mã khách hàng hay URL đầy đủ, kể cả khi thu thất bại")
+    void shouldKeepAccountAndCustomerOutOfTraces() {
+        Installment paid = seedDueInstallment(newAccountRef(), new BigDecimal("1000000.00"));
+        Installment unpaid = seedDueInstallment(newAccountRef(), BigDecimal.ZERO);
+        await("một kỳ thu được, một kỳ không").atMost(Duration.ofSeconds(90)).untilAsserted(() -> {
+            assertThat(scheduleStatus(paid)).isEqualTo("PAID");
+            assertThat(policyStatus(unpaid)).isEqualTo("GRACE");
+        });
+        awaitTraceOf(paid);
+        await("vết của lần thu thất bại").atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertThat(tracesOf(unpaid)).isNotEmpty());
+
+        String everything = env.jaeger().everything();
+        assertThat(everything)
+                .contains(paid.scheduleId().toString())
+                .doesNotContain("ACCTKN", CUSTOMER, "http.url", PREMIUM.toPlainString());
+
+        topUp(unpaid, new BigDecimal("1000000.00")); // thu xong, để không còn việc dở cho test khác
+        await("thu lại xong").atMost(Duration.ofSeconds(90))
+                .until(() -> "PAID".equals(scheduleStatus(unpaid)));
+    }
+
+    private Set<String> tracesOf(Installment installment) {
+        return env.jaeger().traceIdsWithTag("policy-service", "installment_id", installment.scheduleId().toString());
+    }
+
+    /** Vết của kỳ phí, khi thanh cuối cùng (Policy ghi nhận kết quả) đã tới. */
+    private List<JaegerSpan> awaitTraceOf(Installment installment) {
+        List<JaegerSpan> trace = new ArrayList<>();
+        await("vết của kỳ phí trên Jaeger").atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            Set<String> ids = tracesOf(installment);
+            assertThat(ids).as("một kỳ phí, một vết").hasSize(1);
+            trace.clear();
+            trace.addAll(env.jaeger().trace(ids.iterator().next()));
+            assertThat(trace).hasSizeGreaterThanOrEqualTo(6).extracting(JaegerSpan::name)
+                    .contains("PremiumDue", "outbox PaymentSucceeded", E2eEnvironment.PAYMENT_SUCCEEDED + " receive");
+        });
+        return trace;
+    }
+
+    private int unsentEvents() {
+        return policyDb().queryForObject("SELECT count(*) FROM policy.outbox_event WHERE status = 'NEW'", Integer.class)
+                + paymentDb().queryForObject(
+                        "SELECT count(*) FROM payment.outbox_event WHERE status = 'NEW'", Integer.class);
+    }
+
+    private void topUp(Installment installment, BigDecimal amount) {
+        paymentDb().update("UPDATE mock_core_bank.account SET balance = balance + ? WHERE account_ref = ?",
+                amount, installment.accountRef());
     }
 
     // ------------------------------------------------------------------ dữ liệu đầu vào
