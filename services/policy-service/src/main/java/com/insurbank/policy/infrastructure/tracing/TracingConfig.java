@@ -1,5 +1,6 @@
 package com.insurbank.policy.infrastructure.tracing;
 
+import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import org.springframework.beans.factory.ObjectProvider;
@@ -22,6 +23,11 @@ class TracingConfig {
     @Bean
     SpanExporters spanExporters(ObjectProvider<SpanExporter> exporters) {
         return SpanExporters.of(exporters.orderedStream().<SpanExporter>map(AllowlistedSpanExporter::new).toList());
+    }
+
+    @Bean
+    SpanProcessor correlationSpanProcessor() {
+        return new CorrelationSpanProcessor();
     }
 
     /** Mất vài span không sao; chờ gửi lại nhiều lần lúc đang tắt pod thì có. */
