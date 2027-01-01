@@ -2,6 +2,8 @@ package com.insurbank.payment.adapter.in.web;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,9 +17,12 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -80,12 +85,15 @@ class ClaimSupportApiIT extends AbstractPaymentIT {
                 .andExpect(jsonPath("$.thirdPartyCreditBeforePremium").value(false));
     }
 
-    @Test
-    void rejectsBehaviorRequestWithoutBehaviorScope() throws Exception {
+    /** HEAD: Spring trả lời bằng hàm xử lý GET, nên luật chỉ ghi GET sẽ để lọt nó xuống {@code authenticated()}. */
+    @ParameterizedTest
+    @ValueSource(strings = {"GET", "HEAD"})
+    void rejectsBehaviorRequestWithoutBehaviorScope(String method) throws Exception {
         String account = accountOpenedOn("2026-09-15");
 
-        mvc.perform(behavior(account, "2026-10-24")).andExpect(status().isUnauthorized());
-        mvc.perform(behavior(account, "2026-10-24").with(jwt().authorities(new SimpleGrantedAuthority(SUBMIT_SCOPE))))
+        mvc.perform(behavior(method, account, "2026-10-24")).andExpect(status().isUnauthorized());
+        mvc.perform(behavior(method, account, "2026-10-24")
+                        .with(jwt().authorities(new SimpleGrantedAuthority(SUBMIT_SCOPE))))
                 .andExpect(status().isForbidden());
     }
 
@@ -125,11 +133,26 @@ class ClaimSupportApiIT extends AbstractPaymentIT {
                 .andExpect(jsonPath("$.items[0].payoutAccountRef").doesNotExist());
     }
 
-    @Test
-    void rejectsDisbursementLookupWithoutClaimScopeOrWithBadClaimId() throws Exception {
-        mvc.perform(get("/v1/disbursements").param("claimId", "CLM-IT-1")
+    @ParameterizedTest
+    @ValueSource(strings = {"GET", "HEAD"})
+    void rejectsDisbursementLookupWithoutClaimScope(String method) throws Exception {
+        mvc.perform(request(HttpMethod.valueOf(method), "/v1/disbursements").param("claimId", "CLM-IT-1"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(request(HttpMethod.valueOf(method), "/v1/disbursements").param("claimId", "CLM-IT-1")
                         .with(jwt().authorities(new SimpleGrantedAuthority(BEHAVIOR_SCOPE))))
                 .andExpect(status().isForbidden());
+    }
+
+    /** Luật tra cứu không ghi phương thức: đứng trước luật POST thì người nộp hồ sơ qua được cả lệnh chi. */
+    @Test
+    @DisplayName("Quyền tra cứu của người nộp không mở được POST /v1/disbursements")
+    void doesNotLetLookupScopePostDisbursements() throws Exception {
+        mvc.perform(post("/v1/disbursements").with(jwt().authorities(new SimpleGrantedAuthority(SUBMIT_SCOPE))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void rejectsDisbursementLookupWithBadClaimId() throws Exception {
         mvc.perform(get("/v1/disbursements").param("claimId", "clm lower")
                         .with(jwt().authorities(new SimpleGrantedAuthority("SCOPE_claims:approve"))))
                 .andExpect(status().isBadRequest())
@@ -137,7 +160,12 @@ class ClaimSupportApiIT extends AbstractPaymentIT {
     }
 
     private static MockHttpServletRequestBuilder behavior(String account, String asOf) {
-        return get("/v1/accounts/" + account + "/behavior-features").param("asOf", asOf);
+        return behavior("GET", account, asOf);
+    }
+
+    private static MockHttpServletRequestBuilder behavior(String method, String account, String asOf) {
+        return request(HttpMethod.valueOf(method), "/v1/accounts/" + account + "/behavior-features")
+                .param("asOf", asOf);
     }
 
     private String accountOpenedOn(String openedOn) {
