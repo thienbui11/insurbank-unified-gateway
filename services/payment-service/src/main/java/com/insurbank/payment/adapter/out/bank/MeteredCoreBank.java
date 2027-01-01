@@ -1,6 +1,7 @@
 package com.insurbank.payment.adapter.out.bank;
 
 import com.insurbank.payment.application.port.out.CoreBankPort;
+import com.insurbank.payment.infrastructure.tracing.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
@@ -17,8 +18,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Đo thời gian và kết quả mọi lời gọi ngân hàng: timer {@code payment.bank.calls{operation, outcome}}. Bọc quanh adapter
- * bất kỳ nên adapter ngân hàng thật cũng được đo mà không phải sửa, và application không biết gì về số liệu.
+ * Đo thời gian và kết quả mọi lời gọi ngân hàng: timer {@code payment.bank.calls{operation, outcome}}, và một thanh
+ * {@code bank.<operation>} trên vết của giao dịch (ADR-0025). Bọc quanh adapter bất kỳ nên adapter ngân hàng thật cũng
+ * được đo mà không phải sửa, và application không biết gì về số liệu.
  *
  * <p><b>Lỗi của chính việc đo bị nuốt</b> (chỉ ghi log). Ngân hàng có thể đã trừ tiền xong; {@code BankDebitStep} coi mọi
  * exception là {@code UNKNOWN}, nên để lỗi đo lọt ra ngoài sẽ biến một lần thu thành công thành "không rõ".
@@ -58,18 +60,20 @@ public final class MeteredCoreBank implements CoreBankPort {
     }
 
     private final CoreBankPort delegate;
+    private final Traces traces;
     private final Map<Operation, Map<Outcome, Timer>> timers = new EnumMap<>(Operation.class);
 
-    public MeteredCoreBank(CoreBankPort delegate, MeterRegistry meters) {
+    public MeteredCoreBank(CoreBankPort delegate, MeterRegistry meters, Traces traces) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.traces = Objects.requireNonNull(traces, "traces");
         // Tạo sẵn mọi tổ hợp: chuỗi xuất hiện muộn thì increase() bỏ sót lời gọi đầu tiên của nó
         for (Operation operation : Operation.values()) {
             Map<Outcome, Timer> byOutcome = new EnumMap<>(Outcome.class);
             for (Outcome outcome : operation.outcomes) {
                 byOutcome.put(outcome, Timer.builder("payment.bank.calls")
                         .description("Thời gian và kết quả lời gọi ngân hàng")
-                        .tag("operation", operation.name().toLowerCase(Locale.ROOT))
-                        .tag("outcome", outcome.name().toLowerCase(Locale.ROOT))
+                        .tag("operation", label(operation))
+                        .tag("outcome", label(outcome))
                         .serviceLevelObjectives(BUCKETS)
                         .register(meters));
             }
@@ -127,11 +131,18 @@ public final class MeteredCoreBank implements CoreBankPort {
         }
     }
 
+    /** Hai việc tách nhau: số liệu hỏng thì vết vẫn có lời gọi này, và ngược lại. Không việc nào ném lỗi ra ngoài. */
     private void record(Operation operation, Outcome outcome, long nanos) {
+        traces.finished("bank." + label(operation), Duration.ofNanos(nanos), Map.of("outcome", label(outcome)));
         try {
             timers.get(operation).get(outcome).record(nanos, TimeUnit.NANOSECONDS);
         } catch (RuntimeException e) {
             log.warn("Không ghi được số liệu lời gọi ngân hàng {} ({}): {}", operation, outcome, e.toString());
         }
+    }
+
+    /** Cùng một cách viết cho nhãn số liệu và thẻ trên vết, để đối chiếu được hai bên. */
+    private static String label(Enum<?> value) {
+        return value.name().toLowerCase(Locale.ROOT);
     }
 }

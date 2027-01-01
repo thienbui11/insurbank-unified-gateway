@@ -31,6 +31,7 @@ import com.insurbank.payment.application.service.ReconcilePaymentsService;
 import com.insurbank.payment.application.service.ReconciliationSettings;
 import com.insurbank.payment.application.service.RetryDisbursementService;
 import com.insurbank.payment.infrastructure.id.UuidV7Generator;
+import com.insurbank.payment.infrastructure.tracing.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
@@ -99,9 +100,10 @@ public class PaymentConfig {
             IdGenerator ids,
             Clock clock,
             MeterRegistry meters,
+            Traces traces,
             @Value("${insurbank.mock-bank.lost-response-account-refs:}") Set<String> lostResponseAccountRefs) {
         return new MeteredCoreBank(
-                new MockCoreBankAdapter(jdbc, txManager, ids, clock, lostResponseAccountRefs), meters);
+                new MockCoreBankAdapter(jdbc, txManager, ids, clock, lostResponseAccountRefs), meters, traces);
     }
 
     @Bean
