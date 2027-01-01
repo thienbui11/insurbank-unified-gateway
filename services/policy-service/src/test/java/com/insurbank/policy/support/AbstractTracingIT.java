@@ -50,6 +50,9 @@ public abstract class AbstractTracingIT extends AbstractKafkaIT {
     protected TransactionTemplate tx;
 
     @Autowired
+    protected FailingSpans failing;
+
+    @Autowired
     private CollectedSpans collected;
 
     @Autowired
@@ -94,6 +97,11 @@ public abstract class AbstractTracingIT extends AbstractKafkaIT {
         @Bean
         CollectedSpans collectedSpans() {
             return new CollectedSpans();
+        }
+
+        @Bean
+        static FailingSpans failingSpans() {
+            return new FailingSpans();
         }
     }
 }

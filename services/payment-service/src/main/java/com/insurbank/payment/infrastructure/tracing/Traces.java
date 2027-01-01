@@ -19,7 +19,7 @@ import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 
 /**
- * Chỗ duy nhất của service chạm vào thư viện lần vết (ADR-0025).
+ * Chỗ duy nhất mà code của service gọi thư viện lần vết (ADR-0025). Spring cũng tự gọi nó: xem {@link TracingHandlerGuard}.
  *
  * <p><b>Không phương thức nào ném lỗi.</b> Lớp này được gọi ngay cạnh lệnh trừ tiền, bên trong transaction ghi outbox và
  * trong vòng gửi Kafka: một lỗi của việc quan sát mà lọt ra thì thành giao dịch hỏng.

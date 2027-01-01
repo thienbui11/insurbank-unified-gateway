@@ -30,6 +30,12 @@ class TracingConfig {
         return new CorrelationSpanProcessor();
     }
 
+    /** {@code static}: phải có trước khi Spring Boot tạo các handler. */
+    @Bean
+    static TracingHandlerGuard tracingHandlerGuard() {
+        return new TracingHandlerGuard();
+    }
+
     /** Mất vài span không sao; chờ gửi lại nhiều lần lúc đang tắt pod thì có. */
     @Bean
     OtlpHttpSpanExporterBuilderCustomizer sendOnce() {

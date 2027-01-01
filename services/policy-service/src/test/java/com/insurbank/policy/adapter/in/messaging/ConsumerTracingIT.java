@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 
 import com.insurbank.events.v1.PaymentSucceeded;
 import com.insurbank.policy.support.AbstractTracingIT;
+import com.insurbank.policy.support.FailingSpans;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import java.math.BigDecimal;
@@ -15,9 +16,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -74,6 +79,33 @@ class ConsumerTracingIT extends AbstractTracingIT {
         });
     }
 
+    @ParameterizedTest(name = "{0}: {1}")
+    @MethodSource("brokenLibrary")
+    @DisplayName("Thư viện lần vết hỏng ngay trong consumer: kết quả thu vẫn được ghi, sự kiện sau không bị chặn")
+    void shouldRecordPaymentWhenTracingLibraryBreaks(FailingSpans.At at, Throwable failure) {
+        UUID policy = insertPolicy("ACTIVE", 30);
+        UUID schedule = insertSchedule(policy, 1, LocalDate.now().minusMonths(1), "COLLECTING", 1, null);
+        UUID next = insertSchedule(policy, 2, LocalDate.now(), "COLLECTING", 1, null);
+        failing.breakConsumer(traceIdOf(traceparent), at, failure);
+
+        publish(policy, schedule);
+        // Cùng key nên cùng partition, nằm ngay sau
+        UUID nextEvent = UUID.randomUUID();
+        publishAvro(TRACED_PAYMENT_SUCCEEDED, policy.toString(), succeeded(nextEvent, policy, next, 2),
+                Map.of("event_id", nextEvent.toString()));
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(scheduleStatus(next)).isEqualTo("PAID"));
+        assertThat(scheduleStatus(schedule)).isEqualTo("PAID");
+        assertThat(failing.deliveries(traceIdOf(traceparent))).as("số lần Kafka giao").isEqualTo(1);
+    }
+
+    static Stream<Arguments> brokenLibrary() {
+        return Stream.of(
+                Arguments.of(FailingSpans.At.END, new NoSuchMethodError("hai thư viện lệch phiên bản")),
+                Arguments.of(FailingSpans.At.START, new NoSuchMethodError("hai thư viện lệch phiên bản")),
+                Arguments.of(FailingSpans.At.START, new IllegalStateException("thư viện lần vết hỏng")));
+    }
+
     private List<SpanData> awaitConsumerSpans(int atLeast) {
         await().atMost(Duration.ofSeconds(30))
                 .untilAsserted(() -> assertThat(consumerSpansOf(traceparent)).hasSizeGreaterThanOrEqualTo(atLeast));
@@ -81,14 +113,19 @@ class ConsumerTracingIT extends AbstractTracingIT {
     }
 
     private void publish(UUID policy, UUID schedule) {
+        publishAvro(TRACED_PAYMENT_SUCCEEDED, policy.toString(), succeeded(eventId, policy, schedule, 1), Map.of(
+                "event_id", eventId.toString(), "correlation_id", "corr-" + eventId, "traceparent", traceparent));
+    }
+
+    private static PaymentSucceeded succeeded(UUID eventId, UUID policy, UUID schedule, int installmentNo) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        PaymentSucceeded event = PaymentSucceeded.newBuilder()
+        return PaymentSucceeded.newBuilder()
                 .setEventId(eventId)
                 .setOccurredAt(now)
                 .setPaymentId(UUID.randomUUID())
                 .setPolicyId(policy)
                 .setPremiumScheduleId(schedule)
-                .setInstallmentNo(1)
+                .setInstallmentNo(installmentNo)
                 .setCustomerRef("CUS-IT")
                 .setAmount(new BigDecimal(PREMIUM))
                 .setCurrency("VND")
@@ -96,7 +133,5 @@ class ConsumerTracingIT extends AbstractTracingIT {
                 .setBankReference("BANK-IT-" + eventId)
                 .setCompletedAt(now)
                 .build();
-        publishAvro(TRACED_PAYMENT_SUCCEEDED, policy.toString(), event, Map.of(
-                "event_id", eventId.toString(), "correlation_id", "corr-" + eventId, "traceparent", traceparent));
     }
 }

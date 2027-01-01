@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import com.insurbank.events.v1.PremiumDue;
 import com.insurbank.payment.application.port.out.DistributedLockPort;
 import com.insurbank.payment.support.AbstractTracingIT;
+import com.insurbank.payment.support.FailingSpans;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import java.math.BigDecimal;
@@ -19,9 +20,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -99,6 +104,33 @@ class ConsumerTracingIT extends AbstractTracingIT {
                 .singleElement()
                 .satisfies(line -> assertThat(line).contains(
                         "[trace=" + traceIdOf(traceparent) + " span=", " corr=corr-" + event.getEventId() + "]"));
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @MethodSource("brokenLibrary")
+    @DisplayName("Thư viện lần vết hỏng ngay trong consumer: phí vẫn được thu đúng một lần, sự kiện sau không bị chặn")
+    void shouldCollectOnceWhenTracingLibraryBreaks(FailingSpans.At at, Throwable failure) {
+        String account = openAccount("1000000", "ACTIVE");
+        String nextAccount = openAccount("1000000", "ACTIVE");
+        PremiumDue event = premiumDue(account);
+        PremiumDue next = premiumDue(nextAccount);
+        failing.breakConsumer(traceIdOf(traceparent), at, failure);
+
+        publish(event);
+        // Cùng key nên cùng partition, nằm ngay sau
+        publishAvro(TRACED_PREMIUM_DUE, event.getPolicyId().toString(), next, Map.of("event_id", next.getEventId().toString()));
+
+        await().atMost(Duration.ofSeconds(30))
+                .untilAsserted(() -> assertThat(balanceOf(nextAccount)).isEqualByComparingTo("750000"));
+        assertThat(balanceOf(account)).isEqualByComparingTo("750000");
+        assertThat(failing.deliveries(traceIdOf(traceparent))).as("số lần Kafka giao").isEqualTo(1);
+    }
+
+    static Stream<Arguments> brokenLibrary() {
+        return Stream.of(
+                Arguments.of(FailingSpans.At.START, new IllegalStateException("thư viện lần vết hỏng")),
+                Arguments.of(FailingSpans.At.START, new NoSuchMethodError("hai thư viện lệch phiên bản")),
+                Arguments.of(FailingSpans.At.END, new NoSuchMethodError("hai thư viện lệch phiên bản")));
     }
 
     private static boolean awaitQuietly(CountDownLatch latch) {

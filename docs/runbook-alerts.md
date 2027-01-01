@@ -24,7 +24,7 @@ Quy tắc chung cho mọi sự cố liên quan tới tiền: **không gửi lạ
   FROM payment.outbox_event WHERE status = 'NEW' ORDER BY created_at LIMIT 10;  -- Policy: policy.outbox_event
   ```
 
-  Sự kiện đã đi rồi mà cần biết nó chờ bao lâu (và Jaeger đang bật): tìm vết theo thẻ `correlation_id` hoặc `installment_id`, xem độ dài của thanh `outbox …` và thẻ `attempts`. Sự kiện còn kẹt thì chưa có thanh đó.
+  Sự kiện đã đi rồi mà cần biết nó chờ bao lâu (và Jaeger đang bật): tìm vết theo thẻ `correlation_id` hoặc `installment_id`, xem độ dài của thanh `outbox …` và thẻ `attempts`. Sự kiện còn kẹt thì chưa có thanh đó. Một thanh `PremiumDue` đơn độc cũng có thể là của một transaction đã quay lui: xem trong `outbox_event` mới biết chắc.
 
 - **Làm gì:**
   - Có `retry`: khôi phục Kafka hoặc Schema Registry. Relay tự gửi tiếp, sự kiện cũ trước, không cần thao tác nào khác.

@@ -53,7 +53,7 @@ A request rejected for a missing scope (`403`) never reaches the use case: nothi
 
 ### Tracing
 
-A premium is one trace across both services ([ADR-0025](../../docs/adr/0025-trace-transactions-across-services.md)). The outbox stores the trace id with the event, and the relay continues it, so the trace also shows how long the event waited. Each bank call is a span written after the bank has answered. Tags go through an allowlist: no account reference, amount or error message leaves the service. Off by default; [how to turn it on](../../infra/README.md#follow-one-transaction). `AutoDebitWithDeadTraceReceiverIT` delivers one event 50 times at once while the trace receiver is down: the customer is debited once.
+A premium is one trace across both services ([ADR-0025](../../docs/adr/0025-trace-transactions-across-services.md)). The outbox stores the trace id with the event, and the relay continues it, so the trace also shows how long the event waited. Inside a trace, each bank call is a span written after the bank has answered. Tags go through an allowlist: no account reference, amount or error message leaves the service. Off by default; [how to turn it on](../../infra/README.md#follow-one-transaction). `AutoDebitWithDeadTraceReceiverIT` delivers one event 50 times at once while the trace receiver is down: the customer is debited once. `ConsumerTracingIT` breaks the tracing library inside the consumer: the premium is still collected, and the next event is not blocked.
 
 ### Scheduled jobs
 

@@ -3,6 +3,8 @@ package com.insurbank.policy.infrastructure.tracing;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.trace.data.DelegatingSpanData;
 import io.opentelemetry.sdk.trace.data.EventData;
@@ -65,6 +67,22 @@ final class AllowlistedSpanExporter implements SpanExporter {
                     .findFirst()
                     .ifPresent(type -> kept.put(EXCEPTION, type.substring(type.lastIndexOf('.') + 1)));
             this.attributes = kept.build();
+        }
+
+        /** tracestate do bên gọi tự đặt nội dung: không đi tiếp. */
+        @Override
+        public SpanContext getSpanContext() {
+            return withoutTraceState(super.getSpanContext());
+        }
+
+        @Override
+        public SpanContext getParentSpanContext() {
+            return withoutTraceState(super.getParentSpanContext());
+        }
+
+        private static SpanContext withoutTraceState(SpanContext context) {
+            return context.getTraceState().isEmpty() ? context : SpanContext.create(
+                    context.getTraceId(), context.getSpanId(), context.getTraceFlags(), TraceState.getDefault());
         }
 
         @Override
