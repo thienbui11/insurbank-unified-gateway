@@ -10,6 +10,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.insurbank.payment.application.port.in.ReconciliationSummary;
 import com.insurbank.payment.application.port.out.CoreBankPort;
 import com.insurbank.payment.application.port.out.CoreBankPort.CreditInquiry;
@@ -32,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionOperations;
@@ -113,6 +118,26 @@ class ReconcileDisbursementsServiceTest {
 
         assertThat(duringBankCall).hasValue(unknown.claimId());
         assertThat(MDC.get("correlation_id")).isNull();
+    }
+
+    @Test
+    @DisplayName("Đối soát một lệnh chi bị lỗi: dòng log lỗi cũng mang mã hồ sơ")
+    void shouldLogFailureUnderClaimId() {
+        Disbursement unknown = unknown(1);
+        givenCandidates(unknown);
+        when(coreBank.inquireCredit(unknown.id())).thenThrow(new IllegalStateException("ngân hàng lỗi"));
+        Logger logger = (Logger) LoggerFactory.getLogger(ReconcileDisbursementsService.class);
+        ListAppender<ILoggingEvent> lines = new ListAppender<>();
+        lines.start();
+        logger.addAppender(lines);
+        try {
+            service(CERTAIN_AFTER).reconcileStuckDisbursements();
+        } finally {
+            logger.detachAppender(lines);
+        }
+
+        assertThat(lines.list).filteredOn(line -> line.getLevel() == Level.WARN).singleElement().satisfies(
+                line -> assertThat(line.getMDCPropertyMap()).containsEntry("correlation_id", unknown.claimId()));
     }
 
     @Test

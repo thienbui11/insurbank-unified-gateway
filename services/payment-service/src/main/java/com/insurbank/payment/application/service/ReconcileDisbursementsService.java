@@ -92,7 +92,10 @@ public class ReconcileDisbursementsService implements ReconcileDisbursementsUseC
                 break;
             }
             for (Disbursement candidate : page) {
-                outcomes.add(reconcileSafely(candidate.id()));
+                // Cùng mã với lần chi đầu (ClaimApprovedConsumer): tìm log theo hồ sơ là thấy cả lượt đối soát, kể cả dòng lỗi
+                try (MDC.MDCCloseable ignored = MDC.putCloseable("correlation_id", candidate.claimId())) {
+                    outcomes.add(reconcileSafely(candidate.id()));
+                }
             }
             if (page.size() < limit) {
                 break;
@@ -126,13 +129,6 @@ public class ReconcileDisbursementsService implements ReconcileDisbursementsUseC
             return Outcome.SKIPPED;
         }
         Disbursement current = fresh.get();
-        // Cùng mã với lần chi đầu (ClaimApprovedConsumer): tìm log theo hồ sơ là thấy cả lượt đối soát
-        try (MDC.MDCCloseable ignored = MDC.putCloseable("correlation_id", current.claimId())) {
-            return settle(current);
-        }
-    }
-
-    private Outcome settle(Disbursement current) {
         CreditInquiry answer = coreBank.inquireCredit(current.id());
         // Cùng độ chính xác với TIMESTAMPTZ như lúc chi (ExecuteDisbursementService)
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);

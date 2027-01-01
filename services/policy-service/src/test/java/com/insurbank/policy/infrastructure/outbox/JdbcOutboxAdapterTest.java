@@ -3,7 +3,9 @@ package com.insurbank.policy.infrastructure.outbox;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insurbank.policy.domain.event.ClaimApproved;
 import com.insurbank.policy.domain.event.PremiumDue;
+import com.insurbank.policy.domain.model.ClaimDecision;
 import com.insurbank.policy.domain.model.Money;
 import com.insurbank.policy.infrastructure.tracing.TracingHarness;
 import java.time.Instant;
@@ -38,6 +40,19 @@ class JdbcOutboxAdapterTest {
         }
 
         assertThat(inserted).contains(event.eventId(), "{\"correlation_id\":\"corr-1\"}");
+    }
+
+    @Test
+    @DisplayName("Duyệt hồ sơ qua HTTP: tìm log và vết của khoản chi bằng mã hồ sơ")
+    void shouldCorrelatePayoutByClaimId() {
+        JdbcOutboxAdapter adapter = new JdbcOutboxAdapter(jdbc, new ObjectMapper(), TracingHarness.broken());
+
+        adapter.append(new ClaimApproved(
+                UUID.randomUUID(), Instant.parse("2027-01-01T03:00:00Z"), "CLM-IT-1", UUID.randomUUID(), "IT-1", "CUS-IT",
+                "ACCTKN-IT", Money.of("500000", "VND"), Money.of("400000", "VND"), ClaimDecision.APPROVE, List.of(), 5, null,
+                "reviewer", Instant.parse("2027-01-01T03:00:00Z")));
+
+        assertThat(inserted).contains("{\"correlation_id\":\"CLM-IT-1\"}");
     }
 
     private static PremiumDue event() {

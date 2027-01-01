@@ -119,14 +119,16 @@ public class JdbcOutboxAdapter implements OutboxPort {
 
     /**
      * correlation_id lần theo một luồng qua các service (thu phí Policy → Payment → Policy, duyệt claim → chi tiền).
-     * Job chạy theo lịch không có request nào mở đầu, nên lấy chính eventId làm correlation_id.
+     * Duyệt hồ sơ qua HTTP thì lấy mã hồ sơ, cùng mã với lúc chi lại và đối soát ở Payment. Job chạy theo lịch không có
+     * request nào mở đầu, nên lấy chính eventId làm correlation_id.
      *
      * <p>traceparent là mã vết (ADR-0025): relay chạy ở luồng khác, lúc khác, nên mã phải nằm trong dòng outbox.
      */
     private Map<String, Object> headers(UUID eventId, String eventType, Map<String, Object> payload) {
         Map<String, Object> h = new LinkedHashMap<>();
         String fromRequest = MDC.get("correlation_id");
-        String correlationId = fromRequest != null ? fromRequest : eventId.toString();
+        Object businessId = payload.getOrDefault("claimId", eventId);
+        String correlationId = fromRequest != null ? fromRequest : businessId.toString();
         h.put("correlation_id", correlationId);
 
         Map<String, String> tags = new HashMap<>();

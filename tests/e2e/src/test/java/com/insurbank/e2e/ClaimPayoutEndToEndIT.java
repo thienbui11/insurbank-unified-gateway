@@ -274,8 +274,9 @@ class ClaimPayoutEndToEndIT {
         Insured insured = seedPolicy(newAccountRef(), BigDecimal.ZERO);
         String traceId = UUID.randomUUID().toString().replace("-", "");
         String callerSpanId = traceId.substring(16);
+        String claimId = claimId();
 
-        HttpResponse<String> response = approve(policyUrl(0), claimId(), "idem-" + UUID.randomUUID(),
+        HttpResponse<String> response = approve(policyUrl(0), claimId, "idem-" + UUID.randomUUID(),
                 approvalBody(insured, "5000000"), "traceparent", "00-" + traceId + "-" + callerSpanId + "-01");
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
 
@@ -292,6 +293,9 @@ class ClaimPayoutEndToEndIT {
             });
             assertThat(trace).filteredOn(span -> span.name().equals("bank.credit")).singleElement()
                     .satisfies(span -> assertThat(span.tags()).containsEntry("outcome", "approved"));
+            // Cách tìm ghi trong infra/README.md, ở cả hai service
+            assertThat(env.jaeger().traceIdsWithTag("policy-service", "correlation_id", claimId)).containsExactly(traceId);
+            assertThat(env.jaeger().traceIdsWithTag("payment-service", "correlation_id", claimId)).containsExactly(traceId);
         });
     }
 
