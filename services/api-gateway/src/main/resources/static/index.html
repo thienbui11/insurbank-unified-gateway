@@ -10,9 +10,10 @@
 <body>
 <div class="stage">
   <header class="top">
-    <a class="brand" href="/#nop">InsurBank</a>
+    <a class="brand" href="/#">InsurBank</a>
     <nav aria-label="Chính">
       <a href="#nop" id="nav-submit">Nộp hồ sơ</a>
+      <a href="#duyet" id="nav-queue" hidden>Chờ duyệt</a>
       <a href="#" id="nav-claim" hidden>Hồ sơ đang xem</a>
     </nav>
     <p class="synthetic">Mọi khách hàng và số tiền đều là dữ liệu giả lập</p>
@@ -37,6 +38,13 @@
 </div>
 
 <main>
+  <div id="queue-view" class="queue" hidden>
+    <ol id="queue" aria-labelledby="headline"></ol>
+    <h2 id="own-title">Bạn nộp, chờ người khác duyệt</h2>
+    <ol id="own-queue" aria-labelledby="own-title"></ol>
+    <p id="queue-more" class="hint"></p>
+  </div>
+
   <div id="submit-view" class="work" hidden>
     <form id="submit-form" class="columns" novalidate>
       <section class="evidence" aria-label="Ảnh hóa đơn">
@@ -114,7 +122,10 @@
       <div id="sums"></div>
       <div id="fraud"></div>
     </section>
-    <section id="decision" class="decision" aria-label="Quyết định"></section>
+    <section id="decision" class="decision" aria-label="Quyết định">
+      <div id="decision-body"></div>
+      <p id="next" class="next"></p>
+    </section>
     <details id="technical" class="technical">
       <summary>Chi tiết kỹ thuật</summary>
       <dl id="technical-facts" class="facts"></dl>

@@ -31,6 +31,28 @@ test('nộp rồi duyệt đi hết các trạng thái, cùng khóa thì không 
   assert.equal((await claim()).status, 'APPROVED');
 });
 
+test('hàng chờ duyệt: chỉ người duyệt đọc được, duyệt xong thì hồ sơ rời danh sách', async () => {
+  const queue = (user, query = '?status=AWAITING_REVIEW') => fetch(`${preview.url}/api/policy/v1/claims${query}`, { headers: cookies(user) });
+  assert.equal((await queue('officer')).status, 403);
+  assert.equal((await queue('reviewer', '')).status, 400);
+  assert.equal((await queue('reviewer', '?status=APPROVED')).status, 400);
+
+  const before = await (await queue('reviewer')).json();
+  assert.equal(before.total, before.items.length);
+  assert.equal(before.decidable, before.total);
+  assert.ok(before.items.every((item) => item.status === 'AWAITING_REVIEW' && !('report' in item.assessment)));
+  const times = before.items.map((item) => item.createdAt);
+  assert.deepEqual(times, times.toSorted());
+  assert.deepEqual(await (await queue('owner')).json(), { ...before, decidable: before.items.filter((item) => item.submittedBy !== all.e3.claim.submittedBy).length });
+
+  const { claimId } = all.h5Awaiting.claim;
+  assert.ok(before.items.some((item) => item.claimId === claimId));
+  await post(`/api/policy/v1/claims/${claimId}/review`, '{"decision":"REJECT"}', { ...cookies('reviewer'), 'Idempotency-Key': 'q-1' });
+  const after = await (await queue('reviewer')).json();
+  assert.equal(after.total, before.total - 1);
+  assert.ok(after.items.every((item) => item.claimId !== claimId));
+});
+
 test('thiếu CSRF token hoặc Idempotency-Key thì bị từ chối như Gateway và Policy', async () => {
   assert.equal((await fetch(`${preview.url}/api/policy/v1/claims`, { method: 'POST', headers: { 'Idempotency-Key': 'k' } })).status, 403);
   assert.equal((await post('/api/policy/v1/claims', 'x', cookies('officer'))).status, 400);

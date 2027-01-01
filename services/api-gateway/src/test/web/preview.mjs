@@ -9,15 +9,17 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { all, derived } from './fixtures.mjs';
+import { all, derived, queueItem } from './fixtures.mjs';
 
 const STATIC = new URL('../../main/resources/static/', import.meta.url);
 const SECURITY = new URL('../../main/java/com/insurbank/gateway/security/SecurityConfig.java', import.meta.url);
 const TYPES = { '.html': 'text/html;charset=UTF-8', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+const QUEUE_LIMIT = 50;   // như ClaimSubmissionQueryService của Policy
 const OFFICER = '5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a01';
 const REVIEWER = '5d1f0c7e-3a52-4b0e-9c41-0b7a6e2f1a02';
 const USERS = {
   reviewer: { username: 'reviewer', subject: REVIEWER, scopes: ['claims:approve', 'claims:submit'] },
+  colleague: { username: 'reviewer2', subject: '7c0e4b1a-2d63-4f58-8a7e-1f9b3c5d6e03', scopes: ['claims:approve', 'claims:submit'] },
   officer: { username: 'officer', subject: OFFICER, scopes: ['claims:submit'] },
   owner: { username: 'officer', subject: OFFICER, scopes: ['claims:approve', 'claims:submit'] },
 };
@@ -72,8 +74,19 @@ export async function startPreview({ port = 0, pace = 6000 } = {}) {
     return [200, claim];
   }
 
+  /** Như ReviewQueueResponse của Policy: hồ sơ người khác nộp trước, trong mỗi nhóm nộp sớm nhất trước. */
+  function queue(status, user) {
+    if (!user.scopes.includes('claims:approve')) return [403, null];
+    if (status !== 'AWAITING_REVIEW') return [400, { code: status ? 'INVALID_STATUS' : 'MISSING_REQUIRED_INPUT', detail: 'status phải là AWAITING_REVIEW' }];
+    const mine = (claim) => claim.submittedBy === user.subject;
+    const waiting = Array.from(claims.values(), (x) => x.claim).filter((claim) => claim.status === 'AWAITING_REVIEW')
+      .sort((a, b) => mine(a) - mine(b) || a.createdAt.localeCompare(b.createdAt) || a.claimId.localeCompare(b.claimId));
+    return [200, { total: waiting.length, decidable: waiting.filter((claim) => !mine(claim)).length, items: waiting.slice(0, QUEUE_LIMIT).map(queueItem) }];
+  }
+
   function get(path, query, user) {
     if (path === '/api/me') return [200, user];
+    if (path === '/api/policy/v1/claims') return queue(query.get('status'), user);
     if (path === '/api/payment/v1/disbursements') {
       const payout = claims.get(query.get('claimId'))?.payout;
       return payout?.error ? [503, { code: 'SERVICE_UNAVAILABLE' }] : [200, { items: payout ? [payout] : [] }];

@@ -210,6 +210,7 @@ class GatewayBffIT {
                 "/app.js", "text/javascript",
                 "/api.js", "text/javascript",
                 "/claim-view.js", "text/javascript",
+                "/queue-view.js", "text/javascript",
                 "/ribbon.js", "text/javascript",
                 "/app.css", "text/css",
                 "/fonts/alegreya-sans-400-vietnamese.woff2", "font/woff2");

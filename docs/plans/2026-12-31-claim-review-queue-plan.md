@@ -247,7 +247,7 @@ Câu chữ của từng loại dòng: bảng ở mục 7.2 của thiết kế. C
 | Hết | `Không còn hồ sơ nào chờ bạn duyệt.` |
 | Người nộp mở `#duyet` | `Tài khoản của bạn không có quyền duyệt hồ sơ.` |
 
-- [ ] **Bước 1:** viết test:
+- [x] **Bước 1:** viết test:
 
 ```js
 test('trang nào mở theo địa chỉ và quyền', …)
@@ -268,10 +268,10 @@ test('hơn 50 hồ sơ thì nói rõ đang hiện bao nhiêu', …)
 test('hồ sơ kế tiếp: bỏ hồ sơ vừa quyết định và hồ sơ tự nộp', …)
 ```
 
-- [ ] **Bước 2:** `make web-test`. Mong đợi: đỏ vì chưa có `queue-view.js`.
-- [ ] **Bước 3:** hiện thực. Các test cũ của `claim-view` phải xanh **mà không sửa**: đó là bằng chứng câu chữ trang hồ sơ không đổi.
-- [ ] **Bước 4:** `preview.mjs` phục vụ `GET /api/policy/v1/claims?status=AWAITING_REVIEW` từ các hồ sơ trong bộ nhớ, cùng thứ tự và cùng giới hạn 50; `officer` nhận 403. Test ở `preview.test.mjs`: duyệt một hồ sơ thì nó rời danh sách.
-- [ ] **Bước 5:** `make web-test` xanh. Commit `feat(gateway): word the review queue with the claim page's rules`.
+- [x] **Bước 2:** `make web-test`. Mong đợi: đỏ vì chưa có `queue-view.js`.
+- [x] **Bước 3:** hiện thực. Các test cũ của `claim-view` phải xanh **mà không sửa**: đó là bằng chứng câu chữ trang hồ sơ không đổi.
+- [x] **Bước 4:** `preview.mjs` phục vụ `GET /api/policy/v1/claims?status=AWAITING_REVIEW` từ các hồ sơ trong bộ nhớ, cùng thứ tự và cùng giới hạn 50; `officer` nhận 403. Test ở `preview.test.mjs`: duyệt một hồ sơ thì nó rời danh sách.
+- [x] **Bước 5:** `make web-test` xanh. Commit `feat(gateway): word the review queue with the claim page's rules`.
 
 ### Task 5: màn "Chờ duyệt"
 
@@ -287,7 +287,7 @@ test('hồ sơ kế tiếp: bỏ hồ sơ vừa quyết định và hồ sơ t�
 - Số ở thanh điều hướng cập nhật mỗi khi có câu trả lời của danh sách, và một lần khi người duyệt mở màn khác.
 - API lỗi: giữ danh sách đang hiện, ghi lỗi ở `#notice`, lượt sau thành công thì xóa lỗi.
 
-- [ ] **Bước 1:** viết các phần kiểm trong `check_page.py`:
+- [x] **Bước 1:** viết các phần kiểm trong `check_page.py`:
 
 | Hàm | Phải thấy |
 | --- | --- |
@@ -301,10 +301,10 @@ test('hồ sơ kế tiếp: bỏ hồ sơ vừa quyết định và hồ sơ t�
 
   Dữ liệu rỗng, đầy, lỗi, chậm: dùng `page.route` của Playwright, không thêm nút gạt vào `preview.mjs`. `queue_rests_when_hidden` ghi đè `document.hidden` rồi phát sự kiện.
 
-- [ ] **Bước 2:** chạy riêng bảy hàm. Mong đợi: đỏ cả bảy.
-- [ ] **Bước 3:** hiện thực, chạy lại tới khi xanh. Sau đó phá thử hai chỗ để biết phép kiểm có tác dụng: bỏ dòng canh `mine !== turn` (`late_queue_is_dropped` phải đỏ), bỏ bước trả tiêu điểm (`queue_keeps_the_keyboard` phải đỏ).
-- [ ] **Bước 4:** chạy toàn bộ `check_page.py`, chia hai nhóm song song, `waiting_is_cheap` riêng. Phần cũ nào mở trang không kèm địa chỉ mà cần trang nộp thì đổi thành `site.open("nop")`; không nới điều kiện kiểm nào. Xem ảnh chụp bằng mắt.
-- [ ] **Bước 5:** `make web-test` xanh. Commit `feat(gateway): add the review queue screen`.
+- [x] **Bước 2:** chạy riêng bảy hàm. Mong đợi: đỏ cả bảy.
+- [x] **Bước 3:** hiện thực, chạy lại tới khi xanh. Sau đó phá thử hai chỗ để biết phép kiểm có tác dụng: bỏ dòng canh `mine !== turn` (`late_queue_is_dropped` phải đỏ), bỏ bước trả tiêu điểm (`queue_keeps_the_keyboard` phải đỏ).
+- [x] **Bước 4:** chạy toàn bộ `check_page.py`, chia hai nhóm song song, `waiting_is_cheap` riêng. Phần cũ nào mở trang không kèm địa chỉ mà cần trang nộp thì đổi thành `site.open("nop")`; không nới điều kiện kiểm nào. Xem ảnh chụp bằng mắt.
+- [x] **Bước 5:** `make web-test` xanh. Commit `feat(gateway): add the review queue screen`.
 
 ### Task 6: sang hồ sơ kế tiếp
 
@@ -312,30 +312,30 @@ test('hồ sơ kế tiếp: bỏ hồ sơ vừa quyết định và hồ sơ t�
 
 **Quyết định:** sau khi gửi quyết định và nhận `2xx` hoặc `409`, trang hỏi danh sách, đưa kết quả của `nextView` vào cuối cột quyết định (`p#next`) khi cột đó đã hiện kết quả. Hỏi danh sách lỗi thì bỏ qua, không báo lỗi: quyết định đã xong. `route()` xóa trạng thái này. Trang không tự chuyển.
 
-- [ ] **Bước 1:** viết hai phần kiểm:
+- [x] **Bước 1:** viết hai phần kiểm:
 
 | Hàm | Phải thấy |
 | --- | --- |
 | `decide_two_in_a_row` | Chỉ dùng bàn phím: từ hàng chờ mở hồ sơ đầu, từ chối, tới "Mở hồ sơ kế tiếp", duyệt hồ sơ thứ hai. Số ở thanh điều hướng giảm 2. `/preview/requests` có đúng hai lệnh, hai khóa khác nhau, đúng hai mã hồ sơ |
 | `someone_else_was_faster` | Đang mở hồ sơ thì người khác quyết định trước (giữ lại câu trả lời `GET` để trang chưa kịp biết); bấm từ chối nhận 409; trang hiện kết quả thật của hồ sơ và vẫn có đường sang hồ sơ kế tiếp |
 
-- [ ] **Bước 2:** chạy, thấy đỏ. Hiện thực, chạy lại, xanh.
-- [ ] **Bước 3:** `make web-test` và toàn bộ `check_page.py` xanh. Commit `feat(gateway): offer the next claim after a decision`.
+- [x] **Bước 2:** chạy, thấy đỏ. Hiện thực, chạy lại, xanh.
+- [x] **Bước 3:** `make web-test` và toàn bộ `check_page.py` xanh. Commit `feat(gateway): offer the next claim after a decision`.
 
 ### Task 7: chạy thật, tài liệu, rà soát
 
 **Cần máy rảnh.** Hỏi Thien trước khi chạy. AI đọc một ảnh mới mất khoảng 10 phút trên máy này.
 
-- [ ] **Bước 1:** khởi động lại project `insurbank-demo-web` với Policy bản mới (V9 chạy trên database có sẵn dữ liệu), Payment, AI Service, Gateway.
-- [ ] **Bước 2:** `officer` nộp H5 (ảnh mới) và nộp lại E3 (ảnh đã đọc, hóa đơn đã chi ngày 31/12 nên phải ra "Chỉ được từ chối").
-- [ ] **Bước 3:** `reviewer` đăng nhập ở trình duyệt sạch, không gõ mã: từ hàng chờ từ chối E3, sang H5, duyệt. Đối chiếu:
+- [x] **Bước 1:** khởi động lại project `insurbank-demo-web` với Policy bản mới (V9 chạy trên database có sẵn dữ liệu), Payment, AI Service, Gateway.
+- [x] **Bước 2:** `officer` nộp H5 (ảnh mới) và nộp lại E3 (ảnh đã đọc, hóa đơn đã chi ngày 31/12 nên phải ra "Chỉ được từ chối").
+- [x] **Bước 3:** `reviewer` đăng nhập ở trình duyệt sạch, không gõ mã: từ hàng chờ từ chối E3, sang H5, duyệt. Đối chiếu:
   - số tiền H5 ở trang, `policy.claim`, `payment.disbursement` và sổ cái ngân hàng giả lập bằng nhau, đúng một lệnh chi; E3 không có lệnh chi mới;
   - tên trường của một dòng API thật khớp với `queueItem()` trong `fixtures.mjs`;
   - `officer` gọi thẳng API danh sách nhận 403.
-- [ ] **Bước 4:** dừng mọi thứ đã bật bằng `stop`, giữ volume, trả RAM của Ollama.
-- [ ] **Bước 5:** tài liệu: `services/api-gateway/README.md` (tiếng Anh, thêm màn hàng chờ và ảnh chụp từ lượt chạy thật), `services/api-gateway/CLAUDE.md`, `docs/demo/README.md` (người duyệt tìm hồ sơ trong hàng chờ). Commit `docs(gateway): show the review queue`.
-- [ ] **Bước 6:** `mvn -B -o -f services/api-gateway/pom.xml verify` và `make image-smoke SERVICE=api-gateway` xanh.
-- [ ] **Bước 7:** một reviewer độc lập đọc toàn nhánh, cách làm như Task 3 bước 5.
+- [x] **Bước 4:** dừng mọi thứ đã bật bằng `stop`, giữ volume, trả RAM của Ollama.
+- [x] **Bước 5:** tài liệu: `services/api-gateway/README.md` (tiếng Anh, thêm màn hàng chờ và ảnh chụp từ lượt chạy thật), `services/api-gateway/CLAUDE.md`, `docs/demo/README.md` (người duyệt tìm hồ sơ trong hàng chờ). Commit `docs(gateway): show the review queue`.
+- [x] **Bước 6:** `mvn -B -o -f services/api-gateway/pom.xml verify` và `make image-smoke SERVICE=api-gateway` xanh.
+- [x] **Bước 7:** một reviewer độc lập đọc toàn nhánh, cách làm như Task 3 bước 5.
 - [ ] **Bước 8:** hỏi Thien trước khi push và mở PR 2.
 
 ## Đối chiếu với thiết kế

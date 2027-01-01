@@ -174,3 +174,16 @@ export const derived = {
 };
 
 export const all = { ...real, ...derived };
+
+/** Một dòng của GET /v1/claims?status=AWAITING_REVIEW, rút gọn từ GET /v1/claims/{id} như ReviewQueueResponse của Policy. */
+export function queueItem({ claimId, status, benefit, eventDate, submittedBy, createdAt, behaviorStatus, invoice, assessment }) {
+  const { decision, claimedAmount, coveredAmount, approvedAmount, fraudScore, citedClauses, report } = assessment;
+  return structuredClone({
+    claimId, status, benefit, eventDate, submittedBy, createdAt, behaviorStatus,
+    invoice: invoice && { check: invoice.check, duplicateOfClaimId: invoice.duplicateOfClaimId },
+    assessment: {
+      decision, claimedAmount, coveredAmount, approvedAmount, fraudScore, citedClauses,
+      signals: (report.fraud?.signals ?? []).map((signal) => signal.code),
+    },
+  });
+}

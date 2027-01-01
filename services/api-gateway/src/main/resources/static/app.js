@@ -1,23 +1,25 @@
 /*
- * Trang bồi thường: nộp hồ sơ (#nop) và xem, duyệt một hồ sơ (#CLM-…).
+ * Trang bồi thường: hàng chờ duyệt (#duyet), nộp hồ sơ (#nop) và xem, duyệt một hồ sơ (#CLM-…).
  *
  * - Không bao giờ thấy access token: mọi lời gọi đi qua Gateway bằng cookie phiên (BFF), Gateway gắn token.
  * - Dữ liệu từ OCR và AI là dữ liệu không tin cậy (hóa đơn E3 có chèn chỉ thị): chỉ gán bằng textContent.
- * - Luật hiển thị nằm ở claim-view.js, có test riêng. File này chỉ dựng DOM và hỏi API.
+ * - Luật hiển thị nằm ở claim-view.js và queue-view.js, có test riêng. File này chỉ dựng DOM và hỏi API.
  */
 import { createApi, problemText, requestKeys } from './api.js';
 import { claimStatus, claimView, ocrView, reviewAmount, safeOcr, vnd } from './claim-view.js';
+import { ago, CLAIM_ID, nextView, queueView, screenOf } from './queue-view.js';
 import { Ribbon } from './ribbon.js';
 
 const DEMO_PNG_DIR = 'mock-data/claims/generated/gen1-seed20261115/demo/png/';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const POLL_MS = 2000;
 const OCR_EVERY_MS = 10_000;
+const QUEUE_EVERY_MS = 10_000;
+const HOLD_MS = 1_000;   // Windows cho đặt khoảng bấm đúp tới 900 ms
 /** Lệnh chi và nội dung đọc ảnh chỉ là phần thêm vào hồ sơ: quá chừng này thì hiện hồ sơ trước, lượt sau hỏi lại. */
 const EXTRA_MS = 4000;
 const RECENT_KEY = 'insurbank.recentClaims';
 const RECENT_MAX = 20;
-const CLAIM_ID = /^CLM-\d{4}-[0-9A-F]{12}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EVENT_LABEL = { OUTPATIENT: 'Ngày khám', INPATIENT: 'Ngày nhập viện', MOTOR: 'Ngày tai nạn' };
 
@@ -42,7 +44,12 @@ const $ = (id) => document.getElementById(id);
 const api = createApi({ fetch: (...args) => fetch(...args), readCookie, onExpired: () => location.assign('/') });
 const keys = requestKeys(() => crypto.randomUUID());
 const ribbon = new Ribbon($('ribbon'));
-const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+/** Chờ hết nhịp, hoặc tới khi nudge được gọi. */
+const pause = (ms) => new Promise((resolve) => {
+  setTimeout(resolve, ms);
+  nudge = resolve;
+});
+const canApprove = () => me.scopes.includes('claims:approve');
 /** Lỗi do trang tự ném đã là câu tiếng Việt. Còn lại (mất mạng, câu trả lời đứt giữa chừng) là lỗi đường truyền. */
 const explain = (error, lost) => (error.constructor === Error ? error.message : lost);
 
@@ -50,6 +57,8 @@ let me = { username: '', subject: null, scopes: [] };
 let turn = 0;          // tăng mỗi lần đổi màn hình: câu trả lời của lượt cũ về muộn thì bỏ
 let shown = null;      // mô hình đang hiện, để vẽ lại dải khi đổi kích thước
 let nudge = null;      // gọi để hỏi API ngay, không chờ hết nhịp
+let next = null;       // lời mời sang hồ sơ kế tiếp, chỉ có khi hồ sơ đang mở vừa được quyết định
+let queueAsks = 0;     // số lần đã hỏi con số đang chờ
 
 function readCookie(name) {
   const found = document.cookie.split('; ').find((part) => part.startsWith(`${name}=`));
@@ -64,7 +73,8 @@ function el(tag, props, ...children) {
 }
 
 function notice(text) {
-  $('notice').textContent = text ?? '';
+  // role="alert": ghi lại cùng một câu là trình đọc màn hình đọc lại từ đầu
+  if ($('notice').textContent !== (text ?? '')) $('notice').textContent = text ?? '';
   $('notice').hidden = !text;
 }
 
@@ -82,39 +92,118 @@ function part(name, data, draw) {
 /* ---------- Đổi màn hình ---------- */
 
 function route() {
-  const target = location.hash.slice(1);
-  const id = target.toUpperCase();
+  const { screen, id, notice: message } = screenOf(location.hash.slice(1), canApprove());
   turn += 1;
-  shown = null;
+  shown = next = null;
   drawn.clear();
-  notice(null);
-  const claim = CLAIM_ID.test(id);
-  $('submit-view').hidden = claim;
+  notice(message);
+  $('submit-view').hidden = screen !== 'submit';
+  $('queue-view').hidden = true;
   $('claim-view').hidden = true;
   $('journey').hidden = true;
-  $('subject').hidden = !claim;
-  $('nav-submit').toggleAttribute('aria-current', !claim);
-  $('nav-claim').toggleAttribute('aria-current', claim);
-  if (claim) {
+  $('subject').hidden = screen !== 'claim';
+  for (const name of ['submit', 'queue', 'claim']) {
+    if (name === screen) $(`nav-${name}`).setAttribute('aria-current', 'page');
+    else $(`nav-${name}`).removeAttribute('aria-current');
+  }
+  if (screen === 'queue') {
+    openQueue(turn).catch((error) => cannotShow(error, 'danh sách này'));
+    return;
+  }
+  if (screen === 'claim') {
     $('nav-claim').hidden = false;
     $('nav-claim').href = `#${id}`;
-    openClaim(id, turn).catch((error) => {
-      console.error(error);
-      // Đang vẽ dở thì phần còn lại vẫn là số tiền và nút duyệt của hồ sơ trước
-      $('claim-view').hidden = $('journey').hidden = true;
-      heading('Không hiện được hồ sơ này', 'Tiền và quyết định của hồ sơ không bị ảnh hưởng.');
-      notice('Trang không hiện được hồ sơ này vì dữ liệu khác dự kiến. Lỗi nằm trong bảng điều khiển của trình duyệt.');
-    });
+    openClaim(id, turn).catch((error) => cannotShow(error, 'hồ sơ này'));
   } else {
     openSubmit(turn);
-    if (target && target !== 'nop') notice('Mã hồ sơ có dạng CLM-2026-0123456789AB');
   }
+  if (canApprove()) askCount(turn);
+}
+
+/** Lỗi của trang, không phải của mạng. Đang vẽ dở thì phần còn lại vẫn là số tiền và nút duyệt của hồ sơ trước. */
+function cannotShow(error, what) {
+  console.error(error);
+  $('queue-view').hidden = $('claim-view').hidden = $('journey').hidden = true;
+  heading(`Không hiện được ${what}`, 'Tiền và quyết định của hồ sơ không bị ảnh hưởng.');
+  notice(`Trang không hiện được ${what} vì dữ liệu khác dự kiến. Lỗi nằm trong bảng điều khiển của trình duyệt.`);
 }
 
 function heading(title, note) {
   $('headline').textContent = title;
   $('lead').textContent = note;
   document.title = `${title}, InsurBank`;
+}
+
+/* ---------- Hàng chờ duyệt ---------- */
+
+async function readQueue() {
+  const response = await api.get('/api/policy/v1/claims?status=AWAITING_REVIEW');
+  if (!response.ok) throw new Error(await problemText(response));
+  return response.json();
+}
+
+async function openQueue(mine) {
+  heading('Đang mở hàng chờ duyệt', '');
+  let queue = null;
+  while (mine === turn) {
+    if (!document.hidden) {   // thẻ bị ẩn thì nghỉ, hiện lại thì visibilitychange đánh thức
+      let problem = null;
+      try {
+        queue = await readQueue();
+      } catch (error) {
+        problem = `${queue ? 'Danh sách có thể đã cũ' : 'Chưa mở được danh sách'}, trang đang tự thử lại. ${explain(error, 'Mất kết nối tới máy chủ')}.`;
+      }
+      if (mine !== turn) return;
+      notice(problem);
+      if (queue) showQueue(queue);   // lỗi thì danh sách cũ vẫn ở đó, thời gian chờ vẫn chạy
+    }
+    await pause(QUEUE_EVERY_MS);
+  }
+}
+
+function showQueue(queue) {
+  const now = Date.now();
+  const view = queueView({ queue, me: me.subject, now });
+  $('queue-view').hidden = false;
+  showCount(view.count);
+  part('headline', view.headline, (title) => heading(title, view.note));
+  part('queue', [view.rows, view.own, view.more], drawQueue);
+  // Thời gian đổi mỗi phút: chỉ thay chữ, không dựng lại dòng nào và không động tới tiêu đề mà trình đọc màn hình theo dõi
+  $('lead').textContent = view.note;
+  for (const cell of $('queue-view').querySelectorAll('time')) cell.textContent = ago(cell.dateTime, now);
+}
+
+function drawQueue([rows, own, more]) {
+  const box = $('queue-view');
+  const at = box.contains(document.activeElement) ? document.activeElement.hash : null;
+  $('queue').replaceChildren(...rows.map(queueRow));
+  $('own-queue').replaceChildren(...own.map(queueRow));
+  $('own-title').hidden = !own.length;
+  $('queue-more').textContent = more ?? '';
+  if (at) (Array.from(box.querySelectorAll('a')).find((link) => link.hash === at) ?? $('headline')).focus({ preventScroll: true });
+}
+
+function queueRow({ id, amount, amountNote, reason, detail, createdAt, tone }) {
+  return el('li', {}, el('a', { href: `#${id}`, className: tone },
+    el('span', { className: 'offer' }, amount, amountNote && el('small', {}, amountNote)),
+    el('span', { className: 'why' }, el('b', {}, reason), el('small', {}, detail)),
+    el('time', { dateTime: createdAt })));
+}
+
+function showCount(count) {
+  $('nav-queue').textContent = count ? `Chờ duyệt (${count})` : 'Chờ duyệt';
+}
+
+/**
+ * Ở màn khác, con số trên thanh điều hướng chỉ là lời nhắc: không hỏi được thì để nguyên số cũ.
+ * Có lần hỏi mới hơn thì câu trả lời này đã cũ, bỏ qua.
+ */
+async function askCount(mine) {
+  const ask = ++queueAsks;
+  const queue = await readQueue().catch(() => null);
+  if (!queue || mine !== turn || ask !== queueAsks) return null;
+  showCount(queue.decidable);
+  return queue;
 }
 
 /* ---------- Xem hồ sơ ---------- */
@@ -160,13 +249,13 @@ async function openClaim(id, mine) {
       notice(explain(error, 'Mất kết nối tới máy chủ, trang đang tự thử lại.'));
     }
     if (answer) {   // ngoài try: lỗi của trang không được báo thành lỗi mạng
-      const view = claimView({ ...answer, ocr, me: me.subject, canApprove: me.scopes.includes('claims:approve'), now: Date.now() });
+      const view = claimView({ ...answer, ocr, me: me.subject, canApprove: canApprove(), now: Date.now() });
       notice(null);
       showClaim(view, ocr);
       again = view.live || ['waiting', 'unavailable'].includes(ocr.state);
     }
     if (!again) return;
-    await Promise.race([wait(POLL_MS), new Promise((resolve) => { nudge = resolve; })]);
+    await pause(POLL_MS);
   }
 }
 
@@ -191,6 +280,8 @@ async function readingOf(path) {
 
 function showClaim(view, ocr) {
   const first = !shown;
+  // Nút vừa còn đó mà giờ đã có kết quả: người này bấm, hay người khác bấm trước, thì cũng cần đường đi tiếp
+  const decided = ['approve', 'rejectOnly'].includes(shown?.review.mode) && view.verdict;
   shown = view;
   $('claim-view').hidden = false;
   $('journey').hidden = false;
@@ -205,6 +296,8 @@ function showClaim(view, ocr) {
   part('sums', [view.sums, view.pending.sums], drawSums);
   part('fraud', [view.fraud, view.bank], drawFraud);
   part('decision', [view.review, view.verdict, view.tone], () => drawDecision(view));
+  showNext();
+  if (decided) findNext(view, turn);
   part('technical', view.technical, (facts) => $('technical-facts').replaceChildren(...factRows(facts)));
   part('ocr', ocr.job, (job) => { $('technical-ocr').textContent = job ? JSON.stringify(safeOcr(job), null, 2) : 'Chưa có'; });
 }
@@ -291,9 +384,30 @@ const factRows = (facts) => facts.map(([label, value]) => el('div', {}, el('dt',
 
 /* ---------- Duyệt ---------- */
 
+/**
+ * Hỏi xem còn hồ sơ nào chờ, sau khi quyết định đã xong. Không hỏi được thì thôi, không báo lỗi.
+ * Trang không tự chuyển: người duyệt cần thấy tiền của hồ sơ vừa rồi đi tới đâu.
+ */
+async function findNext({ id, decidedBy }, mine) {
+  const offer = (queue) => {
+    next = nextView({ queue, me: me.subject, current: id, decidedBy });
+    showNext();
+  };
+  offer(null);   // người khác quyết định trước thì nói ngay, không đợi danh sách
+  const queue = await askCount(mine);
+  if (queue) offer(queue);
+}
+
+/** Phần riêng, vì cột quyết định còn vẽ lại khi tiền tới nơi và không được cuốn theo link đang có tiêu điểm. */
+function showNext() {
+  part('next', next, (found) => $('next').replaceChildren(
+    ...(found ? [found.text, ' '] : []), ...(found?.id ? [el('a', { href: `#${found.id}` }, 'Mở hồ sơ kế tiếp')] : [])));
+}
+
 function drawDecision({ id, review, verdict, tone }) {
-  const box = $('decision');
-  box.className = `decision ${tone === 'work' && verdict ? 'work-tone' : tone}`;
+  const box = $('decision-body');
+  const typing = box.contains(document.activeElement);
+  $('decision').className = `decision ${tone === 'work' && verdict ? 'work-tone' : tone}`;
   if (verdict) {
     box.replaceChildren(...[
       el('h2', {}, verdict.title),
@@ -301,6 +415,7 @@ function drawDecision({ id, review, verdict, tone }) {
       verdict.text && el('p', {}, verdict.text),
       verdict.facts.length && el('dl', { className: 'facts' }, ...factRows(verdict.facts)),
     ].filter(Boolean));
+    if (typing) $('headline').focus({ preventScroll: true });
     return;
   }
 
@@ -310,6 +425,16 @@ function drawDecision({ id, review, verdict, tone }) {
   const form = el('form', { noValidate: true });
   let approve = null;
   let amount = null;
+  // Khóa khi đang gửi, và trong giây đầu: bấm đúp một dòng của hàng chờ thì cú thứ hai rơi đúng nút vừa hiện ra
+  let held = true;
+  const gate = () => {
+    reject.disabled = held;
+    if (approve) approve.disabled = held || reviewAmount(amount.value, review).amount === null;
+  };
+  const hold = (on) => {
+    held = on;
+    gate();
+  };
 
   const send = async (decision) => {
     const chosen = decision === 'APPROVE' ? reviewAmount(amount.value, review) : null;
@@ -322,13 +447,13 @@ function drawDecision({ id, review, verdict, tone }) {
       ...(chosen && { approvedAmount: { amount: String(chosen.amount / 100n), currency: 'VND' } }),
     });
     const signature = `${id} ${body}`;
-    const buttons = [approve, reject].filter(Boolean);
-    for (const button of buttons) button.disabled = true;
+    hold(true);
     result.textContent = '';
     try {
       const response = await api.post(`/api/policy/v1/claims/${id}/review`, {
         body, headers: { 'Content-Type': 'application/json' }, key: keys.keyFor(signature),
       });
+      if (response.status === 409) nudge?.();   // người khác quyết định trước: hiện kết quả ngay
       if (!response.ok) throw new Error(await problemText(response));
       keys.settle(signature);
       if (shown?.id !== id) return;
@@ -338,7 +463,7 @@ function drawDecision({ id, review, verdict, tone }) {
       nudge?.();
     } catch (error) {
       result.textContent = explain(error, 'Mất kết nối. Bấm lại để gửi tiếp, hệ thống không ghi hai lần.');
-      for (const button of buttons) button.disabled = false;
+      hold(false);
     }
   };
 
@@ -353,7 +478,7 @@ function drawDecision({ id, review, verdict, tone }) {
       const untouched = !amount.value.trim();
       problem.textContent = error && !untouched ? error : '';
       amount.setAttribute('aria-invalid', String(Boolean(error) && !untouched));
-      approve.disabled = value === null;
+      gate();
       approve.textContent = value === null ? 'Duyệt chi' : `Duyệt chi ${vnd(value)}`;
     };
     amount.addEventListener('input', check);
@@ -376,6 +501,8 @@ function drawDecision({ id, review, verdict, tone }) {
   });
   reject.addEventListener('click', () => send('REJECT'));
   box.replaceChildren(el('h2', {}, 'Quyết định của bạn'), form);
+  gate();
+  setTimeout(() => hold(false), HOLD_MS);
 }
 
 const digits = (cents) => vnd(cents).replace('\u00a0₫', '');
@@ -555,10 +682,17 @@ async function start() {
   const response = await api.get('/api/me');
   if (!response.ok) throw new Error(await problemText(response));
   me = await response.json();
-  $('who').textContent = `${me.username}, ${me.scopes.includes('claims:approve') ? 'người duyệt' : 'người nộp'}`;
+  $('who').textContent = `${me.username}, ${canApprove() ? 'người duyệt' : 'người nộp'}`;
+  $('nav-queue').hidden = !canApprove();
 
   new ResizeObserver(() => placeRibbon(true)).observe($('ribbon-box'));
-  addEventListener('hashchange', route);
+  addEventListener('hashchange', () => {
+    route();
+    // Link vừa bấm đã ẩn cùng màn cũ: không đưa tiêu điểm đi thì người dùng bàn phím phải Tab lại từ đầu trang
+    $('headline').focus({ preventScroll: true });
+    scrollTo(0, 0);
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) nudge?.(); });
   route();
 }
 

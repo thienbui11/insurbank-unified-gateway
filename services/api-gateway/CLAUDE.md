@@ -37,10 +37,13 @@ Gateway là **BFF** cho trang web và cổng vào cho client có Bearer token. K
 
 ## Trang web (`src/main/resources/static/`)
 
-Thiết kế: [`docs/plans/2026-12-29-claim-page-design.md`](../../docs/plans/2026-12-29-claim-page-design.md) (mục 14 là điều chỉnh sau PR 64, 65; mục 15 sau rà soát độc lập).
+Thiết kế: [`docs/plans/2026-12-29-claim-page-design.md`](../../docs/plans/2026-12-29-claim-page-design.md) (mục 14 là điều chỉnh sau PR 64, 65; mục 15 sau rà soát độc lập), hàng chờ duyệt: [`docs/plans/2026-12-31-claim-review-queue-design.md`](../../docs/plans/2026-12-31-claim-review-queue-design.md).
 
 - HTML, CSS, ES module cùng nguồn. Không build, không `package.json`, không thư viện hay CDN, không script/style inline. Mọi dữ liệu từ server đi qua `textContent`. `static-files.test.mjs` kiểm các luật này.
 - **Câu chữ và luật hiển thị nằm ở `claim-view.js`** (hàm thuần, có test), `app.js` chỉ dựng DOM và hỏi API. Thêm trạng thái, mã tín hiệu, mã từ chối thì thêm vào bảng tên ở đó cùng test; mã lạ hiện nguyên mã, trang không hỏng.
+- **Hàng chờ (`#duyet`)**: câu chữ ở `queue-view.js`, lý do lấy lại từ `claim-view.js` để dòng và trang hồ sơ không nói khác nhau. `app.js` không tính thời gian chờ là nội dung: ô `time` và `#lead` sửa tại chỗ, còn dựng lại danh sách mỗi phút là mất vị trí của người dùng bàn phím và trình đọc màn hình đọc lại tiêu đề. Dựng lại thật thì trả tiêu điểm về cùng mã hồ sơ, mã đó đã rời danh sách thì về `#headline`.
+- Hàng chờ hỏi mỗi 10 s và nghỉ khi thẻ bị ẩn (`visibilitychange` đánh thức qua `nudge`). `#next` (hồ sơ kế tiếp) nằm ngoài `#decision-body`, vì cột quyết định còn vẽ lại khi tiền tới nơi. Trang không tự chuyển sang hồ sơ kế tiếp. Lời mời hiện khi nút quyết định vừa biến mất vì hồ sơ đã có kết quả, dù người này bấm hay người khác bấm trước (`reviewedBy` khác `subject`).
+- **Nút Duyệt và Từ chối khóa trong một giây đầu** (`HOLD_MS`): bấm đúp một dòng của hàng chờ thì cú thứ hai rơi đúng nút vừa hiện ra, và quyết định không rút lại được. Mọi chỗ bật tắt hai nút đi qua `gate()`; bật riêng một nút là mở lại đường gửi hai lệnh. Phép kiểm mới bấm bàn phím hay đọc `disabled` thì chờ nút mở khóa trước.
 - Tiền là `BigInt` theo 1/100 đồng (`cents`, `vnd`), không `Number`.
 - `app.js`: mỗi phần chỉ vẽ lại khi dữ liệu của nó đổi (`part`), để lượt hỏi API không xóa chữ đang gõ. Mỗi lần đổi màn hình tăng `turn`; mọi `await` phải kiểm `current()` rồi mới ghi vào trang, không thì số tiền của hồ sơ này hiện dưới tên hồ sơ kia.
 - Hỏi hồ sơ mỗi 2 s tới trạng thái cuối, hỏi OCR mỗi 10 s tới khi có kết quả; 404 thì dừng, lỗi tạm thời thì hỏi tiếp.
@@ -55,7 +58,7 @@ Thiết kế: [`docs/plans/2026-12-29-claim-page-design.md`](../../docs/plans/20
 
 - `KeycloakRealmTest` (unit): đọc `infra/keycloak/insurbank-realm.json`. Sửa realm thì chạy test này; CI Gateway chạy cả khi đổi `infra/keycloak/**`.
 - `GatewayBffIT` (`mvn verify`, cần Docker cho Redis): `support/FakeKeycloak` (JDK `HttpServer`: discovery, JWKS, `/auth`, `/token` kiểm PKCE S256 và Basic auth, `/userinfo`, `/logout`), `support/DownstreamStub` ghi lại request xuống service, `support/Browser` (cookie, không tự theo redirect).
-- `make web-test` (Node, CI chạy): hồ sơ mẫu ở `src/test/web/fixtures/` là phản hồi API thật của lượt demo 28/12/2026. Đổi hợp đồng của `GET /v1/claims/{id}`, `/ocr` hay `/v1/disbursements` thì sửa mẫu và `claim-view.js` cùng PR.
+- `make web-test` (Node, CI chạy): hồ sơ mẫu ở `src/test/web/fixtures/` là phản hồi API thật của lượt demo 28/12/2026. Đổi hợp đồng của `GET /v1/claims/{id}`, `/ocr` hay `/v1/disbursements` thì sửa mẫu và `claim-view.js` cùng PR; đổi `GET /v1/claims?status=` thì sửa `queueItem()` trong `fixtures.mjs` và `queue-view.js`.
 - `make web-check` (Playwright, chỉ chạy ở máy): sửa giao diện thì chạy và xem ảnh ở `target/web-shots/`. `preview.mjs` đọc CSP thẳng từ `SecurityConfig.contentSecurityPolicy`; đổi cách viết hàm đó thì `preview.test.mjs` báo.
 - Netty ghi cờ cookie là `HTTPOnly`: so sánh không phân biệt hoa thường.
 

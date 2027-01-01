@@ -202,3 +202,15 @@ Danh sách chỉ để đọc nên có thể cũ vài giây. Chỗ quyết đị
 
 **Vì sao xếp theo thời gian mà không theo rủi ro?**
 Xếp theo rủi ro thì hồ sơ điểm thấp có thể chờ mãi khi hồ sơ mới liên tục chen lên. Điểm vẫn hiện trên từng dòng để người duyệt tự chọn.
+
+## 12. Điều chỉnh sau rà soát PR 2 (31/12/2026)
+
+| Điểm | Thay đổi | Lý do |
+| --- | --- | --- |
+| Nút Duyệt và Từ chối | Khóa trong một giây đầu, mọi lần nút hiện ra | Bấm đúp một dòng thì cú thứ hai rơi đúng nút vừa hiện, và trang đã gửi một lệnh duyệt chi thật khi thử. Lệnh hợp lệ nên Policy không chặn được. Windows cho đặt khoảng bấm đúp tới 900 ms |
+| Mục 7.4, người khác quyết định trước | Lời mời hiện cả khi người duyệt chưa bấm gì, kèm câu "Người khác vừa quyết định hồ sơ này." | Trang hỏi lại hồ sơ mỗi 2 giây, nên phần lớn trường hợp hồ sơ đổi trạng thái trước khi người duyệt kịp bấm và nhận 409 |
+| Đang gửi quyết định | Sửa số tiền không mở khóa nút Duyệt | Lỗi có từ trước: gõ vào ô số tiền lúc đang gửi thì gửi được lệnh thứ hai với khóa khác. Policy vẫn chỉ nhận một lệnh |
+| Mục 7.3, API lỗi | Câu báo nói rõ danh sách có thể đã cũ; cùng một câu thì không ghi lại | Đúng yêu cầu "báo là chưa cập nhật được", và trình đọc màn hình không đọc lại mỗi 10 giây |
+
+**Vì sao khóa theo thời gian mà không hỏi lại "Bạn có chắc không"?**
+Hộp hỏi lại làm mọi quyết định tốn thêm một lần bấm, và người dùng quen tay sẽ bấm qua. Lỗi chỉ xảy ra trong nửa giây sau khi nút hiện, nên chỉ khóa đúng khoảng đó.
