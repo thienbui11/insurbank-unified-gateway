@@ -3,14 +3,19 @@ package com.insurbank.policy.infrastructure.outbox;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insurbank.policy.infrastructure.tracing.Traces;
+import com.insurbank.policy.infrastructure.tracing.Traces.PendingSpan;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Span;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -37,7 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <pre>
  * TX  SELECT ... WHERE status = 'NEW' ORDER BY created_at LIMIT n FOR UPDATE SKIP LOCKED
- *     → gửi cả lô bất đồng bộ (key = aggregate_id = policyId, header event_id + correlation_id)
+ *     → gửi cả lô bất đồng bộ (key = aggregate_id = policyId, header event_id, correlation_id, traceparent)
  *     → chờ ack (acks=all, có hạn)  → thành công: SENT | lỗi Kafka: giữ NEW, attempts+1 | payload hỏng: FAILED
  * COMMIT
  * </pre>
@@ -67,7 +72,8 @@ public class OutboxRelay {
 
     /** Dùng partial index {@code ix_outbox_pending} (created_at) WHERE status = 'NEW'. */
     private static final String CLAIM_BATCH = """
-            SELECT id, aggregate_id, event_type, topic, payload::text AS payload, headers::text AS headers
+            SELECT id, aggregate_id, event_type, topic, payload::text AS payload, headers::text AS headers,
+                   created_at, attempts
             FROM policy.outbox_event
             WHERE status = 'NEW'
             ORDER BY created_at
@@ -96,7 +102,9 @@ public class OutboxRelay {
             rs.getString("event_type"),
             rs.getString("topic"),
             rs.getString("payload"),
-            rs.getString("headers"));
+            rs.getString("headers"),
+            rs.getTimestamp("created_at").toInstant(),
+            rs.getInt("attempts"));
 
     private final JdbcTemplate jdbc;
     private final KafkaTemplate<String, Object> kafka;
@@ -104,6 +112,7 @@ public class OutboxRelay {
     private final ObjectMapper json;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final Traces traces;
     private final int batchSize;
     private final Duration sendTimeout;
     private final Counter sent;
@@ -117,6 +126,7 @@ public class OutboxRelay {
             PlatformTransactionManager txManager,
             Clock clock,
             MeterRegistry meters,
+            Traces traces,
             @Value("${insurbank.outbox.relay.batch-size:100}") int batchSize,
             @Value("${insurbank.outbox.relay.send-timeout-ms:10000}") long sendTimeoutMs) {
         this.jdbc = jdbc;
@@ -124,6 +134,7 @@ public class OutboxRelay {
         this.json = json;
         this.converter = new OutboxAvroConverter(json);
         this.clock = clock;
+        this.traces = traces;
         this.batchSize = batchSize;
         this.sendTimeout = Duration.ofMillis(sendTimeoutMs);
         this.tx = new TransactionTemplate(txManager);
@@ -167,15 +178,22 @@ public class OutboxRelay {
         List<InFlight> inFlight = new ArrayList<>(rows.size());
         for (OutboxRow row : rows) {
             ProducerRecord<String, Object> record;
+            JsonNode headers;
             try {
-                record = toProducerRecord(row);
+                headers = headersOf(row);
+                record = toProducerRecord(row, headers);
             } catch (OutboxPayloadException e) {
                 markFailed(row, e);
                 failedCount++;
                 continue;
             }
+            // Thanh "nằm trong outbox" trên vết (ADR-0025). Chỉ kết thúc khi đã SENT: gửi lỗi thì không có thanh nào
+            PendingSpan span = traces.resume(
+                    headers.path(Traces.TRACEPARENT).textValue(), "outbox " + row.eventType(), Span.Kind.PRODUCER,
+                    row.createdAt());
+            span.traceparent().ifPresent(traceparent -> addHeader(record, Traces.TRACEPARENT, traceparent));
             try {
-                inFlight.add(new InFlight(row, kafka.send(record)));
+                inFlight.add(new InFlight(row, kafka.send(record), span, tagsOf(row, headers)));
             } catch (RuntimeException e) {
                 // send() ném ngay (không lấy được metadata trong max.block.ms, serialize/Schema Registry lỗi): Kafka đang
                 // có vấn đề. Dừng lô để không chờ max.block.ms thêm cho từng dòng; các dòng còn lại vẫn NEW, không tăng attempts
@@ -191,6 +209,7 @@ public class OutboxRelay {
             try {
                 f.future().get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
                 jdbc.update(MARK_SENT, Timestamp.from(clock.instant()), f.row().id());
+                f.span().end(f.tags());
                 sent.increment();
                 sentCount++;
             } catch (InterruptedException e) {
@@ -209,18 +228,43 @@ public class OutboxRelay {
         return new BatchResult(rows.size(), sentCount, retryCount, failedCount);
     }
 
-    private ProducerRecord<String, Object> toProducerRecord(OutboxRow row) {
+    private ProducerRecord<String, Object> toProducerRecord(OutboxRow row, JsonNode headers) {
         ProducerRecord<String, Object> record = new ProducerRecord<>(
                 row.topic(), null, row.aggregateId().toString(), converter.toAvro(row.eventType(), row.payload()));
-        // Header nghiệp vụ lưu lúc ghi outbox (correlation_id, traceparent nếu có) đi theo sự kiện
-        for (Map.Entry<String, JsonNode> h : headersOf(row).properties()) {
-            if (h.getValue().isTextual()) {
-                record.headers().add(h.getKey(), h.getValue().textValue().getBytes(StandardCharsets.UTF_8));
+        // Header nghiệp vụ lưu lúc ghi outbox (correlation_id) đi theo sự kiện. traceparent thì không chép nguyên: bên nhận
+        // phải nối vào thanh "nằm trong outbox", và một mã hỏng không được rời service
+        for (Map.Entry<String, JsonNode> h : headers.properties()) {
+            if (h.getValue().isTextual() && !h.getKey().equals(Traces.TRACEPARENT)) {
+                addHeader(record, h.getKey(), h.getValue().textValue());
             }
         }
         record.headers().remove(EVENT_ID_HEADER);
-        record.headers().add(EVENT_ID_HEADER, row.id().toString().getBytes(StandardCharsets.UTF_8));
+        addHeader(record, EVENT_ID_HEADER, row.id().toString());
         return record;
+    }
+
+    private static void addHeader(ProducerRecord<String, Object> record, String name, String value) {
+        record.headers().add(name, value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Thẻ để tìm vết theo mã nghiệp vụ. Payload tới đây đã đọc được, nên lỗi JSON chỉ còn trên lý thuyết: khi đó bỏ thẻ. */
+    private Map<String, String> tagsOf(OutboxRow row, JsonNode headers) {
+        Map<String, String> tags = new HashMap<>();
+        tags.put("event.type", row.eventType());
+        tags.put("attempts", String.valueOf(row.attempts() + 1));
+        putText(tags, "correlation_id", headers.path("correlation_id"));
+        try {
+            putText(tags, "installment_id", json.readTree(row.payload()).path("premiumScheduleId"));
+        } catch (JsonProcessingException e) {
+            log.debug("Outbox {}: không đọc được payload để gắn thẻ", row.id());
+        }
+        return tags;
+    }
+
+    private static void putText(Map<String, String> tags, String key, JsonNode value) {
+        if (value.isTextual()) {
+            tags.put(key, value.textValue());
+        }
     }
 
     private JsonNode headersOf(OutboxRow row) {
@@ -262,9 +306,21 @@ public class OutboxRelay {
         return value == null || value.length() <= MAX_ERROR_LENGTH ? value : value.substring(0, MAX_ERROR_LENGTH);
     }
 
-    record OutboxRow(UUID id, UUID aggregateId, String eventType, String topic, String payload, String headers) {}
+    record OutboxRow(
+            UUID id,
+            UUID aggregateId,
+            String eventType,
+            String topic,
+            String payload,
+            String headers,
+            Instant createdAt,
+            int attempts) {}
 
-    private record InFlight(OutboxRow row, CompletableFuture<SendResult<String, Object>> future) {}
+    private record InFlight(
+            OutboxRow row,
+            CompletableFuture<SendResult<String, Object>> future,
+            PendingSpan span,
+            Map<String, String> tags) {}
 
     /**
      * Kết quả một lô.

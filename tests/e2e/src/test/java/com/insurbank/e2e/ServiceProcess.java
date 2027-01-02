@@ -131,7 +131,8 @@ final class ServiceProcess implements AutoCloseable {
         }
     }
 
-    private boolean isReady() {
+    /** Gọi {@code /actuator/health/readiness} một lần, như probe của Kubernetes. */
+    boolean isReady() {
         HttpRequest request = HttpRequest.newBuilder(
                         URI.create("http://localhost:" + port + "/actuator/health/readiness"))
                 .timeout(Duration.ofSeconds(2))

@@ -10,6 +10,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.insurbank.payment.application.port.in.ReconciliationSummary;
 import com.insurbank.payment.application.port.out.CoreBankPort;
 import com.insurbank.payment.application.port.out.CoreBankPort.CreditInquiry;
@@ -26,11 +30,14 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -94,6 +101,43 @@ class ReconcileDisbursementsServiceTest {
         Disbursement saved = captureUpdate(DisbursementStatus.PROCESSING);
         assertThat(saved.status()).isEqualTo(DisbursementStatus.FAILED);
         assertThat(saved.failureCode()).isEqualTo("ACCOUNT_BLOCKED");
+    }
+
+    @Test
+    @DisplayName("Mỗi lệnh chi được đối soát dưới mã hồ sơ của nó; xong lượt thì log không còn mang mã")
+    void shouldReconcileUnderClaimId() {
+        Disbursement unknown = unknown(1);
+        givenCandidates(unknown);
+        AtomicReference<String> duringBankCall = new AtomicReference<>();
+        when(coreBank.inquireCredit(unknown.id())).thenAnswer(call -> {
+            duringBankCall.set(MDC.get("correlation_id"));
+            return new CreditInquiry.Credited("MCB-C-0042");
+        });
+
+        service(CERTAIN_AFTER).reconcileStuckDisbursements();
+
+        assertThat(duringBankCall).hasValue(unknown.claimId());
+        assertThat(MDC.get("correlation_id")).isNull();
+    }
+
+    @Test
+    @DisplayName("Đối soát một lệnh chi bị lỗi: dòng log lỗi cũng mang mã hồ sơ")
+    void shouldLogFailureUnderClaimId() {
+        Disbursement unknown = unknown(1);
+        givenCandidates(unknown);
+        when(coreBank.inquireCredit(unknown.id())).thenThrow(new IllegalStateException("ngân hàng lỗi"));
+        Logger logger = (Logger) LoggerFactory.getLogger(ReconcileDisbursementsService.class);
+        ListAppender<ILoggingEvent> lines = new ListAppender<>();
+        lines.start();
+        logger.addAppender(lines);
+        try {
+            service(CERTAIN_AFTER).reconcileStuckDisbursements();
+        } finally {
+            logger.detachAppender(lines);
+        }
+
+        assertThat(lines.list).filteredOn(line -> line.getLevel() == Level.WARN).singleElement().satisfies(
+                line -> assertThat(line.getMDCPropertyMap()).containsEntry("correlation_id", unknown.claimId()));
     }
 
     @Test

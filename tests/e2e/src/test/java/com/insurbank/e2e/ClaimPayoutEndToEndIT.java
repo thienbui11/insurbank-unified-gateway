@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insurbank.e2e.E2eJaeger.JaegerSpan;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -267,6 +268,37 @@ class ClaimPayoutEndToEndIT {
         assertThat(inpatientUsed(insured)).as("chi lại không trừ hạn mức thêm lần nữa").isEqualByComparingTo("8000000");
     }
 
+    @Test
+    @DisplayName("Lần vết: từ request duyệt tới lúc ngân hàng ghi có là một vết, nối vào mã vết của bên gọi (ADR-0025)")
+    void shouldTraceApprovalFromCallerToBankCredit() throws Exception {
+        Insured insured = seedPolicy(newAccountRef(), BigDecimal.ZERO);
+        String traceId = UUID.randomUUID().toString().replace("-", "");
+        String callerSpanId = traceId.substring(16);
+        String claimId = claimId();
+
+        HttpResponse<String> response = approve(policyUrl(0), claimId, "idem-" + UUID.randomUUID(),
+                approvalBody(insured, "5000000"), "traceparent", "00-" + traceId + "-" + callerSpanId + "-01");
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+
+        await("vết tới bước ghi có").atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            List<JaegerSpan> trace = env.jaeger().trace(traceId);
+            assertThat(trace).extracting(span -> span.service() + ": " + span.name()).containsExactlyInAnyOrder(
+                    "policy-service: http post /v1/claims/{claimId}/approval",
+                    "policy-service: outbox ClaimApproved",
+                    "payment-service: " + E2eEnvironment.CLAIM_APPROVED + " receive",
+                    "payment-service: bank.credit");
+            assertThat(trace).filteredOn(span -> span.name().startsWith("http post")).singleElement().satisfies(span -> {
+                assertThat(span.parentId()).isEqualTo(callerSpanId);
+                assertThat(span.tags()).containsEntry("status", "201").doesNotContainKey("http.url");
+            });
+            assertThat(trace).filteredOn(span -> span.name().equals("bank.credit")).singleElement()
+                    .satisfies(span -> assertThat(span.tags()).containsEntry("outcome", "approved"));
+            // Cách tìm ghi trong infra/README.md, ở cả hai service
+            assertThat(env.jaeger().traceIdsWithTag("policy-service", "correlation_id", claimId)).containsExactly(traceId);
+            assertThat(env.jaeger().traceIdsWithTag("payment-service", "correlation_id", claimId)).containsExactly(traceId);
+        });
+    }
+
     // ------------------------------------------------------------------ dữ liệu đầu vào
 
     /** Hợp đồng sức khỏe ACTIVE và tài khoản nhận tiền (cũng là tài khoản trích phí, thiết kế tuần 9 mục 4.3). */
@@ -343,15 +375,18 @@ class ClaimPayoutEndToEndIT {
                         "number", "%08d".formatted(INVOICE_NUMBERS.incrementAndGet()))));
     }
 
-    private HttpResponse<String> approve(URI pod, String claimId, String key, String body) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(pod.resolve("/v1/claims/" + claimId + "/approval"))
+    private HttpResponse<String> approve(URI pod, String claimId, String key, String body, String... extraHeaders)
+            throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(pod.resolve("/v1/claims/" + claimId + "/approval"))
                 .timeout(Duration.ofSeconds(30))
                 .header("Authorization", "Bearer " + token)
                 .header("Idempotency-Key", key)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build();
-        return http.send(request, HttpResponse.BodyHandlers.ofString());
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (extraHeaders.length > 0) {
+            request.headers(extraHeaders);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> retryPayout(int pod, UUID failedId, String userToken) throws Exception {

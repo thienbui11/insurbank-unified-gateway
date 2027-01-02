@@ -6,6 +6,7 @@ import com.insurbank.payment.application.port.in.AutoDebitResult;
 import com.insurbank.payment.application.port.in.ExecuteAutoDebitUseCase;
 import com.insurbank.payment.domain.model.Money;
 import com.insurbank.payment.infrastructure.messaging.InvalidMessageException;
+import com.insurbank.payment.infrastructure.tracing.Traces;
 import java.nio.charset.StandardCharsets;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
@@ -31,9 +32,11 @@ class PremiumDueConsumer {
     private static final Logger log = LoggerFactory.getLogger(PremiumDueConsumer.class);
 
     private final ExecuteAutoDebitUseCase autoDebit;
+    private final Traces traces;
 
-    PremiumDueConsumer(ExecuteAutoDebitUseCase autoDebit) {
+    PremiumDueConsumer(ExecuteAutoDebitUseCase autoDebit, Traces traces) {
         this.autoDebit = autoDebit;
+        this.traces = traces;
     }
 
     /** {@code idIsGroup = false}: group lấy từ {@code spring.kafka.consumer.group-id}, trùng {@code consumer_group} của inbox. */
@@ -51,7 +54,7 @@ class PremiumDueConsumer {
         // Giữ correlation_id của Policy suốt luồng; JdbcOutboxAdapter chép nó sang header của PaymentSucceeded/Failed
         String correlationId = header(record, CORRELATION_ID);
         try (MDC.MDCCloseable ignored =
-                MDC.putCloseable(CORRELATION_ID, correlationId != null ? correlationId : event.getEventId().toString())) {
+                traces.correlate(correlationId != null ? correlationId : event.getEventId().toString())) {
             AutoDebitResult result = autoDebit.execute(toCommand(event));
             log.info("PremiumDue {} (kỳ {}, lần thu {}) → payment {} {}{}",
                     event.getEventId(), event.getPremiumScheduleId(), event.getCollectAttempt(),

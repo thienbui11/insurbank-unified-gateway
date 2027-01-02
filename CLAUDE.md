@@ -33,7 +33,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 | `mock-data/` | Dữ liệu **giả lập**: seed SQL, 12 ca bồi thường `golden_cases.json` |
 | `tests/e2e` | Test end-to-end (Maven riêng): chạy jar thật của Policy + Payment (2 tiến trình mỗi service) trên Testcontainers; AI là stub HTTP (`E2eAiStub`), Keycloak là `E2eIssuer`. Không import code service, chỉ đọc DB/Kafka |
 | `infra/docker/docker-compose.yml` | Postgres x3, Redis, Kafka KRaft, Schema Registry (host **8085**), Kafka UI (8090), Keycloak (host **9000**), Ollama |
-| `infra/observability/` | Prometheus (9090), Grafana (3000), kafka-exporter, bật bằng profile `observability`. `prometheus/rules` là cảnh báo, `prometheus/tests` là test của chúng, `grafana/dashboards` là dashboard; mỗi cảnh báo có một mục trong `docs/runbook-alerts.md` (ADR-0018) |
+| `infra/observability/` | Prometheus (9090), Grafana (3000), kafka-exporter, Jaeger (16686), bật bằng profile `observability`. `prometheus/rules` là cảnh báo, `prometheus/tests` là test của chúng, `grafana/dashboards` là dashboard; mỗi cảnh báo có một mục trong `docs/runbook-alerts.md` (ADR-0018) |
 | `infra/security/osv-scanner.toml` | Lỗ hổng thư viện đã xem và tạm chấp nhận, kèm lý do và ngày hết hạn; mã không có ở đây làm `security-ci.yml` đỏ (ADR-0024) |
 | `infra/k8s/` | Cụm k3d chạy bốn service, hạ tầng ở `docker-compose.k8s.yml`. `deploy.py`: schema → migration → thay pod; `check.py` kiểm sau triển khai; `scenarios.py` chứng minh không trừ tiền hai lần khi thay pod, quay lui, mất pod trước và sau khi ngân hàng trừ tiền (ADR-0021) |
 | `infra/keycloak/insurbank-realm.json` | Realm `insurbank`: client `insurbank-web` (Gateway), `policy-service` (service account), người dùng demo `officer`, `reviewer`; vai trò `claims-submitter`, `claims-approver`, `payments-collector` (thu tay, không gán cho người dùng demo). Secret là placeholder `${...}` lấy từ `.env` |
@@ -42,7 +42,7 @@ Ba yêu cầu phi chức năng, theo thứ tự ưu tiên:
 
 ```bash
 make infra-up                                   # hạ tầng local (cần .env, copy từ .env.example)
-make infra-up-obs                               # thêm Prometheus, Grafana, kafka-exporter
+make infra-up-obs                               # thêm Prometheus, Grafana, kafka-exporter, Jaeger
 make observability-test                         # test rule cảnh báo, kiểm dashboard và runbook (cần Docker)
 make contracts-test                             # so hợp đồng sự kiện với origin/main (không cần Docker)
 make security-scan                              # quét lỗ hổng thư viện của ba jar và uv.lock (cần Docker, mạng)
@@ -118,6 +118,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 - Thêm biến bắt buộc để một service khởi động thì thêm vào `infra/docker/docker-compose.smoke.yml` và `infra/k8s/base/` cùng PR (bí mật thì thêm ở `secrets()` trong `infra/k8s/deploy.py`); job `image` trong CI của service đó và `k8s-ci.yml` kiểm.
 - Job `@Scheduled`: mỗi job một luồng thường, bean `taskScheduler` + `spring.task.scheduling.pool.size`. Thêm job thì tăng pool (`SchedulerPoolSizeTest` kiểm). Không bỏ bean này: scheduler mặc định khi bật luồng ảo chạy mọi job `fixedDelay` trên một luồng, một job chờ AI/ngân hàng là outbox đứng.
 - Log: SLF4J, có `correlation_id` trong MDC, không `System.out`, không log PII.
+- Lần vết (ADR-0025): chỗ mới giao việc qua DB phải lưu `traceparent` cạnh việc, cùng transaction, và người nhặt việc nối tiếp bằng `Traces.resume`; quên thì vết đứt mà không có gì báo. Thẻ mới phải khai trong `AllowlistedSpanExporter.ALLOWED_TAGS`, không thì bị bỏ; không thẻ nào là số tài khoản, `customer_ref`, số tiền, số hóa đơn hay thông điệp lỗi. Code chỉ gọi thư viện qua `Traces`; chỗ Spring tự gọi (Kafka listener, HTTP, job) do `TracingHandlerGuard` bọc, không bỏ bean này: lỗi lần vết lọt ra ở consumer là mất sự kiện tiền. Không khai `management.otlp.tracing.endpoint` trong `application.yml`, kể cả giá trị rỗng: Spring Boot bật bộ gửi khi thuộc tính tồn tại.
 - Cập nhật `contracts/openapi/<service>.yaml` cùng PR khi thêm/sửa endpoint.
 - Phiên bản ghim trong `pom.xml` lặp ở nhiều service: đổi ở một nơi thì đổi ở mọi service có khai báo nó. Bắt đầu dùng một tính năng có tên trong `infra/security/osv-scanner.toml` (SSE, WebSocket, XSLT, `@ModelAttribute`, `EndpointRequest`...) thì xóa mục đó. Không nâng Avro mà thiếu khai báo gói tin cậy: consumer sẽ đẩy mọi sự kiện vào DLT (ADR-0024).
 
@@ -125,7 +126,7 @@ Package gốc `com.insurbank.{payment,policy,gateway}`. Cấu trúc (xem `packag
 
 - `*Test`: unit test, JUnit 5 + AssertJ (+ Mockito cho port), **không** khởi động Spring, không Docker. Chạy ở `mvn test` và hook Stop.
 - `*IT`: integration test với Testcontainers (`@ServiceConnection`, PostgreSQL 16, Kafka), chạy bằng failsafe ở `mvn verify` và CI.
-- `tests/e2e`: kịch bản xuyên service (thu bình thường, thu lại sau thiếu số dư, mất phản hồi ngân hàng → đối soát, chi bồi thường, chi lại khoản thất bại, hồ sơ nộp qua web H1/H5). Đổi luồng thu phí hay hồ sơ, hợp đồng Avro, client AI/Payment hay cấu hình Kafka thì chạy `make e2e`. Rút ngắn thời gian bằng tham số dòng lệnh, không sửa code service vì test.
+- `tests/e2e`: kịch bản xuyên service (thu bình thường, thu lại sau thiếu số dư, mất phản hồi ngân hàng → đối soát, chi bồi thường, chi lại khoản thất bại, hồ sơ nộp qua web H1/H5, một kỳ phí và một khoản chi là một vết trên Jaeger). Đổi luồng thu phí hay hồ sơ, hợp đồng Avro, client AI/Payment hay cấu hình Kafka thì chạy `make e2e`. Rút ngắn thời gian bằng tham số dòng lệnh, không sửa code service vì test.
 - Mỗi bất biến tiền phải có test chứng minh, đặc biệt **test đồng thời** (VD 50 luồng cùng trừ một kỳ phí → đúng 1 payment `SUCCEEDED`, số dư trừ đúng một lần).
 - Tên test mô tả hành vi: `shouldRejectSecondActivePaymentForSameInstallment`. Có thể thêm `@DisplayName` tiếng Việt.
 - Python: `pytest`, marker `integration` (Docker) và `evals` (LLM thật) bị loại khỏi lần chạy mặc định.

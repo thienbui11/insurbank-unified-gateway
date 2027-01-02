@@ -7,7 +7,9 @@ import com.insurbank.payment.domain.event.PaymentEvent;
 import com.insurbank.payment.domain.event.PaymentFailed;
 import com.insurbank.payment.domain.event.PaymentSucceeded;
 import com.insurbank.payment.domain.model.InstallmentCharge;
+import com.insurbank.payment.infrastructure.tracing.Traces;
 import java.sql.Timestamp;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.MDC;
@@ -35,22 +37,25 @@ public class JdbcOutboxAdapter implements OutboxPort {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final Traces traces;
 
-    public JdbcOutboxAdapter(JdbcTemplate jdbc, ObjectMapper json) {
+    public JdbcOutboxAdapter(JdbcTemplate jdbc, ObjectMapper json, Traces traces) {
         this.jdbc = jdbc;
         this.json = json;
+        this.traces = traces;
     }
 
     @Override
     public void append(PaymentEvent event) {
+        Map<String, Object> payload = payloadOf(event);
         jdbc.update(
                 INSERT,
                 event.eventId(),
                 event.policyId(), // aggregate_id = policyId = Kafka key: giữ thứ tự sự kiện theo hợp đồng
                 event.eventType(),
                 topicOf(event),
-                toJson(payloadOf(event)),
-                toJson(headers()),
+                toJson(payload),
+                toJson(headers(event.eventType(), payload)),
                 Timestamp.from(event.occurredAt()));
     }
 
@@ -94,13 +99,20 @@ public class JdbcOutboxAdapter implements OutboxPort {
         p.put("currency", charge.amount().currencyCode());
     }
 
-    /** Header Kafka sau này: correlation_id để lần theo một giao dịch qua nhiều service. */
-    private static Map<String, Object> headers() {
+    /**
+     * Lưu cạnh sự kiện thứ cần để lần theo một giao dịch qua nhiều service: {@code correlation_id} là mã nghiệp vụ trong log,
+     * {@code traceparent} là mã vết (ADR-0025). Relay chạy ở luồng khác, lúc khác, nên mã phải nằm trong dòng outbox.
+     */
+    private Map<String, Object> headers(String eventType, Map<String, Object> payload) {
         Map<String, Object> h = new LinkedHashMap<>();
+        Map<String, String> tags = new HashMap<>();
+        tags.put("installment_id", payload.get("premiumScheduleId").toString());
         String correlationId = MDC.get("correlation_id");
         if (correlationId != null) {
             h.put("correlation_id", correlationId);
+            tags.put("correlation_id", correlationId);
         }
+        traces.forEvent(eventType, tags).ifPresent(traceparent -> h.put(Traces.TRACEPARENT, traceparent));
         return h;
     }
 

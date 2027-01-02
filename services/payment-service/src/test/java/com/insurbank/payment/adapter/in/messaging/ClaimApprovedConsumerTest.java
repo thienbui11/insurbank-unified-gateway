@@ -15,6 +15,7 @@ import com.insurbank.payment.application.port.in.ExecuteDisbursementUseCase;
 import com.insurbank.payment.domain.model.DisbursementStatus;
 import com.insurbank.payment.domain.model.Money;
 import com.insurbank.payment.infrastructure.messaging.InvalidMessageException;
+import com.insurbank.payment.infrastructure.tracing.TracingHarness;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -31,7 +32,7 @@ class ClaimApprovedConsumerTest {
     private static final String TOPIC = "insurbank.claim.approved.v1";
 
     private final ExecuteDisbursementUseCase useCase = mock(ExecuteDisbursementUseCase.class);
-    private final ClaimApprovedConsumer consumer = new ClaimApprovedConsumer(useCase);
+    private final ClaimApprovedConsumer consumer = new ClaimApprovedConsumer(useCase, TracingHarness.broken());
 
     static ClaimApproved event(String decision, int fraudScore, String approvedAmount) {
         return ClaimApproved.newBuilder()
@@ -90,7 +91,7 @@ class ClaimApprovedConsumerTest {
         verify(useCase).execute(any());
 
         ExecuteDisbursementUseCase untouched = mock(ExecuteDisbursementUseCase.class);
-        ClaimApprovedConsumer strict = new ClaimApprovedConsumer(untouched);
+        ClaimApprovedConsumer strict = new ClaimApprovedConsumer(untouched, TracingHarness.broken());
         assertThatThrownBy(() -> strict.onClaimApproved(
                         new ConsumerRecord<>(TOPIC, 0, 1L, POLICY_ID.toString(), event("APPROVE", 60, "1.00"))))
                 .isInstanceOf(InvalidMessageException.class);

@@ -64,6 +64,7 @@ spring:
     listener:
       ack-mode: record                    # commit offset sau từng record: pod chết chỉ xử lý lại tối đa 1 record
       concurrency: 3                      # = số partition của topic
+      observation-enabled: true           # đọc traceparent từ header, mỗi lần giao một span (ADR-0025)
     properties:
       schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085}
   security:
@@ -142,6 +143,11 @@ insurbank:
     cron: "0 15 0 * * *"                  # 00:15 mỗi ngày theo business-zone
     batch-size: 200
 
+logging:
+  pattern:
+    # Mỗi dòng log có mã vết (tìm trên Jaeger) và mã nghiệp vụ (kỳ phí, hồ sơ). Trống khi không thuộc giao dịch nào
+    correlation: "[trace=%X{traceId:-} span=%X{spanId:-} corr=%X{correlation_id:-}] "
+
 management:
   endpoints:
     web:
@@ -151,6 +157,9 @@ management:
     health:
       probes:
         enabled: true                     # /actuator/health/liveness, /readiness cho Kubernetes
-  tracing:
-    sampling:
-      probability: 1.0
+  # Lần vết (ADR-0025): bật bằng biến MANAGEMENT_OTLP_TRACING_ENDPOINT. Không khai endpoint ở đây, kể cả rỗng: Spring Boot
+  # bật bộ gửi khi thuộc tính tồn tại. Cái gì được lấy mẫu do EventRootSampler quyết định, không theo tỷ lệ
+  otlp:
+    tracing:
+      connect-timeout: 1s                 # nơi nhận chết không được kéo dài lúc tắt pod
+      timeout: 2s

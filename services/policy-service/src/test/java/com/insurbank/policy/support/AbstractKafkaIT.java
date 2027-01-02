@@ -75,9 +75,12 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
 
     /** Gửi như Payment Service: Avro, key = policyId, header event_id + correlation_id. */
     protected void publish(String topic, String key, SpecificRecord event, String eventId) {
+        publishAvro(topic, key, event, Map.of("event_id", eventId, "correlation_id", "corr-" + eventId));
+    }
+
+    protected void publishAvro(String topic, String key, SpecificRecord event, Map<String, String> headers) {
         ProducerRecord<String, Object> record = new ProducerRecord<>(topic, key, event);
-        record.headers().add("event_id", eventId.getBytes(StandardCharsets.UTF_8));
-        record.headers().add("correlation_id", ("corr-" + eventId).getBytes(StandardCharsets.UTF_8));
+        headers.forEach((name, value) -> record.headers().add(name, value.getBytes(StandardCharsets.UTF_8)));
         KafkaAvroSerializer serializer = new KafkaAvroSerializer();
         serializer.configure(Map.of(
                 "schema.registry.url", REGISTRY_URL,
@@ -172,6 +175,19 @@ public abstract class AbstractKafkaIT extends AbstractPolicyIT {
 
     private static Admin admin() {
         return Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers()));
+    }
+
+    /** Tạo thêm topic riêng (kèm {@code .DLT}) cho lớp IT cần listener của chính nó, không tranh message với context khác. */
+    protected static void addTopic(String topic, String contractName) {
+        List<String> names = List.of(topic, topic + ".DLT");
+        try (Admin admin = admin()) {
+            admin.createTopics(names.stream().map(t -> new NewTopic(t, PARTITIONS, (short) 1)).toList()).all().get();
+            for (String name : names) {
+                MockSchemaRegistry.getClientForScope(REGISTRY_SCOPE).register(name + "-value", contract(contractName));
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Không tạo được topic " + topic, e);
+        }
     }
 
     private static void createTopics() {

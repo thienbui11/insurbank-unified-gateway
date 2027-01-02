@@ -17,6 +17,7 @@ import com.insurbank.payment.application.port.out.CoreBankPort.CreditInstruction
 import com.insurbank.payment.application.port.out.CoreBankPort.DebitInquiry;
 import com.insurbank.payment.application.port.out.CoreBankPort.DebitInstruction;
 import com.insurbank.payment.domain.model.Money;
+import com.insurbank.payment.infrastructure.tracing.TracingHarness;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
@@ -24,6 +25,9 @@ import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
 import io.micrometer.core.instrument.distribution.pause.PauseDetector;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.UUID;
@@ -46,7 +50,8 @@ class MeteredCoreBankTest {
 
     private final CoreBankPort delegate = mock(CoreBankPort.class);
     private final MeterRegistry meters = new SimpleMeterRegistry();
-    private final MeteredCoreBank bank = new MeteredCoreBank(delegate, meters);
+    private final TracingHarness tracing = new TracingHarness();
+    private final MeteredCoreBank bank = new MeteredCoreBank(delegate, meters, tracing.traces);
 
     /** Bốn lệnh của {@link CoreBankPort}, để một khẳng định chạy cho cả bốn. */
     enum Operation {
@@ -111,7 +116,55 @@ class MeteredCoreBankTest {
         BankDebitOutcome approved = new BankDebitOutcome.Approved("MCB-1");
         when(delegate.debit(DEBIT)).thenReturn(approved);
 
-        assertThat(new MeteredCoreBank(delegate, new BrokenRegistry()).debit(DEBIT)).isSameAs(approved);
+        MeteredCoreBank broken = new MeteredCoreBank(delegate, new BrokenRegistry(), tracing.traces);
+
+        assertThat(tracing.inRecordedTrace(() -> broken.debit(DEBIT))).isSameAs(approved);
+        assertThat(tracing.spans.named("bank.debit")).as("số liệu hỏng không làm mất thanh trên vết").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Ngân hàng đã trừ tiền, lần vết hỏng: vẫn là Approved, số liệu vẫn được ghi")
+    void shouldKeepApprovedResultWhenTracingIsBroken() {
+        BankDebitOutcome approved = new BankDebitOutcome.Approved("MCB-1");
+        when(delegate.debit(DEBIT)).thenReturn(approved);
+
+        assertThat(new MeteredCoreBank(delegate, meters, TracingHarness.broken()).debit(DEBIT)).isSameAs(approved);
+        assertThat(called()).containsExactly(Tags.of("operation", "debit", "outcome", "approved"));
+    }
+
+    @Test
+    @DisplayName("Ngân hàng lỗi và lần vết cũng hỏng: người gọi thấy lỗi của ngân hàng")
+    void shouldKeepOriginalExceptionWhenTracingIsBroken() {
+        RuntimeException timeout = new IllegalStateException("timeout");
+        when(delegate.debit(DEBIT)).thenThrow(timeout);
+        MeteredCoreBank broken = new MeteredCoreBank(delegate, meters, TracingHarness.broken());
+
+        assertThat(catchThrowable(() -> broken.debit(DEBIT))).isSameAs(timeout);
+    }
+
+    @ParameterizedTest(name = "{0} → {2}")
+    @MethodSource("answers")
+    @DisplayName("Trong một vết: lời gọi ngân hàng là một thanh, chỉ kèm kết quả")
+    void shouldRecordBankCallAsSpanOfCurrentTrace(Operation operation, Object answer, String outcome) {
+        when(operation.call.apply(delegate)).thenReturn(answer);
+
+        tracing.inRecordedTrace(() -> operation.call.apply(bank));
+
+        SpanData request = tracing.spans.named("request").getFirst();
+        assertThat(tracing.spans.named("bank." + operation.tag)).singleElement().satisfies(span -> {
+            assertThat(span.getParentSpanId()).isEqualTo(request.getSpanId());
+            assertThat(span.getEndEpochNanos()).isGreaterThan(span.getStartEpochNanos());
+            assertThat(span.getAttributes()).isEqualTo(Attributes.of(AttributeKey.stringKey("outcome"), outcome));
+        });
+    }
+
+    @Test
+    @DisplayName("Ngoài mọi vết (job đối soát): không có thanh nào")
+    void shouldNotRecordSpanOutsideATrace() {
+        bank.inquire(REF);
+        tracing.inUnrecordedSpan(() -> bank.inquire(REF));
+
+        assertThat(tracing.spans.all()).isEmpty();
     }
 
     @Test
@@ -119,7 +172,7 @@ class MeteredCoreBankTest {
     void shouldKeepOriginalExceptionWhenRecordingFails() {
         RuntimeException timeout = new IllegalStateException("timeout");
         when(delegate.debit(DEBIT)).thenThrow(timeout);
-        MeteredCoreBank broken = new MeteredCoreBank(delegate, new BrokenRegistry());
+        MeteredCoreBank broken = new MeteredCoreBank(delegate, new BrokenRegistry(), tracing.traces);
 
         assertThat(catchThrowable(() -> broken.debit(DEBIT))).isSameAs(timeout);
     }

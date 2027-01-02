@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.insurbank.policy.application.port.out.OutboxPort;
 import com.insurbank.policy.domain.event.ClaimApproved;
 import com.insurbank.policy.domain.event.PremiumDue;
+import com.insurbank.policy.infrastructure.tracing.Traces;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -36,10 +38,12 @@ public class JdbcOutboxAdapter implements OutboxPort {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final Traces traces;
 
-    public JdbcOutboxAdapter(JdbcTemplate jdbc, ObjectMapper json) {
+    public JdbcOutboxAdapter(JdbcTemplate jdbc, ObjectMapper json, Traces traces) {
         this.jdbc = jdbc;
         this.json = json;
+        this.traces = traces;
     }
 
     @Override
@@ -71,7 +75,7 @@ public class JdbcOutboxAdapter implements OutboxPort {
                 eventType,
                 topic,
                 toJson(payload),
-                toJson(headers(eventId)),
+                toJson(headers(eventId, eventType, payload)),
                 Timestamp.from(occurredAt));
     }
 
@@ -115,12 +119,24 @@ public class JdbcOutboxAdapter implements OutboxPort {
 
     /**
      * correlation_id lần theo một luồng qua các service (thu phí Policy → Payment → Policy, duyệt claim → chi tiền).
-     * Job chạy theo lịch không có request nào mở đầu, nên lấy chính eventId làm correlation_id.
+     * Duyệt hồ sơ qua HTTP thì lấy mã hồ sơ, cùng mã với lúc chi lại và đối soát ở Payment. Job chạy theo lịch không có
+     * request nào mở đầu, nên lấy chính eventId làm correlation_id.
+     *
+     * <p>traceparent là mã vết (ADR-0025): relay chạy ở luồng khác, lúc khác, nên mã phải nằm trong dòng outbox.
      */
-    private static Map<String, Object> headers(UUID eventId) {
+    private Map<String, Object> headers(UUID eventId, String eventType, Map<String, Object> payload) {
         Map<String, Object> h = new LinkedHashMap<>();
-        String correlationId = MDC.get("correlation_id");
-        h.put("correlation_id", correlationId != null ? correlationId : eventId.toString());
+        String fromRequest = MDC.get("correlation_id");
+        Object businessId = payload.getOrDefault("claimId", eventId);
+        String correlationId = fromRequest != null ? fromRequest : businessId.toString();
+        h.put("correlation_id", correlationId);
+
+        Map<String, String> tags = new HashMap<>();
+        tags.put("correlation_id", correlationId);
+        if (payload.get("premiumScheduleId") instanceof String installmentId) {
+            tags.put("installment_id", installmentId);
+        }
+        traces.forEvent(eventType, tags).ifPresent(traceparent -> h.put(Traces.TRACEPARENT, traceparent));
         return h;
     }
 

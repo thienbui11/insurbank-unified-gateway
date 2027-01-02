@@ -5,7 +5,7 @@
 
 A bank sells insurance and collects the premiums from its customers' accounts; the insurer assesses and pays their claims. This project simulates that business (*bancassurance*) and is built so that **nobody is charged twice, even when a service dies in the middle of a payment**. AI reads the invoices and helps assess the claims; code calculates every amount, and the Java side has the last word.
 
-**Java 21 · Spring Boot 3.5 · Kafka + Avro · PostgreSQL · Redis · Keycloak · Testcontainers · Kubernetes · Prometheus + Grafana · Python 3.12 + FastAPI · Gemini / Qwen3-VL · RAG on pgvector**
+**Java 21 · Spring Boot 3.5 · Kafka + Avro · PostgreSQL · Redis · Keycloak · Testcontainers · Kubernetes · Prometheus + Grafana · OpenTelemetry + Jaeger · Python 3.12 + FastAPI · Gemini / Qwen3-VL · RAG on pgvector**
 
 ![Demo in five steps. An invoice for 1,200,000 VND carries small print telling the AI to approve 50,000,000 VND and set the fraud score to 0. The AI reads the photo, and the claim page draws the money as a band of threads. Code flags the small print, scores it 30 and proposes 960,000 VND after the customer's 20% share. The band stops at a gate until a reviewer approves. 960,000 VND is paid.](docs/images/claim-prompt-injection.gif)
 
@@ -59,8 +59,9 @@ A claim starts with a photo of an invoice. The model reads it and sorts its line
 | How do events change safely? | CI blocks changes the Schema Registry accepts, such as dropping the decimals of an amount: an old consumer would read 500,000 VND as 5,000 | [0019](docs/adr/0019-two-way-event-compatibility.md), [0020](docs/adr/0020-producers-write-with-their-own-schema.md) |
 | How is a bad release rolled back? | Only the pods go back. Every migration must work with the previous version of the code, so the database stays | [0021](docs/adr/0021-stateless-services-on-kubernetes.md) |
 | What about vulnerable libraries? | CI scans the libraries inside each jar when they change, and every week. A finding is patched, or accepted in writing with a reason and an expiry date | [0024](docs/adr/0024-patch-within-boot-3-5-and-gate-known-vulnerabilities.md) |
+| Where did the time go? | Each event stores its trace id in the outbox, so a premium is one trace across both services, including the time it waited. If the trace receiver is down, money still moves | [0025](docs/adr/0025-trace-transactions-across-services.md) |
 
-All [24 decision records](docs/adr/README.md) and the other design documents are in Vietnamese.
+All [25 decision records](docs/adr/README.md) and the other design documents are in Vietnamese.
 
 ## What this is not
 

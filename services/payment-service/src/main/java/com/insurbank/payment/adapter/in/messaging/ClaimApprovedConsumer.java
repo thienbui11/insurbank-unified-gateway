@@ -6,6 +6,7 @@ import com.insurbank.payment.application.port.in.DisbursementResult;
 import com.insurbank.payment.application.port.in.ExecuteDisbursementUseCase;
 import com.insurbank.payment.domain.model.Money;
 import com.insurbank.payment.infrastructure.messaging.InvalidMessageException;
+import com.insurbank.payment.infrastructure.tracing.Traces;
 import java.nio.charset.StandardCharsets;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
@@ -30,9 +31,11 @@ class ClaimApprovedConsumer {
     private static final Logger log = LoggerFactory.getLogger(ClaimApprovedConsumer.class);
 
     private final ExecuteDisbursementUseCase disbursement;
+    private final Traces traces;
 
-    ClaimApprovedConsumer(ExecuteDisbursementUseCase disbursement) {
+    ClaimApprovedConsumer(ExecuteDisbursementUseCase disbursement, Traces traces) {
         this.disbursement = disbursement;
+        this.traces = traces;
     }
 
     /** Cùng group {@code spring.kafka.consumer.group-id} với PremiumDueConsumer, cùng {@code consumer_group} inbox. */
@@ -50,7 +53,7 @@ class ClaimApprovedConsumer {
         }
         String correlationId = header(record, CORRELATION_ID);
         String mdcValue = correlationId != null ? correlationId : event.getEventId().toString();
-        try (MDC.MDCCloseable ignored = MDC.putCloseable(CORRELATION_ID, mdcValue)) {
+        try (MDC.MDCCloseable ignored = traces.correlate(mdcValue)) {
             DisbursementResult result = disbursement.execute(toCommand(event));
             log.info("ClaimApproved {} (claim {}) → lệnh chi {} {}{}",
                     event.getEventId(), event.getClaimId(), result.disbursementId(), result.status(),

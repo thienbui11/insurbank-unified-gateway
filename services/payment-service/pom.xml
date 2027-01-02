@@ -155,6 +155,22 @@
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-tracing-bridge-otel</artifactId>
         </dependency>
+        <!-- Gửi vết qua OTLP/HTTP, chỉ khi khai management.otlp.tracing.endpoint. Dùng HttpClient của JDK thay cho OkHttp:
+             bớt OkHttp và Okio phải theo dõi lỗ hổng (ADR-0024, ADR-0025) -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-otlp</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>io.opentelemetry</groupId>
+                    <artifactId>opentelemetry-exporter-sender-okhttp</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-sender-jdk</artifactId>
+        </dependency>
 
         <!-- OpenAPI UI -->
         <dependency>
